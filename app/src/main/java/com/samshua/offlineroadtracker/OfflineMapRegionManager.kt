@@ -20,6 +20,7 @@ internal class OfflineMapRegionManager(context: Context) {
         onRegions: (List<OfflineMapRegionInfo>) -> Unit,
         onError: (String) -> Unit
     ) {
+        val reportError = onError
         manager.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
             override fun onList(offlineRegions: Array<OfflineRegion>?) {
                 val regions = offlineRegions ?: emptyArray()
@@ -59,26 +60,27 @@ internal class OfflineMapRegionManager(context: Context) {
                 }
             }
 
-            override fun onError(error: String) = onError(error)
+            override fun onError(error: String) = reportError(error)
         })
     }
 
     fun delete(id: Long, onDeleted: () -> Unit, onError: (String) -> Unit) {
+        val reportError = onError
         manager.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
             override fun onList(offlineRegions: Array<OfflineRegion>?) {
                 val region = offlineRegions?.firstOrNull { it.id == id }
                 if (region == null) {
-                    onError("المنطقة غير موجودة")
+                    reportError("المنطقة غير موجودة")
                     return
                 }
                 region.setDownloadState(OfflineRegion.STATE_INACTIVE)
                 region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
                     override fun onDelete() = onDeleted()
-                    override fun onError(error: String) = onError(error)
+                    override fun onError(error: String) = reportError(error)
                 })
             }
 
-            override fun onError(error: String) = onError(error)
+            override fun onError(error: String) = reportError(error)
         })
     }
 }
