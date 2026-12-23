@@ -25,7 +25,7 @@ internal class OfflineMapRegionDownloader(context: Context) {
         bounds: LatLngBounds,
         minZoom: Double,
         maxZoom: Double,
-        onProgress: (completedResources: Long, requiredResources: Long, isComplete: Boolean) -> Unit,
+        onProgress: (completedResources: Long, requiredResources: Long, completedBytes: Long, isComplete: Boolean) -> Unit,
         onError: (String) -> Unit,
         onCreated: (Long) -> Unit
     ) {
@@ -63,6 +63,7 @@ internal class OfflineMapRegionDownloader(context: Context) {
                             onProgress(
                                 status.completedResourceCount,
                                 status.requiredResourceCount,
+                                status.completedResourceSize,
                                 status.isComplete
                             )
                             if (status.isComplete) {

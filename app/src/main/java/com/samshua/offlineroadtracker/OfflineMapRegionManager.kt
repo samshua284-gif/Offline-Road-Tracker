@@ -10,7 +10,8 @@ internal data class OfflineMapRegionInfo(
     val name: String,
     val completedResources: Long,
     val requiredResources: Long,
-    val isComplete: Boolean
+    val isComplete: Boolean,
+    val completedBytes: Long = 0L
 )
 
 internal class OfflineMapRegionManager(context: Context) {
@@ -45,7 +46,8 @@ internal class OfflineMapRegionManager(context: Context) {
                                 name,
                                 status?.completedResourceCount ?: 0L,
                                 status?.requiredResourceCount ?: 0L,
-                                status?.isComplete ?: false
+                                status?.isComplete ?: false,
+                                status?.completedResourceSize ?: 0L
                             )
                             remaining--
                             if (remaining == 0) onRegions(results.filterNotNull())

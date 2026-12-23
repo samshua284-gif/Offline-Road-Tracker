@@ -1137,7 +1137,7 @@ private fun RoadTrackerApp(
                                     bounds = bounds,
                                     minZoom = zoom,
                                     maxZoom = (zoom + 1.0).coerceAtMost(14.0),
-                                    onProgress = { completed, required, complete ->
+                                    onProgress = { completed, required, completedBytes, complete ->
                                         offlineMapProgress = if (required > 0L) {
                                             (completed.toFloat() / required).coerceIn(0f, 1f)
                                         } else 0f
@@ -1145,7 +1145,7 @@ private fun RoadTrackerApp(
                                             offlineMapRunning = false
                                             "اكتمل تنزيل موارد المنطقة"
                                         } else {
-                                            "تم تنزيل $completed من $required مورد"
+                                            "تم تنزيل $completed من $required مورد • ${completedBytes / (1024 * 1024)} MB"
                                         }
                                     },
                                     onError = { message ->
@@ -1195,8 +1195,8 @@ private fun RoadTrackerApp(
                             ) {
                                 Text(region.name, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    if (region.isComplete) "مكتملة ومتاحة للاستخدام دون اتصال" else
-                                        "غير مكتملة: ${region.completedResources} من ${region.requiredResources} مورد",
+                                    if (region.isComplete) "مكتملة ومتاحة للاستخدام دون اتصال • ${region.completedBytes / (1024 * 1024)} MB" else
+                                        "غير مكتملة: ${region.completedResources} من ${region.requiredResources} مورد • ${region.completedBytes / (1024 * 1024)} MB",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 Row(
