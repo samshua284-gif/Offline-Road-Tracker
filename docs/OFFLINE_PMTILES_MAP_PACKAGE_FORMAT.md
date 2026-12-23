@@ -144,3 +144,36 @@ A vector asset may use `labelLayers` instead of the legacy single `labels` objec
 ```
 
 Each entry identifies a real source layer and name property supplied by the publisher; the examples are illustrative and must not be assumed to exist in a particular PMTiles archive. Up to 16 label classes are accepted per vector asset. IDs must be unique in the package. Lower numeric priority values are configured first in the style's symbol sort order; MapLibre collision handling suppresses overlapping labels according to placement availability. Zoom limits, text size, padding, and colors are validated. This is configurable layer ordering, not a substitute for reviewing the source data for duplicate or conflicting geographic names.
+
+
+## Label placement for point and linear features
+
+Each `labelLayers` entry may optionally define:
+
+- `placement`: `point` (default), `line`, or `line-center`. Use `line` for named rivers, wadis, roads, and other linear geometries; use `point` for settlements and point features.
+- `rotationAlignment`: `map` or `viewport`. The default is `viewport` for point labels and `map` for line labels.
+- `maxAngle`: maximum permitted angle between adjacent glyphs, 0–180 degrees (default 45).
+- `symbolSpacing`: spacing for repeated line symbols, 1–2000 (default 250).
+- `fallbackField`: optional secondary property used only when the primary name property is absent, for example `name` with `name:ar` as fallback. It does not translate or invent a name.
+
+Example for a named watercourse:
+
+```json
+{
+  "id": "watercourses",
+  "sourceLayer": "waterway",
+  "field": "name",
+  "fallbackField": "name:ar",
+  "fontStack": "Noto Sans Regular",
+  "minZoom": 9,
+  "maxZoom": 17,
+  "textSize": 11,
+  "priority": 20,
+  "placement": "line",
+  "rotationAlignment": "map",
+  "maxAngle": 35,
+  "symbolSpacing": 300
+}
+```
+
+The source geometry must actually be linear for `line` placement. These options control MapLibre symbol placement; they do not establish that a source layer contains wadis or rivers, and the package publisher remains responsible for verifying the layer geometry and name attributes.

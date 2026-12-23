@@ -201,10 +201,20 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("minzoom", label.getDouble("minZoom"))
                                     .put("maxzoom", label.getDouble("maxZoom"))
                                     .put("layout", JSONObject()
-                                        .put("text-field", JSONArray().put("get").put(label.getString("field")))
+                                        .put("text-field", label.optString("fallbackField").takeIf { it.isNotBlank() }?.let {
+                                            JSONArray().put("coalesce")
+                                                .put(JSONArray().put("get").put(label.getString("field")))
+                                                .put(JSONArray().put("get").put(it))
+                                        } ?: JSONArray().put("get").put(label.getString("field")))
                                         .put("text-font", JSONArray().put(label.getString("fontStack")))
                                         .put("text-size", label.getDouble("textSize"))
                                         .put("symbol-sort-key", label.getInt("priority"))
+                                        .put("symbol-placement", label.optString("placement", "point"))
+                                        .put("text-rotation-alignment", label.optString("rotationAlignment",
+                                            if (label.optString("placement", "point") == "point") "viewport" else "map"))
+                                        .put("text-max-angle", label.optDouble("maxAngle", 45.0))
+                                        .put("symbol-spacing", label.optInt("symbolSpacing", 250))
+                                        .put("text-keep-upright", true)
                                         .put("text-anchor", "center")
                                         .put("text-allow-overlap", false)
                                         .put("text-ignore-placement", false)
@@ -362,9 +372,20 @@ internal class OfflineMapPackageManager(context: Context) {
                 val priority = label.optInt("priority", -1)
                 val padding = label.optInt("textPadding", 2)
                 val haloWidth = label.optDouble("haloWidth", 1.25)
+                val placement = label.optString("placement", "point")
+                val rotationAlignment = label.optString("rotationAlignment",
+                    if (placement == "point") "viewport" else "map")
+                val maxAngle = label.optDouble("maxAngle", 45.0)
+                val symbolSpacing = label.optInt("symbolSpacing", 250)
+                val fallbackField = label.optString("fallbackField")
                 require(minZoom in 0.0..24.0 && maxZoom in 0.0..24.0 && minZoom <= maxZoom &&
                     textSize in 8.0..24.0 && priority in 0..10000 && padding in 0..16 &&
-                    haloWidth in 0.0..4.0) { "إعدادات أولوية أو تكبير أو نص التسميات غير صالحة" }
+                    haloWidth in 0.0..4.0 && placement in setOf("point", "line", "line-center") &&
+                    rotationAlignment in setOf("map", "viewport") && maxAngle in 0.0..180.0 &&
+                    symbolSpacing in 1..2000 &&
+                    (fallbackField.isBlank() || fallbackField.matches(Regex("[A-Za-z0-9_:.-]{1,100}")))) {
+                    "إعدادات أولوية أو موضع أو تكبير أو نص التسميات غير صالحة"
+                }
                 require(label.optString("textColor", "#34312B").matches(Regex("#[A-Fa-f0-9]{6}")) &&
                     label.optString("haloColor", "#FFFFFF").matches(Regex("#[A-Fa-f0-9]{6}"))) {
                     "ألوان التسميات غير صالحة"
