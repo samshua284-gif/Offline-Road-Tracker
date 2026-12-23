@@ -271,7 +271,7 @@ private fun RoadTrackerApp(
                 val result = runCatching {
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("تعذر فتح ملف البيانات")
-                    stream.use { offlinePlaceDatabase.importTsv(it) }
+                    stream.use { offlinePlaceDatabase.importDataset(it) }
                 }
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     placeImportRunning = false
@@ -648,7 +648,7 @@ private fun RoadTrackerApp(
                     ) {
                         OutlinedButton(
                             enabled = !placeImportRunning,
-                            onClick = { placeDatasetPicker.launch(arrayOf("text/*", "text/tab-separated-values", "application/octet-stream")) }
+                            onClick = { placeDatasetPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "text/*", "text/tab-separated-values", "application/octet-stream")) }
                         ) { Text(if (placeImportRunning) "جارٍ الاستيراد..." else "استيراد بيانات الأماكن") }
                         Text(
                             placeImportStatus,

@@ -5,7 +5,13 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.InputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.PushbackInputStream
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 import org.json.JSONArray
+import org.json.JSONObject
 
 internal data class OfflineAlternateName(
     val name: String,
@@ -239,6 +245,142 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         val alternateNamesByPlace = readAlternateNameRecords(db, matchedPlaces.map { it.first })
         return matchedPlaces.map { (placeId, place) ->
             place.copy(alternateNameRecords = alternateNamesByPlace[placeId].orEmpty())
+        }
+    }
+
+    /**
+     * Imports a legacy UTF-8 TSV file or a checksum-verified ZIP dataset package.
+     * ZIP validation completes before the existing index is transactionally replaced.
+     */
+    fun importDataset(input: InputStream): Int {
+        val probe = PushbackInputStream(input, 4)
+        val first = probe.read()
+        val second = probe.read()
+        if (second >= 0) probe.unread(second)
+        if (first >= 0) probe.unread(first)
+        val isZip = first == 0x50 && second == 0x4b
+        return if (isZip) importDatasetPackage(probe) else importTsv(probe)
+    }
+
+    private fun importDatasetPackage(input: InputStream): Int {
+        var manifestBytes: ByteArray? = null
+        var dataBytes: ByteArray? = null
+        ZipInputStream(input).use { zip ->
+            val seen = mutableSetOf<String>()
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                require(!entry.isDirectory && entry.name in setOf("manifest.json", "places.tsv")) {
+                    "الحزمة تحتوي ملفاً غير مسموح: ${entry.name}"
+                }
+                require(seen.add(entry.name)) { "ملف مكرر داخل الحزمة: ${entry.name}" }
+                val limit = if (entry.name == "manifest.json") MAX_MANIFEST_BYTES else MAX_DATASET_BYTES
+                val bytes = readZipEntryLimited(zip, limit)
+                if (entry.name == "manifest.json") manifestBytes = bytes else dataBytes = bytes
+                zip.closeEntry()
+            }
+        }
+        val manifestPayload = manifestBytes ?: throw IllegalArgumentException("ملف manifest.json مفقود")
+        val dataPayload = dataBytes ?: throw IllegalArgumentException("ملف places.tsv مفقود")
+        val manifest = JSONObject(String(manifestPayload, Charsets.UTF_8))
+        require(manifest.optInt("packageSchemaVersion", -1) == 1) {
+            "إصدار تنسيق حزمة البيانات غير مدعوم"
+        }
+        require(manifest.optString("datasetId").isNotBlank() &&
+            manifest.optString("datasetId").length <= 120) { "معرّف مجموعة البيانات غير صالح" }
+        require(manifest.optString("datasetVersion").isNotBlank() &&
+            manifest.optString("region").isNotBlank()) { "إصدار البيانات أو المنطقة غير محدد" }
+        require(manifest.optString("dataFile") == "places.tsv") {
+            "اسم ملف البيانات داخل الحزمة غير معتمد"
+        }
+        val expectedHash = manifest.optString("sha256").lowercase(java.util.Locale.ROOT)
+        require(expectedHash.matches(Regex("[a-f0-9]{64}"))) { "قيمة SHA-256 غير صالحة" }
+        val actualHash = MessageDigest.getInstance("SHA-256")
+            .digest(dataPayload).joinToString("") { "%02x".format(it) }
+        require(actualHash == expectedHash) { "فشل التحقق من سلامة ملف places.tsv (SHA-256)" }
+
+        val sources = manifest.optJSONArray("sources")
+            ?: throw IllegalArgumentException("قائمة مصادر البيانات مفقودة")
+        require(sources.length() in 1..100) { "عدد مصادر البيانات غير صالح" }
+        val sourceIds = mutableSetOf<String>()
+        for (index in 0 until sources.length()) {
+            val source = sources.getJSONObject(index)
+            val id = source.optString("id").trim()
+            require(id.isNotBlank() && sourceIds.add(id)) { "معرّف مصدر مفقود أو مكرر" }
+            listOf("name", "url", "release", "license", "attribution").forEach { field ->
+                require(source.optString(field).isNotBlank()) {
+                    "بيانات المصدر $id ناقصة: $field"
+                }
+            }
+            require(source.optString("url").startsWith("https://", ignoreCase = true)) {
+                "رابط المصدر $id يجب أن يستخدم HTTPS"
+            }
+        }
+
+        val rowCount = countDatasetRows(dataPayload)
+        require(rowCount > 0 && rowCount == manifest.optInt("featureCount", -1)) {
+            "عدد السجلات لا يطابق featureCount في manifest"
+        }
+        validatePackageProvenance(dataPayload, sourceIds)
+        return importTsv(ByteArrayInputStream(dataPayload))
+    }
+
+    private fun readZipEntryLimited(zip: ZipInputStream, limit: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val read = zip.read(buffer)
+            if (read < 0) break
+            require(output.size().toLong() + read <= limit.toLong()) {
+                "أحد ملفات الحزمة يتجاوز الحد المسموح"
+            }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+
+    private fun countDatasetRows(bytes: ByteArray): Int {
+        var count = 0
+        ByteArrayInputStream(bytes).bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEachIndexed { index, raw ->
+                val line = if (index == 0) raw.removePrefix("\uFEFF") else raw
+                if (line.isBlank() || line.trimStart().startsWith("#")) return@forEachIndexed
+                val columns = line.split('\t')
+                if (index == 0 && columns.size >= 2 &&
+                    columns[0].trim().equals("id", true) &&
+                    columns[1].trim().equals("name", true)) return@forEachIndexed
+                count++
+            }
+        }
+        return count
+    }
+
+    private fun validatePackageProvenance(bytes: ByteArray, sourceIds: Set<String>) {
+        ByteArrayInputStream(bytes).bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEachIndexed { index, raw ->
+                val line = if (index == 0) raw.removePrefix("\uFEFF") else raw
+                if (line.isBlank() || line.trimStart().startsWith("#")) return@forEachIndexed
+                val columns = line.split('\t')
+                if (index == 0 && columns.size >= 2 &&
+                    columns[0].trim().equals("id", true) &&
+                    columns[1].trim().equals("name", true)) return@forEachIndexed
+                require(columns.size == 12) {
+                    "حزم التوزيع تتطلب 12 عموداً مع بيانات المصدر المنظمة (السطر ${index + 1})"
+                }
+                val nameSource = columns[7].trim()
+                val sourceFeatureId = columns[8].trim()
+                require(nameSource in sourceIds && sourceFeatureId.isNotBlank()) {
+                    "مصدر أو معرّف المعلم مفقود/غير معروف في السطر ${index + 1}"
+                }
+                val aliases = parseAlternateNamesJson(columns[11])
+                aliases.forEach { alias ->
+                    if (alias.type == "official" || alias.type == "local" ||
+                        alias.language.substringBefore('-').equals("ar", true)) {
+                        require(alias.source in sourceIds && alias.sourceId.isNotBlank()) {
+                            "الاسم الرسمي/المحلي/العربي البديل بلا مصدر موثق في السطر ${index + 1}"
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -497,6 +639,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
     companion object {
         private const val DATABASE_NAME = "offline_places.db"
         private const val DATABASE_VERSION = 6
+        private const val MAX_MANIFEST_BYTES = 1 * 1024 * 1024
+        private const val MAX_DATASET_BYTES = 50 * 1024 * 1024
 
         fun normalize(value: String): String {
             val withoutMarks = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
