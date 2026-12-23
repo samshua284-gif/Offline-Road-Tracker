@@ -121,5 +121,58 @@ class HotAssetInspectionTests(unittest.TestCase):
                 downloader=lambda _url, _hosts, _limit: b"tiny")
 
 
+    def test_catalog_discovery_inspects_pmtiles_and_geoparquet_for_every_collection(self):
+        import gzip
+        import json
+        import struct
+        from scripts.inspect_oman_assets import inspect_hot_collections
+
+        metadata = gzip.compress(json.dumps({
+            "vector_layers": [{"id": "roads", "fields": {"name": "String"}}]
+        }).encode())
+        header = bytearray(127)
+        header[:7] = b"PMTiles"
+        header[7] = 3
+        struct.pack_into("<Q", header, 24, 127)
+        struct.pack_into("<Q", header, 32, len(metadata))
+        header[97] = 2
+        header[99] = 1
+        pmtiles = bytes(header) + metadata
+
+        import io
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        geo = {"version": "1.1.0", "primary_column": "geometry",
+               "columns": {"geometry": {"encoding": "WKB", "geometry_types": ["LineString"]}}}
+        schema = pa.schema([pa.field("name", pa.string()), pa.field("geometry", pa.binary())],
+                           metadata={b"geo": json.dumps(geo).encode()})
+        sink = io.BytesIO()
+        pq.write_table(pa.Table.from_pylist([], schema=schema), sink)
+        parquet = sink.getvalue()
+        payloads = {"pmtiles": pmtiles, "geoparquet": parquet}
+        catalog_items = [
+            {"collectionId": "hotosm_omn_roads", "itemId": "roads-v1",
+             "assets": {k: {"href": f"https://production-raw-data-api.s3.amazonaws.com/{k}",
+                            "fileSize": len(v)} for k, v in payloads.items()}},
+            {"collectionId": "hotosm_omn_buildings", "itemId": "buildings-v1",
+             "assets": {k: {"href": f"https://production-raw-data-api.s3.amazonaws.com/{k}",
+                            "fileSize": len(v)} for k, v in payloads.items()}},
+        ]
+        inputs = [{
+            "sourceId": item["collectionId"],
+            "collectionId": item["collectionId"],
+            "itemId": item["itemId"],
+            "assets": item["assets"],
+        } for item in catalog_items]
+        results = inspect_hot_collections(
+            inputs, downloader=lambda url, _hosts, _limit: payloads[url.rsplit("/", 1)[-1]])
+        self.assertEqual([r["sourceId"] for r in results],
+                         ["hotosm_omn_roads", "hotosm_omn_buildings"])
+        for result in results:
+            self.assertEqual(result["assets"]["pmtiles"]["inspection"]["vectorLayers"][0]["id"], "roads")
+            self.assertEqual(result["assets"]["geoparquet"]["inspection"]["rowCount"], 0)
+
+
+
 if __name__ == "__main__":
     unittest.main()

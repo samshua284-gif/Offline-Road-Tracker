@@ -363,7 +363,23 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
         from .inspect_oman_assets import inspect_hot_collections
     except ImportError:
         from inspect_oman_assets import inspect_hot_collections
-    hot_asset_inspections = inspect_hot_collections(hot)
+    catalog_inspection_inputs = [
+        {
+            "sourceId": item["collectionId"],
+            "collectionId": item["collectionId"],
+            "itemId": item.get("itemId"),
+            "itemDatetime": item.get("itemDatetime"),
+            "license": item.get("license") or "ODbL-1.0",
+            "attribution": "© OpenStreetMap contributors",
+            "assets": {
+                key: asset for key, asset in item.get("assets", {}).items()
+                if key in {"pmtiles", "geoparquet"}
+            },
+        }
+        for item in hot_catalog_layers
+        if item.get("availabilityStatus") == "published_assets_found"
+    ]
+    hot_asset_inspections = inspect_hot_collections(catalog_inspection_inputs)
     geonames = []
     for source in registry["sources"]:
         if source.get("id", "").startswith("geonames-") and source.get("download"):
@@ -388,7 +404,7 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
             "Sentinel-2 scenes are selected inputs, not a cloud-free national mosaic; 10 m is not street-level imagery.",
             "Copernicus DEM GLO-30 Public has incomplete public tile availability; unlisted grid cells need a land-boundary intersection check.",
             "Copernicus DEM is a DSM, not a bare-earth DTM.",
-            "HOT PMTiles metadata and GeoParquet schemas are inspected and checksummed; source data still needs transformation, coverage validation and package generation.",
+            "Published HOT PMTiles metadata and GeoParquet schemas are inspected and checksummed for every discovered Oman collection; source data still needs transformation, coverage validation and package generation.",
             "No Arabic names are inferred or translated by this report.",
             "Official Oman map publication and redistribution requirements must be cleared with the national authority."
         ]
