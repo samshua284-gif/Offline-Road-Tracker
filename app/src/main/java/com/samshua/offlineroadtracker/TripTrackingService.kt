@@ -22,6 +22,7 @@ import java.util.Locale
 class TripTrackingService : Service(), LocationListener {
     private lateinit var locationManager: LocationManager
     private var previousLocation: Location? = null
+    private var lastRouteSaveAt = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -42,7 +43,8 @@ class TripTrackingService : Service(), LocationListener {
                 if (intent?.action == ACTION_START) {
                     prefs.edit().putBoolean("active", true)
                         .putLong("started_at", System.currentTimeMillis())
-                        .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f).apply()
+                        .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
+                        .putString("route_points", "[]").apply()
                     previousLocation = null
                 } else if (!prefs.getBoolean("active", false)) {
                     stopSelf()
@@ -80,8 +82,27 @@ class TripTrackingService : Service(), LocationListener {
             if (segment in 1f..500f) distance += segment
         }
         previousLocation = location
-        prefs.edit().putFloat("distance_meters", distance)
-            .putFloat("speed_kmh", if (location.hasSpeed()) location.speed * 3.6f else 0f).apply()
+        val now = System.currentTimeMillis()
+        val shouldStorePoint = previous == null ||
+            previous.distanceTo(location) >= 8f || now - lastRouteSaveAt >= 10_000L
+        val editor = prefs.edit()
+            .putFloat("distance_meters", distance)
+            .putFloat("speed_kmh", if (location.hasSpeed()) location.speed * 3.6f else 0f)
+        if (shouldStorePoint) {
+            val points = runCatching {
+                JSONArray(prefs.getString("route_points", "[]") ?: "[]")
+            }.getOrDefault(JSONArray())
+            if (points.length() < 15000) {
+                points.put(JSONObject().apply {
+                    put("lat", location.latitude)
+                    put("lon", location.longitude)
+                    put("time", now)
+                })
+                editor.putString("route_points", points.toString())
+            }
+            lastRouteSaveAt = now
+        }
+        editor.apply()
     }
 
     private fun finishTrip() {
