@@ -52,7 +52,15 @@ class OfflineAssetDownloadWorker(
             val downloaded = AtomicFileDownloader.download(
                 sourceUrl = sourceUrl,
                 destination = canonicalDestination,
-                expectedSha256 = expectedSha256
+                expectedSha256 = expectedSha256,
+                onProgress = { downloadedBytes, totalBytes ->
+                    setProgressAsync(
+                        Data.Builder()
+                            .putLong(KEY_PROGRESS_BYTES, downloadedBytes)
+                            .putLong(KEY_PROGRESS_TOTAL_BYTES, totalBytes)
+                            .build()
+                    )
+                }
             )
             Result.success(
                 Data.Builder()
@@ -77,6 +85,8 @@ class OfflineAssetDownloadWorker(
         const val KEY_RESULT_PATH = "result_path"
         const val KEY_RESULT_BYTES = "result_bytes"
         const val KEY_RESULT_SHA256 = "result_sha256"
+        const val KEY_PROGRESS_BYTES = "progress_bytes"
+        const val KEY_PROGRESS_TOTAL_BYTES = "progress_total_bytes"
 
         private const val DOWNLOAD_DIRECTORY = "offline-data"
         private const val MAX_RETRIES = 4

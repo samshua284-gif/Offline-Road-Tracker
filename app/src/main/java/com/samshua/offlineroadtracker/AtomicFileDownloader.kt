@@ -22,7 +22,8 @@ object AtomicFileDownloader {
         destination: File,
         expectedSha256: String? = null,
         connectTimeoutMs: Int = 15_000,
-        readTimeoutMs: Int = 60_000
+        readTimeoutMs: Int = 60_000,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): Result {
         require(sourceUrl.startsWith("https://", ignoreCase = true)) {
             "Only HTTPS downloads are allowed"
@@ -84,6 +85,7 @@ object AtomicFileDownloader {
             val finalConnection = checkNotNull(connection)
             val digest = MessageDigest.getInstance("SHA-256")
             var downloaded = 0L
+            val declaredLength = finalConnection.contentLengthLong
             finalConnection.inputStream.use { input ->
                 FileOutputStream(temporary).use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -93,12 +95,12 @@ object AtomicFileDownloader {
                         output.write(buffer, 0, count)
                         digest.update(buffer, 0, count)
                         downloaded += count
+                        onProgress?.invoke(downloaded, declaredLength)
                     }
                     output.fd.sync()
                 }
             }
 
-            val declaredLength = finalConnection.contentLengthLong
             if (declaredLength >= 0 && downloaded != declaredLength) {
                 throw IllegalStateException("Incomplete download")
             }
