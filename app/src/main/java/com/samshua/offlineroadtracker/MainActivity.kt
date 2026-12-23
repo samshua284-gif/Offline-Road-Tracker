@@ -15,6 +15,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
@@ -254,6 +256,7 @@ private fun RoadTrackerApp(
     var placeBeingEdited by remember { mutableStateOf<SavedPlace?>(null) }
     var showPlaceNameDialog by remember { mutableStateOf(false) }
     var searchStatus by remember { mutableStateOf("") }
+    var offlineSearchResults by remember { mutableStateOf<List<OfflinePlaceResult>>(emptyList()) }
     var searchMarker by remember { mutableStateOf<Marker?>(null) }
     val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
     var placeImportStatus by remember { mutableStateOf("قاعدة الأماكن المحلية جاهزة للاستيراد") }
@@ -356,8 +359,21 @@ private fun RoadTrackerApp(
         }
     }
 
+    fun selectOfflinePlace(place: OfflinePlaceResult) {
+        val point = LatLng(place.latitude, place.longitude)
+        mapView.getMapAsync { map ->
+            map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
+            searchMarker?.let { map.removeMarker(it) }
+            searchMarker = map.addMarker(MarkerOptions().position(point).title(place.displayName))
+            selectedMapCoordinate = point
+            searchStatus = "تم تحديد ${place.displayName} من قاعدة البيانات المحلية"
+            offlineSearchResults = emptyList()
+        }
+    }
+
     fun searchMapLocation() {
         val query = searchText.trim()
+        offlineSearchResults = emptyList()
         if (query.isEmpty()) {
             searchStatus = "أدخل اسم مكان أو إحداثيات للبحث"
             return
@@ -390,20 +406,11 @@ private fun RoadTrackerApp(
         Thread {
             val matches = runCatching { offlinePlaceDatabase.search(query, 10) }.getOrDefault(emptyList())
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                val place = matches.firstOrNull()
-                if (place == null) {
-                    searchStatus = "لا توجد نتيجة محلية لهذا الاسم. نزّل حزمة بيانات الأماكن أولاً أو جرّب اسماً آخر."
-                } else {
-                    val point = LatLng(place.latitude, place.longitude)
-                    mapView.getMapAsync { map ->
-                        map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
-                        searchMarker?.let { map.removeMarker(it) }
-                        searchMarker = map.addMarker(
-                            MarkerOptions().position(point).title(place.displayName)
-                        )
-                        selectedMapCoordinate = point
-                        searchStatus = "نتيجة من قاعدة البيانات المحلية: ${place.displayName}"
-                    }
+                offlineSearchResults = matches
+                when (matches.size) {
+                    0 -> searchStatus = "لا توجد نتيجة محلية لهذا الاسم. نزّل حزمة بيانات الأماكن أولاً أو جرّب اسماً آخر."
+                    1 -> selectOfflinePlace(matches.first())
+                    else -> searchStatus = "عُثر على ${matches.size} نتائج محلية؛ اختر المكان الصحيح من القائمة."
                 }
             }
         }.start()
@@ -595,6 +602,44 @@ private fun RoadTrackerApp(
                         Text(searchStatus, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 8.dp))
+                    }
+                    if (offlineSearchResults.size > 1) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
+                        ) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp),
+                                contentPadding = PaddingValues(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(offlineSearchResults) { place ->
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            selectOfflinePlace(place)
+                                        },
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                        )
+                                    ) {
+                                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                            Text(place.displayName, style = MaterialTheme.typography.titleSmall)
+                                            if (!place.nameArabic.isNullOrBlank() &&
+                                                place.nameArabic != place.name) {
+                                                Text(place.name, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            val details = listOf(place.category, place.countryCode)
+                                                .filter { it.isNotBlank() }.joinToString(" • ")
+                                            if (details.isNotBlank()) {
+                                                Text(details, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
