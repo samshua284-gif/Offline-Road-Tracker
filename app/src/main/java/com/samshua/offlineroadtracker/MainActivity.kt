@@ -14,12 +14,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.filled.VolumeUp
@@ -304,17 +307,26 @@ private fun RoadTrackerApp(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    OutlinedButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { tripPanelExpanded = !tripPanelExpanded }
-                    ) {
-                        Text(if (tripPanelExpanded) "إخفاء لوحة الرحلة" else "إظهار لوحة الرحلة")
-                    }
-                    if (tripPanelExpanded) Card {
+                    if (tripPanelExpanded) {
+                        var dragDistance = 0f
                         Column(
-                            Modifier.fillMaxWidth().padding(12.dp),
+                            Modifier.fillMaxWidth().pointerInput(Unit) {
+                                detectVerticalDragGestures(
+                                    onVerticalDrag = { _, amount -> dragDistance += amount },
+                                    onDragEnd = {
+                                        if (dragDistance > 48f) tripPanelExpanded = false
+                                        dragDistance = 0f
+                                    },
+                                    onDragCancel = { dragDistance = 0f }
+                                )
+                            },
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Card {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                             Text(
                                 if (tripRecording) "تسجيل الرحلة جارٍ" else "تسجيل الرحلة",
                                 style = MaterialTheme.typography.titleMedium
@@ -386,10 +398,10 @@ private fun RoadTrackerApp(
                                 "يستمر تسجيل GPS عبر خدمة تعمل في الخلفية، وتُحفظ ملخصات آخر 30 رحلة محلياً.",
                                 style = MaterialTheme.typography.bodySmall
                             )
-                        }
-                    }
-                    if (tripHistory.isNotEmpty()) {
-                        Card {
+                                }
+                            }
+                            if (tripHistory.isNotEmpty()) {
+                                Card {
                             Column(Modifier.fillMaxWidth().padding(12.dp)) {
                                 Text("الرحلات المحفوظة", style = MaterialTheme.typography.titleMedium)
                                 tripHistory.forEachIndexed { index, item ->
@@ -409,6 +421,17 @@ private fun RoadTrackerApp(
                                     )
                                 }
                             }
+                                }
+                            }
+                        }
+                    } else {
+                        FilledTonalButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { tripPanelExpanded = true }
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("إظهار معلومات الرحلة")
                         }
                     }
                 }
