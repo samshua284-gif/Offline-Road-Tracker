@@ -95,6 +95,8 @@ private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNigh
     }
 }
 
+private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double)
+
 private data class TripSummary(
     val durationSeconds: Int,
     val distanceMeters: Float,
@@ -207,6 +209,25 @@ private fun RoadTrackerApp(
     var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var selectedMapCoordinate by remember { mutableStateOf<LatLng?>(null) }
+    val savedPlacesPreferences = remember {
+        context.getSharedPreferences("saved_places", android.content.Context.MODE_PRIVATE)
+    }
+    var savedPlaces by remember {
+        mutableStateOf(runCatching {
+            val array = JSONArray(savedPlacesPreferences.getString("items", "[]") ?: "[]")
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val lat = item.optDouble("latitude", Double.NaN)
+                val lon = item.optDouble("longitude", Double.NaN)
+                if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) null
+                else SavedPlace(item.optLong("id", index.toLong()), item.optString("name"), lat, lon)
+            }
+        }.getOrDefault(emptyList()))
+    }
+    var showSavedPlaces by remember { mutableStateOf(false) }
+    var placeNameDraft by remember { mutableStateOf("") }
+    var placeBeingEdited by remember { mutableStateOf<SavedPlace?>(null) }
+    var showPlaceNameDialog by remember { mutableStateOf(false) }
     var searchStatus by remember { mutableStateOf("") }
     var searchMarker by remember { mutableStateOf<Marker?>(null) }
     val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
@@ -361,6 +382,32 @@ private fun RoadTrackerApp(
                 }
             }
         }.start()
+    }
+
+    fun persistSavedPlaces(items: List<SavedPlace>) {
+        val array = JSONArray()
+        items.forEach { place ->
+            array.put(JSONObject().apply {
+                put("id", place.id)
+                put("name", place.name)
+                put("latitude", place.latitude)
+                put("longitude", place.longitude)
+            })
+        }
+        savedPlacesPreferences.edit().putString("items", array.toString()).apply()
+        savedPlaces = items
+    }
+
+    fun openSavedPlace(place: SavedPlace) {
+        val point = LatLng(place.latitude, place.longitude)
+        mapView.getMapAsync { map ->
+            map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
+            searchMarker?.let { map.removeMarker(it) }
+            searchMarker = map.addMarker(MarkerOptions().position(point).title(place.name))
+            selectedMapCoordinate = point
+            searchStatus = "تم تحديد المكان المحفوظ: ${place.name}"
+        }
+        showSavedPlaces = false
     }
 
     fun centerOnCurrentLocation() {
@@ -540,6 +587,9 @@ private fun RoadTrackerApp(
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start)) {
+                        OutlinedButton(onClick = { showSavedPlaces = true }) {
+                            Text("الأماكن المحفوظة (${savedPlaces.size})")
+                        }
                         OutlinedButton(
                             enabled = routePoints.size >= 2,
                             onClick = {
@@ -577,9 +627,14 @@ private fun RoadTrackerApp(
                                 Text(String.format(Locale.US, "%.6f, %.6f", coordinate.latitude, coordinate.longitude))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
                                 ) {
                                     TextButton(onClick = { selectedMapCoordinate = null }) { Text("إغلاق") }
+                                    OutlinedButton(onClick = {
+                                        placeBeingEdited = null
+                                        placeNameDraft = ""
+                                        showPlaceNameDialog = true
+                                    }) { Text("حفظ المكان") }
                                     Button(onClick = {
                                         val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                         val coordinates = String.format(Locale.US, "%.6f, %.6f", coordinate.latitude, coordinate.longitude)
@@ -720,6 +775,85 @@ private fun RoadTrackerApp(
                     }
                 }
             }
+        }
+        if (showPlaceNameDialog) {
+            AlertDialog(
+                onDismissRequest = { showPlaceNameDialog = false },
+                title = { Text(if (placeBeingEdited == null) "حفظ مكان" else "إعادة تسمية المكان") },
+                text = {
+                    OutlinedTextField(
+                        value = placeNameDraft,
+                        onValueChange = { placeNameDraft = it },
+                        singleLine = true,
+                        label = { Text("اسم المكان") }
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = placeNameDraft.isNotBlank(),
+                        onClick = {
+                            val name = placeNameDraft.trim()
+                            val editing = placeBeingEdited
+                            val updated = if (editing == null) {
+                                val point = selectedMapCoordinate
+                                if (point == null) savedPlaces else savedPlaces + SavedPlace(
+                                    System.currentTimeMillis(), name, point.latitude, point.longitude
+                                )
+                            } else {
+                                savedPlaces.map { if (it.id == editing.id) it.copy(name = name) else it }
+                            }
+                            persistSavedPlaces(updated)
+                            showPlaceNameDialog = false
+                            placeBeingEdited = null
+                        }
+                    ) { Text("حفظ") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showPlaceNameDialog = false }) { Text("إلغاء") }
+                }
+            )
+        }
+        if (showSavedPlaces) {
+            AlertDialog(
+                onDismissRequest = { showSavedPlaces = false },
+                title = { Text("الأماكن المحفوظة") },
+                text = {
+                    if (savedPlaces.isEmpty()) {
+                        Text("لا توجد أماكن محفوظة. اختر نقطة على الخريطة ثم اضغط حفظ المكان.")
+                    } else {
+                        Column(
+                            modifier = Modifier.heightIn(max = 420.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            savedPlaces.forEach { place ->
+                                Card {
+                                    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                                        Text(place.name, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude),
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            TextButton(onClick = { openSavedPlace(place) }) { Text("عرض على الخريطة") }
+                                            TextButton(onClick = {
+                                                placeBeingEdited = place
+                                                placeNameDraft = place.name
+                                                showPlaceNameDialog = true
+                                            }) { Text("إعادة تسمية") }
+                                            TextButton(onClick = {
+                                                persistSavedPlaces(savedPlaces.filterNot { it.id == place.id })
+                                            }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showSavedPlaces = false }) { Text("إغلاق") }
+                }
+            )
         }
         selectedTrip?.let { trip ->
             AlertDialog(
