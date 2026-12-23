@@ -210,6 +210,30 @@ private fun RoadTrackerApp(
     var searchStatus by remember { mutableStateOf("") }
     var searchMarker by remember { mutableStateOf<Marker?>(null) }
     val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
+    var placeImportStatus by remember { mutableStateOf("قاعدة الأماكن المحلية جاهزة للاستيراد") }
+    var placeImportRunning by remember { mutableStateOf(false) }
+    val placeDatasetPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !placeImportRunning) {
+            placeImportRunning = true
+            placeImportStatus = "جارٍ استيراد حزمة الأماكن والتحقق من سجلاتها..."
+            Thread {
+                val result = runCatching {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("تعذر فتح ملف البيانات")
+                    stream.use { offlinePlaceDatabase.importTsv(it) }
+                }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    placeImportRunning = false
+                    placeImportStatus = result.fold(
+                        onSuccess = { count -> "تم تثبيت $count سجل مكان محلياً دون إنترنت" },
+                        onFailure = { error -> "فشل استيراد الحزمة؛ بقيت البيانات السابقة كما هي: ${error.message ?: "ملف غير صالح"}" }
+                    )
+                }
+            }.start()
+        }
+    }
     var routePolyline by remember { mutableStateOf<Polyline?>(null) }
     var selectedTrip by remember { mutableStateOf<TripSummary?>(null) }
     var tripHistory by remember {
@@ -499,6 +523,21 @@ private fun RoadTrackerApp(
                         Text(searchStatus, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 8.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            enabled = !placeImportRunning,
+                            onClick = { placeDatasetPicker.launch(arrayOf("text/*", "text/tab-separated-values", "application/octet-stream")) }
+                        ) { Text(if (placeImportRunning) "جارٍ الاستيراد..." else "استيراد بيانات الأماكن") }
+                        Text(
+                            placeImportStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start)) {
                         OutlinedButton(
