@@ -7,14 +7,20 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapView
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -23,6 +29,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MapLibre.getInstance(this)
         arabicTts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val result = arabicTts?.setLanguage(Locale("ar"))
@@ -33,11 +40,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             RoadTrackerApp(
                 onSpeak = { message ->
-                    if (ttsReady) {
-                        arabicTts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "road-guide")
-                    }
+                    if (ttsReady) arabicTts?.speak(
+                        message, TextToSpeech.QUEUE_FLUSH, null, "road-guide"
+                    )
                 },
-                voiceAvailable = { ttsReady }
+                voiceAvailable = ttsReady
             )
         }
     }
@@ -54,13 +61,47 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun RoadTrackerApp(
     onSpeak: (String) -> Unit,
-    voiceAvailable: () -> Boolean
+    voiceAvailable: Boolean
 ) {
-    var selectedLayer by remember { mutableStateOf("خريطة الطريق") }
     var showLayers by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
-    var searchMessage by remember { mutableStateOf("") }
     var voiceEnabled by remember { mutableStateOf(true) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val mapView = remember {
+        MapView(context).apply {
+            onCreate(null)
+            getMapAsync { map ->
+                // Temporary online style for validating the native map renderer.
+                // Offline country packages and licensed imagery sources are a later stage.
+                map.setStyle("https://tiles.openfreemap.org/styles/liberty")
+                map.cameraPosition = CameraPosition.Builder()
+                    .target(LatLng(23.5880, 58.3829))
+                    .zoom(6.0)
+                    .build()
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mapView.onPause()
+            mapView.onStop()
+            mapView.onDestroy()
+        }
+    }
 
     MaterialTheme {
         Scaffold(
@@ -75,73 +116,74 @@ private fun RoadTrackerApp(
                 )
             }
         ) { padding ->
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                OutlinedTextField(
-                    value = searchText,
-                    onValueChange = { searchText = it; searchMessage = "" },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("ابحث عن مدينة أو مكان أو طريق") },
-                    trailingIcon = {
-                        IconButton(onClick = {
-                            searchMessage = if (searchText.isBlank()) {
-                                "اكتب اسم المكان أولاً"
-                            } else {
-                                "سيتم البحث في بيانات الخرائط المحمّلة على الهاتف"
-                            }
-                        }) {
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                AndroidView(
+                    factory = { mapView },
+                    modifier = Modifier.fillMaxSize()
+                )
+                Column(
+                    Modifier.fillMaxWidth().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchText,
+                        onValueChange = { searchText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("ابحث عن مدينة أو قرية أو مكان") },
+                        trailingIcon = {
                             Icon(Icons.Default.Search, contentDescription = "بحث")
                         }
-                    }
-                )
-                if (searchMessage.isNotBlank()) {
-                    Text(searchMessage, style = MaterialTheme.typography.bodySmall)
-                }
-                Spacer(Modifier.height(24.dp))
-                Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(56.dp))
-                Spacer(Modifier.height(12.dp))
-                Text("مرحباً بك في مسجل الطريق", style = MaterialTheme.typography.headlineSmall)
-                Text("الطبقة المحددة: $selectedLayer")
-                Spacer(Modifier.height(20.dp))
-                Button(onClick = { showLayers = true }) { Text("اختيار طبقة الخريطة") }
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("الإرشاد الصوتي العربي")
-                    Spacer(Modifier.width(8.dp))
-                    Switch(checked = voiceEnabled, onCheckedChange = { voiceEnabled = it })
-                }
-                OutlinedButton(
-                    onClick = {
-                        if (voiceEnabled) {
-                            onSpeak("مرحباً بك في مسجل الطريق. الإرشاد الصوتي العربي جاهز للاختبار.")
+                    )
+                    Card {
+                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                            Text(
+                                "معاينة الخريطة في عُمان",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                "هذه المعاينة تحتاج إلى الإنترنت حالياً. تنزيل الخرائط والعمل دون اتصال قيد التطوير.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row {
+                                    Text("الصوت العربي")
+                                    Switch(
+                                        checked = voiceEnabled,
+                                        onCheckedChange = { voiceEnabled = it }
+                                    )
+                                }
+                                IconButton(
+                                    enabled = voiceEnabled && voiceAvailable,
+                                    onClick = { onSpeak("أنت تعرض خريطة سلطنة عُمان.") }
+                                ) {
+                                    Icon(Icons.Default.VolumeUp, contentDescription = "اختبار الإرشاد الصوتي")
+                                }
+                            }
                         }
-                    },
-                    enabled = voiceEnabled && voiceAvailable()
-                ) {
-                    Icon(Icons.Default.VolumeUp, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("اختبار الصوت العربي")
+                    }
                 }
-                Text(
-                    "البحث الفعلي في الأماكن والطرق سيرتبط بفهرس الخرائط بعد دمج محرك الخرائط غير المتصل.",
-                    style = MaterialTheme.typography.bodySmall
-                )
             }
         }
         if (showLayers) {
             ModalBottomSheet(onDismissRequest = { showLayers = false }) {
-                Text("نوع الخريطة", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
+                Text(
+                    "طبقات الخرائط",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
                 listOf("خريطة الطريق", "القمر الصناعي", "هجين", "التضاريس").forEach { layer ->
-                    TextButton(
-                        onClick = { selectedLayer = layer; showLayers = false },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                    ) { Text(if (selectedLayer == layer) "✓  $layer" else layer) }
+                    ListItem(
+                        headlineContent = { Text(layer) },
+                        supportingContent = {
+                            Text("سيتم تفعيل مصدر هذه الطبقة ضمن مرحلة الخرائط غير المتصلة")
+                        }
+                    )
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(20.dp))
             }
         }
     }
