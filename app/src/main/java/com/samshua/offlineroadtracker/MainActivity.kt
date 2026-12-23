@@ -1212,7 +1212,7 @@ private fun RoadTrackerApp(
                                 Modifier.fillMaxWidth().padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(region.name, style = MaterialTheme.typography.titleSmall)
+                                Text(region.name.ifBlank { "منطقة بلا اسم" }, style = MaterialTheme.typography.titleSmall)
                                 Text(
                                     "نوع الحزمة: " + when (region.layerType) {
                                         "road" -> "الطرق"
