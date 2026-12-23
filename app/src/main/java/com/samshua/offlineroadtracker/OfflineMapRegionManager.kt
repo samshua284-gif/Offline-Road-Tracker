@@ -21,7 +21,8 @@ internal class OfflineMapRegionManager(context: Context) {
         onError: (String) -> Unit
     ) {
         manager.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
-            override fun onList(regions: Array<OfflineRegion>) {
+            override fun onList(offlineRegions: Array<OfflineRegion>?) {
+                val regions = offlineRegions ?: emptyArray()
                 if (regions.isEmpty()) {
                     onRegions(emptyList())
                     return
@@ -64,8 +65,8 @@ internal class OfflineMapRegionManager(context: Context) {
 
     fun delete(id: Long, onDeleted: () -> Unit, onError: (String) -> Unit) {
         manager.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
-            override fun onList(regions: Array<OfflineRegion>) {
-                val region = regions.firstOrNull { it.id == id }
+            override fun onList(offlineRegions: Array<OfflineRegion>?) {
+                val region = offlineRegions?.firstOrNull { it.id == id }
                 if (region == null) {
                     onError("المنطقة غير موجودة")
                     return
