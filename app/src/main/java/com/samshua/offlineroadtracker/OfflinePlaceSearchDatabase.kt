@@ -182,7 +182,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             "\"" + token.replace("\"", "") + "\"*"
         }
         val db = readableDatabase
-        val results = mutableListOf<OfflinePlaceResult>()
+        val matchedPlaces = mutableListOf<Pair<Long, OfflinePlaceResult>>()
         db.rawQuery(
             """SELECT p.name, p.latitude, p.longitude, p.category, p.country_code,
                       p.name_ar, p.name_source, p.source_id, p.alternate_names, p.id, p.name_language
@@ -197,19 +197,23 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 val lat = cursor.getDouble(1)
                 val lon = cursor.getDouble(2)
                 if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
-                    results += OfflinePlaceResult(
-                        cursor.getString(0), lat, lon,
-                        cursor.getString(3) ?: "", cursor.getString(4) ?: "",
-                        cursor.getString(5)?.takeIf { it.isNotBlank() },
-                        cursor.getString(6) ?: "", cursor.getString(7) ?: "",
-                        cursor.getString(8) ?: "",
-                        readAlternateNameRecords(db, cursor.getLong(9)),
-                        cursor.getString(10) ?: ""
+                    matchedPlaces.add(
+                        cursor.getLong(9) to OfflinePlaceResult(
+                            cursor.getString(0), lat, lon,
+                            cursor.getString(3) ?: "", cursor.getString(4) ?: "",
+                            cursor.getString(5)?.takeIf { it.isNotBlank() },
+                            cursor.getString(6) ?: "", cursor.getString(7) ?: "",
+                            cursor.getString(8) ?: "",
+                            nameLanguage = cursor.getString(10) ?: ""
+                        )
                     )
                 }
             }
         }
-        return results
+        val alternateNamesByPlace = readAlternateNameRecords(db, matchedPlaces.map { it.first })
+        return matchedPlaces.map { (placeId, place) ->
+            place.copy(alternateNameRecords = alternateNamesByPlace[placeId].orEmpty())
+        }
     }
 
     /**
@@ -440,21 +444,28 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         }
     }
 
-    private fun readAlternateNameRecords(db: SQLiteDatabase, placeId: Long): List<OfflineAlternateName> {
-        val records = mutableListOf<OfflineAlternateName>()
+    private fun readAlternateNameRecords(
+        db: SQLiteDatabase,
+        placeIds: List<Long>
+    ): Map<Long, List<OfflineAlternateName>> {
+        if (placeIds.isEmpty()) return emptyMap()
+        val recordsByPlace = linkedMapOf<Long, MutableList<OfflineAlternateName>>()
+        val placeholders = placeIds.joinToString(",") { "?" }
         db.rawQuery(
-            "SELECT name, language, name_type, source, source_id FROM place_alternate_names WHERE place_id = ? ORDER BY id",
-            arrayOf(placeId.toString())
+            "SELECT place_id, name, language, name_type, source, source_id " +
+                "FROM place_alternate_names WHERE place_id IN ($placeholders) ORDER BY place_id, id",
+            placeIds.map { it.toString() }.toTypedArray()
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                records += OfflineAlternateName(
-                    cursor.getString(0), cursor.getString(1) ?: "",
-                    cursor.getString(2) ?: "other", cursor.getString(3) ?: "",
-                    cursor.getString(4) ?: ""
+                val placeId = cursor.getLong(0)
+                recordsByPlace.getOrPut(placeId) { mutableListOf() } += OfflineAlternateName(
+                    cursor.getString(1), cursor.getString(2) ?: "",
+                    cursor.getString(3) ?: "other", cursor.getString(4) ?: "",
+                    cursor.getString(5) ?: ""
                 )
             }
         }
-        return records
+        return recordsByPlace
     }
 
     companion object {
