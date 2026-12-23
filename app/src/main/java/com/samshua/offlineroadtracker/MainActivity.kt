@@ -7,9 +7,6 @@ import android.content.pm.PackageManager
 import org.json.JSONArray
 import org.json.JSONObject
 import android.location.LocationManager
-import android.location.Geocoder
-import android.os.Handler
-import android.os.Looper
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
@@ -212,6 +209,7 @@ private fun RoadTrackerApp(
     var selectedMapCoordinate by remember { mutableStateOf<LatLng?>(null) }
     var searchStatus by remember { mutableStateOf("") }
     var searchMarker by remember { mutableStateOf<Marker?>(null) }
+    val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
     var routePolyline by remember { mutableStateOf<Polyline?>(null) }
     var selectedTrip by remember { mutableStateOf<TripSummary?>(null) }
     var tripHistory by remember {
@@ -318,30 +316,23 @@ private fun RoadTrackerApp(
             }
             return
         }
-        if (!Geocoder.isPresent()) {
-            searchStatus = "خدمة البحث عن أسماء الأماكن غير متاحة على هذا الجهاز"
-            return
-        }
-        searchStatus = "جارٍ البحث عن المكان..."
+        searchStatus = "جارٍ البحث في قاعدة الأماكن المحفوظة على الجهاز..."
         Thread {
-            val matches = runCatching {
-                @Suppress("DEPRECATION")
-                Geocoder(context, Locale.getDefault()).getFromLocationName(query, 5)
-            }.getOrNull()
-            Handler(Looper.getMainLooper()).post {
-                val place = matches?.firstOrNull()
+            val matches = runCatching { offlinePlaceDatabase.search(query, 10) }.getOrDefault(emptyList())
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val place = matches.firstOrNull()
                 if (place == null) {
-                    searchStatus = "لم يتم العثور على المكان؛ تحقق من الاتصال أو جرّب اسماً آخر"
+                    searchStatus = "لا توجد نتيجة محلية لهذا الاسم. نزّل حزمة بيانات الأماكن أولاً أو جرّب اسماً آخر."
                 } else {
                     val point = LatLng(place.latitude, place.longitude)
                     mapView.getMapAsync { map ->
                         map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
                         searchMarker?.let { map.removeMarker(it) }
                         searchMarker = map.addMarker(
-                            MarkerOptions().position(point).title(place.featureName ?: query)
+                            MarkerOptions().position(point).title(place.name)
                         )
                         selectedMapCoordinate = point
-                        searchStatus = "تم العثور على: ${place.featureName ?: query}"
+                        searchStatus = "نتيجة من قاعدة البيانات المحلية: ${place.name}"
                     }
                 }
             }
@@ -497,7 +488,7 @@ private fun RoadTrackerApp(
                         onValueChange = { searchText = it },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        placeholder = { Text("اسم مكان أو إحداثيات: 23.5880, 58.3829") },
+                        placeholder = { Text("بحث محلي: اسم مكان أو إحداثيات 23.5880, 58.3829") },
                         trailingIcon = {
                             IconButton(onClick = { searchMapLocation() }) {
                                 Icon(Icons.Default.Search, contentDescription = "بحث عن مكان أو إحداثيات")
