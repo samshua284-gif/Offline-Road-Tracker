@@ -38,6 +38,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Observer
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -128,6 +131,16 @@ private fun RoadTrackerApp(
     voiceAvailable: Boolean
 ) {
     val context = LocalContext.current
+    var offlineDownloadWorkInfos by remember { mutableStateOf<List<WorkInfo>>(emptyList()) }
+    DisposableEffect(context) {
+        val downloadWorkLiveData = WorkManager.getInstance(context)
+            .getWorkInfosByTagLiveData(OfflineAssetDownloadWorker.TAG_OFFLINE_ASSET_DOWNLOAD)
+        val observer = Observer<List<WorkInfo>> { workInfos ->
+            offlineDownloadWorkInfos = workInfos.orEmpty()
+        }
+        downloadWorkLiveData.observeForever(observer)
+        onDispose { downloadWorkLiveData.removeObserver(observer) }
+    }
     var showLayers by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
@@ -679,11 +692,50 @@ private fun RoadTrackerApp(
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(horizontal = 24.dp)
                 )
+                Text(
+                    "حالة تنزيل البيانات",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                )
+                if (offlineDownloadWorkInfos.isEmpty()) {
+                    Text("لا توجد تنزيلات قيد التشغيل حالياً", modifier = Modifier.padding(horizontal = 24.dp))
+                } else {
+                    offlineDownloadWorkInfos.forEach { workInfo ->
+                        val downloaded = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_BYTES, 0L)
+                        val total = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_TOTAL_BYTES, -1L)
+                        val status = when (workInfo.state) {
+                            WorkInfo.State.ENQUEUED -> "في قائمة الانتظار"
+                            WorkInfo.State.RUNNING -> "جارٍ التنزيل"
+                            WorkInfo.State.SUCCEEDED -> "اكتمل التنزيل"
+                            WorkInfo.State.FAILED -> "فشل التنزيل"
+                            WorkInfo.State.BLOCKED -> "بانتظار مهمة أخرى"
+                            WorkInfo.State.CANCELLED -> "أُلغي التنزيل"
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(status, style = MaterialTheme.typography.bodyMedium)
+                            if (workInfo.state == WorkInfo.State.RUNNING && total > 0L) {
+                                val fraction = (downloaded.toFloat() / total).coerceIn(0f, 1f)
+                                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                                Text("\${(fraction * 100).toInt()}% • \${downloaded / 1024} / \${total / 1024} KB",
+                                    style = MaterialTheme.typography.bodySmall)
+                            } else if (workInfo.state == WorkInfo.State.RUNNING && downloaded > 0L) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text("تم تنزيل \${downloaded / 1024} KB", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                Divider(Modifier.padding(vertical = 8.dp))
+                Text("طبقات الخرائط", style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 24.dp))
                 listOf("خريطة الطريق", "القمر الصناعي", "هجين", "التضاريس").forEach { layer ->
                     ListItem(
                         headlineContent = { Text(layer) },
                         supportingContent = {
-                            Text("سيتم تفعيل مصدر هذه الطبقة ضمن مرحلة الخرائط غير المتصلة")
+                            Text("مصدر هذه الطبقة غير مفعّل بعد؛ لن تظهر كمتاحة دون إنترنت قبل تنزيل بياناتها والتحقق منها")
                         }
                     )
                 }
