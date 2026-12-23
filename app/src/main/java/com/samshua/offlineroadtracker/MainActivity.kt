@@ -411,24 +411,22 @@ private fun RoadTrackerApp(
                         }
                     }
                     Card {
-                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                            Text(locationMessage, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            locationMessage,
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (voiceEnabled) {
+                        Card {
                             Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                Modifier.fillMaxWidth().padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row {
-                                    Text("الصوت العربي")
-                                    Switch(
-                                        checked = voiceEnabled,
-                                        onCheckedChange = {
-                                            voiceEnabled = it
-                                            appPreferences.edit().putBoolean("voice_enabled", it).apply()
-                                        }
-                                    )
-                                }
+                                Text("الصوت العربي")
                                 IconButton(
-                                    enabled = voiceEnabled && voiceAvailable,
+                                    enabled = voiceAvailable,
                                     onClick = { onSpeak("أنت تعرض الخريطة. تم تجهيز اختبار الصوت العربي.") }
                                 ) {
                                     Icon(Icons.Default.VolumeUp, contentDescription = "اختبار الإرشاد الصوتي")
