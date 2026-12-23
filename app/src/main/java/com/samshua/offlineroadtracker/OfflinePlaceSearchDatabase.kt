@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.io.InputStream
 
 internal data class OfflinePlaceResult(
     val name: String,
@@ -78,6 +79,63 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             }
         }
         return results
+    }
+
+    /**
+     * Replaces the index from UTF-8 TSV rows:
+     * id, name, latitude, longitude, category, country code.
+     * The entire replacement is transactional: malformed or empty datasets leave
+     * the previously installed index untouched.
+     */
+    fun importTsv(input: InputStream): Int {
+        val db = writableDatabase
+        var imported = 0
+        db.beginTransaction()
+        try {
+            db.delete("places_fts", null, null)
+            db.delete("places", null, null)
+            input.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEachIndexed { index, line ->
+                    if (line.isBlank() || line.startsWith("#")) return@forEachIndexed
+                    val columns = line.split('\\t')
+                    require(columns.size == 6) { "Invalid place row at line ${index + 1}" }
+                    val id = columns[0].toLong()
+                    val name = columns[1].trim()
+                    val latitude = columns[2].toDouble()
+                    val longitude = columns[3].toDouble()
+                    val category = columns[4]
+                    val countryCode = columns[5].uppercase(java.util.Locale.ROOT)
+                    require(id > 0L && name.isNotEmpty())
+                    require(latitude.isFinite() && latitude in -90.0..90.0)
+                    require(longitude.isFinite() && longitude in -180.0..180.0)
+                    val normalized = normalize(name)
+                    val place = ContentValues().apply {
+                        put("id", id)
+                        put("name", name)
+                        put("normalized_name", normalized)
+                        put("latitude", latitude)
+                        put("longitude", longitude)
+                        put("category", category)
+                        put("country_code", countryCode)
+                    }
+                    db.insertOrThrow("places", null, place)
+                    val fts = ContentValues().apply {
+                        put("docid", id)
+                        put("name", name)
+                        put("normalized_name", normalized)
+                        put("category", category)
+                        put("country_code", countryCode)
+                    }
+                    db.insertOrThrow("places_fts", null, fts)
+                    imported++
+                }
+            }
+            require(imported > 0) { "Dataset contains no place records" }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return imported
     }
 
     /** Inserts a place and its FTS row in one transaction. Intended for the dataset importer. */
