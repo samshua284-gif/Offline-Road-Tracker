@@ -42,10 +42,8 @@ internal class OfflineMapRegionDownloader(context: Context) {
             onError("تنزيل هذه الطبقة غير مفعّل بعد؛ لم يُعتمد لها مصدر وبيانات Offline موثوقة.")
             return
         }
-        if (name.isBlank()) {
-            onError("أدخل اسماً للمنطقة قبل بدء التنزيل.")
-            return
-        }
+        // A region name is optional. Keep it empty when the user leaves it
+        // blank; do not invent a geographic label without a verified name.
         val sourceStyle = when (styleUrl) {
             "https://tiles.openfreemap.org/styles/bright" -> "bright"
             "https://tiles.openfreemap.org/styles/dark" -> "dark"
