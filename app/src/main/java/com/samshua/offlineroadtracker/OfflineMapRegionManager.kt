@@ -40,8 +40,17 @@ internal class OfflineMapRegionManager(context: Context) {
                     }.getOrNull()
                     val name = metadata?.optString("name")
                         ?.takeIf { !it.isNullOrBlank() } ?: "منطقة محفوظة #${region.id}"
-                    val layerType = metadata?.optString("layerType", "road")
-                        ?.takeIf { it in setOf("road", "satellite", "hybrid", "terrain") } ?: "road"
+                    val schemaVersion = metadata?.optInt("schemaVersion", 0) ?: 0
+                    // Older packs were created only from the approved OpenFreeMap road style.
+                    // For schema v2, trust the layer label only when its provenance fields agree.
+                    val layerType = when {
+                        schemaVersion < 2 -> "road"
+                        schemaVersion == 2 &&
+                            metadata?.optString("sourceId") == "openfreemap" &&
+                            metadata.optString("layerType") == "road" &&
+                            metadata.optString("sourceStyle") in setOf("bright", "dark") -> "road"
+                        else -> "unknown"
+                    }
                     region.getStatus(object : OfflineRegion.OfflineRegionStatusCallback {
                         override fun onStatus(status: org.maplibre.android.offline.OfflineRegionStatus?) {
                             results[index] = OfflineMapRegionInfo(
