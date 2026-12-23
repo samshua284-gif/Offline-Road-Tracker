@@ -5,6 +5,15 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.InputStream
+import org.json.JSONArray
+
+internal data class OfflineAlternateName(
+    val name: String,
+    val language: String = "",
+    val type: String = "other",
+    val source: String = "",
+    val sourceId: String = ""
+)
 
 internal data class OfflinePlaceResult(
     val name: String,
@@ -15,7 +24,8 @@ internal data class OfflinePlaceResult(
     val nameArabic: String? = null,
     val nameSource: String = "",
     val sourceId: String = "",
-    val alternateNames: String = ""
+    val alternateNames: String = "",
+    val alternateNameRecords: List<OfflineAlternateName> = emptyList()
 ) {
     /** Use Arabic only when the dataset explicitly supplies a verified Arabic name. */
     val displayName: String get() = nameArabic?.takeIf { it.isNotBlank() } ?: name
@@ -45,6 +55,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             )""".trimIndent()
         )
         db.execSQL("CREATE INDEX places_name_idx ON places(normalized_name)")
+        createAlternateNamesTable(db)
         db.execSQL(
             """CREATE VIRTUAL TABLE places_fts USING fts4(
                 name,
@@ -138,6 +149,24 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 }
             }
         }
+        if (oldVersion < 5) {
+            createAlternateNamesTable(db)
+            db.rawQuery("SELECT id, alternate_names FROM places WHERE alternate_names <> ''", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val placeId = cursor.getLong(0)
+                    cursor.getString(1).orEmpty().split('|').map { it.trim() }
+                        .filter { it.isNotEmpty() }.distinct().forEach { legacyName ->
+                            val values = ContentValues().apply {
+                                put("place_id", placeId)
+                                put("name", legacyName)
+                                put("language", "")
+                                put("name_type", "other")
+                            }
+                            db.insertOrThrow("place_alternate_names", null, values)
+                        }
+                }
+            }
+        }
     }
 
     fun search(query: String, limit: Int = 12): List<OfflinePlaceResult> {
@@ -151,7 +180,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         val results = mutableListOf<OfflinePlaceResult>()
         db.rawQuery(
             """SELECT p.name, p.latitude, p.longitude, p.category, p.country_code,
-                      p.name_ar, p.name_source, p.source_id, p.alternate_names
+                      p.name_ar, p.name_source, p.source_id, p.alternate_names, p.id
                FROM places_fts f
                JOIN places p ON p.id = f.docid
                WHERE places_fts MATCH ?
@@ -168,7 +197,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                         cursor.getString(3) ?: "", cursor.getString(4) ?: "",
                         cursor.getString(5)?.takeIf { it.isNotBlank() },
                         cursor.getString(6) ?: "", cursor.getString(7) ?: "",
-                        cursor.getString(8) ?: ""
+                        cursor.getString(8) ?: "",
+                        readAlternateNameRecords(db, cursor.getLong(9))
                     )
                 }
             }
@@ -178,8 +208,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
 
     /**
      * Replaces the index from UTF-8 TSV rows:
-     * id, name, latitude, longitude, category, country code[, Arabic name, name source, source ID, language, alternate names].
-     * The optional eleventh column stores alternate names separated by |; they remain searchable but are not map labels.
+     * id, name, latitude, longitude, category, country code[, Arabic name, name source, source ID, language, legacy alternate names, structured alternate names JSON].
+     * Column 11 retains legacy pipe-separated aliases; optional column 12 stores name/language/type/source/sourceId objects.
      * Arabic names are never generated from English; an optional Arabic field is accepted only
      * when it contains Arabic-script characters.
      * The entire replacement is transactional: malformed or empty datasets leave
@@ -191,6 +221,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         db.beginTransaction()
         try {
             db.delete("places_fts", null, null)
+            db.delete("place_alternate_names", null, null)
             db.delete("places", null, null)
             input.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 lines.forEachIndexed { index, rawLine ->
@@ -198,7 +229,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                     val line = if (index == 0) rawLine.removePrefix("\uFEFF") else rawLine
                     if (line.isBlank() || line.trimStart().startsWith("#")) return@forEachIndexed
                     val columns = line.split('\t')
-                    require(columns.size == 6 || columns.size == 10 || columns.size == 11) {
+                    require(columns.size == 6 || columns.size == 10 || columns.size == 11 || columns.size == 12) {
                         "Invalid place row at line ${index + 1}"
                     }
                     // Header rows are optional; the documented column order remains fixed.
@@ -214,9 +245,11 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                     val nameSource = columns.getOrNull(7)?.trim().orEmpty()
                     val sourceId = columns.getOrNull(8)?.trim().orEmpty()
                     val nameLanguage = columns.getOrNull(9)?.trim().orEmpty()
-                    val alternateNames = columns.getOrNull(10)?.split('|')
-                        ?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()
-                        ?.joinToString("|").orEmpty()
+                    val legacyAlternateNames = columns.getOrNull(10)?.split('|')
+                        ?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct().orEmpty()
+                    val alternateNameRecords = parseAlternateNamesJson(columns.getOrNull(11).orEmpty())
+                    val alternateNames = (legacyAlternateNames + alternateNameRecords.map { it.name })
+                        .distinct().joinToString("|")
                     require(alternateNames.length <= 2000 &&
                         alternateNames.split('|').size <= 20) {
                         "Too many or too-long alternate names at line ${index + 1}"
@@ -252,9 +285,13 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                         put("country_code", countryCode)
                         put("name_source", nameSource)
                         put("source_id", sourceId)
-                        put("alternate_names", alternateNames)
+                        put("alternate_names", allAlternateNames)
                     }
                     db.insertOrThrow("places", null, place)
+                    insertAlternateNameRecords(db, id, alternateNameRecords)
+                    legacyAlternateNames.forEach { legacyName ->
+                        insertAlternateNameRecords(db, id, listOf(OfflineAlternateName(legacyName)))
+                    }
                     val fts = ContentValues().apply {
                         put("docid", id)
                         put("name", name)
@@ -284,16 +321,21 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         longitude: Double,
         category: String = "",
         countryCode: String = "",
-        alternateNames: String = ""
+        alternateNames: String = "",
+        alternateNameRecords: List<OfflineAlternateName> = emptyList()
     ) {
         require(id > 0L && name.isNotBlank())
         require(latitude.isFinite() && latitude in -90.0..90.0)
         require(longitude.isFinite() && longitude in -180.0..180.0)
-        require(alternateNames.length <= 2000 && alternateNames.split('|').size <= 20)
-        val normalized = normalize("$name ${alternateNames.replace('|', ' ')}")
+        val allAlternateNames = (alternateNames.split('|').map { it.trim() }.filter { it.isNotEmpty() } +
+            alternateNameRecords.map { it.name }).distinct().joinToString("|")
+        require(allAlternateNames.length <= 2000 && allAlternateNames.split('|').size <= 20)
+        validateAlternateNameRecords(alternateNameRecords)
+        val normalized = normalize("$name ${allAlternateNames.replace('|', ' ')}")
         val db = writableDatabase
         db.beginTransaction()
         try {
+            db.delete("place_alternate_names", "place_id = ?", arrayOf(id.toString()))
             db.delete("places", "id = ?", arrayOf(id.toString()))
             val values = ContentValues().apply {
                 put("id", id)
@@ -306,6 +348,10 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 put("alternate_names", alternateNames)
             }
             db.insertOrThrow("places", null, values)
+            insertAlternateNameRecords(db, id, alternateNameRecords)
+            alternateNames.split('|').map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach { legacyName ->
+                insertAlternateNameRecords(db, id, listOf(OfflineAlternateName(legacyName)))
+            }
             db.delete("places_fts", "docid = ?", arrayOf(id.toString()))
             val fts = ContentValues().apply {
                 put("docid", id)
@@ -323,9 +369,86 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         }
     }
 
+    private fun createAlternateNamesTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS place_alternate_names (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                place_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                language TEXT NOT NULL DEFAULT '',
+                name_type TEXT NOT NULL DEFAULT 'other',
+                source TEXT NOT NULL DEFAULT '',
+                source_id TEXT NOT NULL DEFAULT '',
+                UNIQUE(place_id, name, language, name_type)
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS place_alt_names_place_idx ON place_alternate_names(place_id)")
+    }
+
+    private fun parseAlternateNamesJson(raw: String): List<OfflineAlternateName> {
+        if (raw.isBlank()) return emptyList()
+        val array = JSONArray(raw)
+        require(array.length() <= 20) { "Too many structured alternate names" }
+        val records = (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            OfflineAlternateName(
+                name = item.optString("name").trim(),
+                language = item.optString("language").trim(),
+                type = item.optString("type", "other").trim().ifBlank { "other" },
+                source = item.optString("source").trim(),
+                sourceId = item.optString("sourceId").trim()
+            )
+        }
+        validateAlternateNameRecords(records)
+        return records
+    }
+
+    private fun validateAlternateNameRecords(records: List<OfflineAlternateName>) {
+        require(records.size <= 20) { "Too many alternate names" }
+        records.forEach { record ->
+            require(record.name.isNotBlank() && record.name.length <= 200)
+            require(record.language.isEmpty() ||
+                record.language.matches(Regex("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")))
+            require(record.type in setOf("official", "local", "historic", "transliteration", "other"))
+            require(record.source.length <= 300 && record.sourceId.length <= 200)
+        }
+    }
+
+    private fun insertAlternateNameRecords(db: SQLiteDatabase, placeId: Long, records: List<OfflineAlternateName>) {
+        validateAlternateNameRecords(records)
+        records.distinctBy { listOf(it.name, it.language, it.type) }.forEach { record ->
+            val values = ContentValues().apply {
+                put("place_id", placeId)
+                put("name", record.name)
+                put("language", record.language)
+                put("name_type", record.type)
+                put("source", record.source)
+                put("source_id", record.sourceId)
+            }
+            db.insertOrThrow("place_alternate_names", null, values)
+        }
+    }
+
+    private fun readAlternateNameRecords(db: SQLiteDatabase, placeId: Long): List<OfflineAlternateName> {
+        val records = mutableListOf<OfflineAlternateName>()
+        db.rawQuery(
+            "SELECT name, language, name_type, source, source_id FROM place_alternate_names WHERE place_id = ? ORDER BY id",
+            arrayOf(placeId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                records += OfflineAlternateName(
+                    cursor.getString(0), cursor.getString(1) ?: "",
+                    cursor.getString(2) ?: "other", cursor.getString(3) ?: "",
+                    cursor.getString(4) ?: ""
+                )
+            }
+        }
+        return records
+    }
+
     companion object {
         private const val DATABASE_NAME = "offline_places.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 5
 
         fun normalize(value: String): String {
             val withoutMarks = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
