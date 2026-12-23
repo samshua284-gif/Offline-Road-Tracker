@@ -83,6 +83,7 @@ private fun RoadTrackerApp(
     onSpeak: (String) -> Unit,
     voiceAvailable: Boolean
 ) {
+    val context = LocalContext.current
     var showLayers by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     val appPreferences = remember {
@@ -95,7 +96,6 @@ private fun RoadTrackerApp(
     var tripRecording by remember { mutableStateOf(false) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
-    val context = LocalContext.current
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
     var previousTripLocation by remember { mutableStateOf<Location?>(null) }
     var tripHistory by remember {
