@@ -1,0 +1,83 @@
+package com.samshua.offlineroadtracker
+
+import android.content.Context
+import org.json.JSONObject
+import org.maplibre.android.offline.OfflineManager
+import org.maplibre.android.offline.OfflineRegion
+
+internal data class OfflineMapRegionInfo(
+    val id: Long,
+    val name: String,
+    val completedResources: Long,
+    val requiredResources: Long,
+    val isComplete: Boolean
+)
+
+internal class OfflineMapRegionManager(context: Context) {
+    private val manager = OfflineManager.getInstance(context.applicationContext)
+
+    fun list(
+        onRegions: (List<OfflineMapRegionInfo>) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        manager.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
+            override fun onList(regions: Array<OfflineRegion>) {
+                if (regions.isEmpty()) {
+                    onRegions(emptyList())
+                    return
+                }
+                val results = java.util.Collections.synchronizedList(
+                    MutableList<OfflineMapRegionInfo?>(regions.size) { null }
+                )
+                var remaining = regions.size
+                regions.forEachIndexed { index, region ->
+                    val metadata = runCatching {
+                        JSONObject(String(region.metadata, Charsets.UTF_8))
+                    }.getOrNull()
+                    val name = metadata?.optString("name")
+                        ?.takeIf { !it.isNullOrBlank() } ?: "منطقة محفوظة #${region.id}"
+                    region.getStatus(object : OfflineRegion.OfflineRegionStatusCallback {
+                        override fun onStatus(status: org.maplibre.android.offline.OfflineRegionStatus?) {
+                            results[index] = OfflineMapRegionInfo(
+                                region.id,
+                                name,
+                                status?.completedResourceCount ?: 0L,
+                                status?.requiredResourceCount ?: 0L,
+                                status?.isComplete ?: false
+                            )
+                            remaining--
+                            if (remaining == 0) onRegions(results.filterNotNull())
+                        }
+
+                        override fun onError(error: String?) {
+                            results[index] = OfflineMapRegionInfo(region.id, name, 0L, 0L, false)
+                            remaining--
+                            if (remaining == 0) onRegions(results.filterNotNull())
+                        }
+                    })
+                }
+            }
+
+            override fun onError(error: String) = onError(error)
+        })
+    }
+
+    fun delete(id: Long, onDeleted: () -> Unit, onError: (String) -> Unit) {
+        manager.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
+            override fun onList(regions: Array<OfflineRegion>) {
+                val region = regions.firstOrNull { it.id == id }
+                if (region == null) {
+                    onError("المنطقة غير موجودة")
+                    return
+                }
+                region.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
+                    override fun onDelete() = onDeleted()
+                    override fun onError(error: String) = onError(error)
+                })
+            }
+
+            override fun onError(error: String) = onError(error)
+        })
+    }
+}

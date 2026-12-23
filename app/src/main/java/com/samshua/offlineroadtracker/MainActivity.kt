@@ -162,6 +162,19 @@ private fun RoadTrackerApp(
     var offlineMapProgress by remember { mutableFloatStateOf(0f) }
     var offlineMapRunning by remember { mutableStateOf(false) }
     val offlineMapDownloader = remember(context) { OfflineMapRegionDownloader(context) }
+    var savedOfflineRegions by remember { mutableStateOf<List<OfflineMapRegionInfo>>(emptyList()) }
+    var offlineRegionsMessage by remember { mutableStateOf("لم يتم تحميل قائمة المناطق بعد") }
+    var regionPendingDelete by remember { mutableStateOf<OfflineMapRegionInfo?>(null) }
+    val offlineRegionManager = remember(context) { OfflineMapRegionManager(context) }
+    fun refreshOfflineRegions() {
+        offlineRegionManager.list(
+            onRegions = {
+                savedOfflineRegions = it
+                offlineRegionsMessage = if (it.isEmpty()) "لا توجد مناطق محفوظة حتى الآن" else "عدد المناطق المحفوظة: ${it.size}"
+            },
+            onError = { offlineRegionsMessage = "تعذر قراءة المناطق المحفوظة: $it" }
+        )
+    }
     var showSettings by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     val appPreferences = remember {
@@ -358,7 +371,33 @@ private fun RoadTrackerApp(
                 TopAppBar(
                     title = { Text(if (showSettings) "الإعدادات" else "مسجل الطريق") },
                     navigationIcon = {
-                        if (showSettings) {
+                        regionPendingDelete?.let { region ->
+            AlertDialog(
+                onDismissRequest = { regionPendingDelete = null },
+                title = { Text("حذف المنطقة نهائياً؟") },
+                text = { Text("سيتم حذف بيانات الخريطة المحفوظة لهذه المنطقة من الهاتف. لا يمكن استعادتها دون تنزيلها مرة أخرى.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        offlineRegionManager.delete(
+                            region.id,
+                            onDeleted = {
+                                regionPendingDelete = null
+                                offlineRegionsMessage = "تم حذف المنطقة وبياناتها"
+                                refreshOfflineRegions()
+                            },
+                            onError = {
+                                regionPendingDelete = null
+                                offlineRegionsMessage = "تعذر حذف المنطقة: $it"
+                            }
+                        )
+                    }) { Text("حذف نهائي", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { regionPendingDelete = null }) { Text("إلغاء") }
+                }
+            )
+        }
+        if (showSettings) {
                             IconButton(onClick = { showSettings = false }) {
                                 Icon(Icons.Default.ArrowBack, contentDescription = "عودة")
                             }
@@ -709,6 +748,7 @@ private fun RoadTrackerApp(
         }
         if (showLayers) {
             ModalBottomSheet(onDismissRequest = { showLayers = false }) {
+                LaunchedEffect(showLayers) { if (showLayers) refreshOfflineRegions() }
                 Text(
                     "طبقات الخرائط",
                     style = MaterialTheme.typography.titleLarge,
@@ -817,6 +857,47 @@ private fun RoadTrackerApp(
                         progress = { offlineMapProgress },
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+                Divider(Modifier.padding(vertical = 8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("المناطق المحفوظة", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { refreshOfflineRegions() }) { Text("تحديث") }
+                }
+                Text(
+                    offlineRegionsMessage,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (savedOfflineRegions.isNotEmpty()) {
+                    savedOfflineRegions.forEach { region ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(region.name, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    if (region.isComplete) "مكتملة ومتاحة للاستخدام دون اتصال" else
+                                        "غير مكتملة: ${region.completedResources} من ${region.requiredResources} مورد",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(onClick = { regionPendingDelete = region }) {
+                                        Text("حذف المنطقة نهائياً", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Divider(Modifier.padding(vertical = 8.dp))
                 Text("طبقات الخرائط", style = MaterialTheme.typography.titleMedium,
