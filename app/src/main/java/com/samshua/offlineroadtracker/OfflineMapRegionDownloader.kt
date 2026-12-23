@@ -42,10 +42,16 @@ internal class OfflineMapRegionDownloader(context: Context) {
             onError("تنزيل هذه الطبقة غير مفعّل بعد؛ لم يُعتمد لها مصدر وبيانات Offline موثوقة.")
             return
         }
-        val styleUri = runCatching { java.net.URI(styleUrl) }.getOrNull()
-        if (styleUri?.scheme != "https" ||
-            styleUri.host != "tiles.openfreemap.org" ||
-            styleUri.path !in setOf("/styles/bright", "/styles/dark")) {
+        if (name.isBlank()) {
+            onError("أدخل اسماً للمنطقة قبل بدء التنزيل.")
+            return
+        }
+        val sourceStyle = when (styleUrl) {
+            "https://tiles.openfreemap.org/styles/bright" -> "bright"
+            "https://tiles.openfreemap.org/styles/dark" -> "dark"
+            else -> null
+        }
+        if (sourceStyle == null) {
             onError("مصدر تنزيل الطرق غير معتمد. استخدم نمط OpenFreeMap النهاري أو الليلي الرسمي.")
             return
         }
@@ -66,7 +72,7 @@ internal class OfflineMapRegionDownloader(context: Context) {
             .put("name", name)
             .put("layerType", "road")
             .put("sourceId", "openfreemap")
-            .put("sourceStyle", if (styleUri.path.endsWith("/dark")) "dark" else "bright")
+            .put("sourceStyle", sourceStyle)
             .put("createdAt", System.currentTimeMillis())
             .put("providerStyle", styleUrl)
             .toString()
