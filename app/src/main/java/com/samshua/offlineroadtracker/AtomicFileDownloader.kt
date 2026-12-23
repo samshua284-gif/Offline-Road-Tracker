@@ -46,20 +46,45 @@ object AtomicFileDownloader {
         val temporary = File.createTempFile(".${destination.name}.", ".part", parent)
         var connection: HttpURLConnection? = null
         try {
-            connection = (URL(sourceUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = connectTimeoutMs
-                readTimeout = readTimeoutMs
-                instanceFollowRedirects = true
-                requestMethod = "GET"
-            }
-            val status = connection.responseCode
-            if (status !in 200..299) {
-                throw IllegalStateException("Download failed with HTTP $status")
+            var currentUrl = URL(sourceUrl)
+            var redirectCount = 0
+            while (true) {
+                require(currentUrl.protocol.equals("https", ignoreCase = true)) {
+                    "Redirects must remain on HTTPS"
+                }
+                connection = (currentUrl.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = connectTimeoutMs
+                    readTimeout = readTimeoutMs
+                    instanceFollowRedirects = false
+                    requestMethod = "GET"
+                }
+                val status = connection.responseCode
+                if (status in REDIRECT_CODES) {
+                    val location = connection.getHeaderField("Location")
+                        ?: throw IllegalStateException("Redirect response has no Location")
+                    if (redirectCount >= MAX_REDIRECTS) {
+                        throw IllegalStateException("Too many redirects")
+                    }
+                    val nextUrl = URL(currentUrl, location)
+                    connection.disconnect()
+                    connection = null
+                    require(nextUrl.protocol.equals("https", ignoreCase = true)) {
+                        "Redirects must remain on HTTPS"
+                    }
+                    currentUrl = nextUrl
+                    redirectCount++
+                    continue
+                }
+                if (status !in 200..299) {
+                    throw IllegalStateException("Download failed with HTTP $status")
+                }
+                break
             }
 
+            val finalConnection = checkNotNull(connection)
             val digest = MessageDigest.getInstance("SHA-256")
             var downloaded = 0L
-            connection.inputStream.use { input ->
+            finalConnection.inputStream.use { input ->
                 FileOutputStream(temporary).use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (true) {
@@ -73,7 +98,7 @@ object AtomicFileDownloader {
                 }
             }
 
-            val declaredLength = connection.contentLengthLong
+            val declaredLength = finalConnection.contentLengthLong
             if (declaredLength >= 0 && downloaded != declaredLength) {
                 throw IllegalStateException("Incomplete download")
             }
@@ -91,4 +116,7 @@ object AtomicFileDownloader {
             if (temporary.exists()) temporary.delete()
         }
     }
+
+    private const val MAX_REDIRECTS = 5
+    private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 }
