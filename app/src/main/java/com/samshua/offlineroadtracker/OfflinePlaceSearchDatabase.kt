@@ -95,19 +95,31 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             db.delete("places_fts", null, null)
             db.delete("places", null, null)
             input.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                lines.forEachIndexed { index, line ->
-                    if (line.isBlank() || line.startsWith("#")) return@forEachIndexed
+                lines.forEachIndexed { index, rawLine ->
+                    // Accept UTF-8 files with or without a BOM and ignore blank/comment rows.
+                    val line = if (index == 0) rawLine.removePrefix("\uFEFF") else rawLine
+                    if (line.isBlank() || line.trimStart().startsWith("#")) return@forEachIndexed
                     val columns = line.split('\t')
                     require(columns.size == 6) { "Invalid place row at line ${index + 1}" }
-                    val id = columns[0].toLong()
+                    // Header rows are optional; the documented column order remains fixed.
+                    if (index == 0 && columns[0].trim().equals("id", true) &&
+                        columns[1].trim().equals("name", true)) return@forEachIndexed
+                    val id = columns[0].trim().toLong()
                     val name = columns[1].trim()
-                    val latitude = columns[2].toDouble()
-                    val longitude = columns[3].toDouble()
-                    val category = columns[4]
-                    val countryCode = columns[5].uppercase(java.util.Locale.ROOT)
-                    require(id > 0L && name.isNotEmpty())
-                    require(latitude.isFinite() && latitude in -90.0..90.0)
-                    require(longitude.isFinite() && longitude in -180.0..180.0)
+                    val latitude = columns[2].trim().toDouble()
+                    val longitude = columns[3].trim().toDouble()
+                    val category = columns[4].trim()
+                    val countryCode = columns[5].trim().uppercase(java.util.Locale.ROOT)
+                    require(id > 0L && name.isNotEmpty()) { "Invalid id or name at line ${index + 1}" }
+                    require(latitude.isFinite() && latitude in -90.0..90.0) {
+                        "Invalid latitude at line ${index + 1}"
+                    }
+                    require(longitude.isFinite() && longitude in -180.0..180.0) {
+                        "Invalid longitude at line ${index + 1}"
+                    }
+                    require(countryCode.isEmpty() || countryCode.matches(Regex("[A-Z]{2}"))) {
+                        "Invalid country code at line ${index + 1}"
+                    }
                     val normalized = normalize(name)
                     val place = ContentValues().apply {
                         put("id", id)
