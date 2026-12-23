@@ -33,6 +33,9 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.annotations.Polyline
+import org.maplibre.android.annotations.PolylineOptions
 import java.util.Locale
 
 private data class TripSummary(
@@ -96,6 +99,10 @@ private fun RoadTrackerApp(
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
+    var routeVisible by remember { mutableStateOf(appPreferences.getBoolean("route_visible", true)) }
+    var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+    var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
+    var routePolyline by remember { mutableStateOf<Polyline?>(null) }
     var tripHistory by remember {
         mutableStateOf(
             runCatching {
@@ -116,7 +123,7 @@ private fun RoadTrackerApp(
             onCreate(null)
             getMapAsync { map ->
                 // Temporary online style for validating the native map renderer.
-                map.setStyle("https://tiles.openfreemap.org/styles/liberty")
+                map.setStyle("https://tiles.openfreemap.org/styles/liberty") { mapInstance = map }
                 map.cameraPosition = CameraPosition.Builder()
                     .target(LatLng(23.5880, 58.3829))
                     .zoom(6.0)
@@ -156,6 +163,14 @@ private fun RoadTrackerApp(
             tripRecording = active
             tripDistanceMeters = live.getFloat("distance_meters", tripDistanceMeters)
             tripSpeedKmh = live.getFloat("speed_kmh", 0f)
+            val savedPoints = runCatching { JSONArray(live.getString("route_points", "[]") ?: "[]") }
+                .getOrDefault(JSONArray())
+            routePoints = (0 until savedPoints.length()).mapNotNull { index ->
+                val point = savedPoints.optJSONObject(index) ?: return@mapNotNull null
+                val lat = point.optDouble("lat", Double.NaN)
+                val lon = point.optDouble("lon", Double.NaN)
+                if (lat.isFinite() && lon.isFinite()) LatLng(lat, lon) else null
+            }
             val startedAt = live.getLong("started_at", 0L)
             if (active && startedAt > 0L) {
                 tripSeconds = ((System.currentTimeMillis() - startedAt) / 1000L).toInt().coerceAtLeast(0)
@@ -163,6 +178,17 @@ private fun RoadTrackerApp(
             delay(1000L)
         }
     }
+    LaunchedEffect(mapInstance, routePoints, routeVisible) {
+        val map = mapInstance ?: return@LaunchedEffect
+        routePolyline?.let { map.removePolyline(it) }
+        routePolyline = null
+        if (routeVisible && routePoints.size >= 2) {
+            routePolyline = map.addPolyline(
+                PolylineOptions().addAll(routePoints).color(android.graphics.Color.BLUE).width(5f)
+            )
+        }
+    }
+
     val locationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
@@ -224,7 +250,14 @@ private fun RoadTrackerApp(
                             Icon(Icons.Default.Search, contentDescription = "بحث")
                         }
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                        OutlinedButton(
+                            enabled = routePoints.size >= 2,
+                            onClick = {
+                                routeVisible = !routeVisible
+                                appPreferences.edit().putBoolean("route_visible", routeVisible).apply()
+                            }
+                        ) { Text(if (routeVisible) "إخفاء المسار" else "إظهار المسار") }
                         FilledTonalButton(onClick = {
                             val fine = ContextCompat.checkSelfPermission(
                                 context, Manifest.permission.ACCESS_FINE_LOCATION
