@@ -213,14 +213,49 @@ internal class OfflineMapPackageManager(context: Context) {
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
-                        layers.put(
-                            JSONObject().put("id", "offline-vector-lines-$assetIndex").put("type", "line")
-                                .put("source", sourceId).put("source-layer", asset.getString("sourceLayer"))
-                                .put("paint", JSONObject()
-                                    .put("line-color", if (isWaterwayLayer) "#3188B8" else "#D18B36")
-                                    .put("line-width", if (isWaterwayLayer) 2.4 else 2.0)
-                                    .put("line-opacity", 0.95))
-                        )
+                        val sourceLayer = asset.getString("sourceLayer")
+                        if (isWaterwayLayer) {
+                            // The verified HOT waterways MVT contains Point, LineString,
+                            // and Polygon features. Render each native geometry explicitly.
+                            layers.put(
+                                JSONObject().put("id", "offline-waterway-polygons-$assetIndex")
+                                    .put("type", "fill").put("source", sourceId)
+                                    .put("source-layer", sourceLayer)
+                                    .put("filter", JSONArray().put("==")
+                                        .put(JSONArray().put("geometry-type")).put("Polygon"))
+                                    .put("paint", JSONObject()
+                                        .put("fill-color", "#78B9D5")
+                                        .put("fill-opacity", 0.28)
+                                        .put("fill-outline-color", "#3188B8"))
+                            )
+                        }
+                        val lineLayer = JSONObject()
+                            .put("id", "offline-vector-lines-$assetIndex").put("type", "line")
+                            .put("source", sourceId).put("source-layer", sourceLayer)
+                            .put("paint", JSONObject()
+                                .put("line-color", if (isWaterwayLayer) "#3188B8" else "#D18B36")
+                                .put("line-width", if (isWaterwayLayer) 2.4 else 2.0)
+                                .put("line-opacity", 0.95))
+                        if (isWaterwayLayer) {
+                            lineLayer.put("filter", JSONArray().put("==")
+                                .put(JSONArray().put("geometry-type")).put("LineString"))
+                        }
+                        layers.put(lineLayer)
+                        if (isWaterwayLayer) {
+                            layers.put(
+                                JSONObject().put("id", "offline-waterway-points-$assetIndex")
+                                    .put("type", "circle").put("source", sourceId)
+                                    .put("source-layer", sourceLayer)
+                                    .put("filter", JSONArray().put("==")
+                                        .put(JSONArray().put("geometry-type")).put("Point"))
+                                    .put("paint", JSONObject()
+                                        .put("circle-radius", 2.5)
+                                        .put("circle-color", "#3188B8")
+                                        .put("circle-stroke-color", "#FFFFFF")
+                                        .put("circle-stroke-width", 0.8)
+                                        .put("circle-opacity", 0.9))
+                            )
+                        }
                         val labelConfigs = asset.optJSONArray("labelLayers")
                             ?: asset.optJSONObject("labels")?.let { legacy -> JSONArray().put(
                                 JSONObject(legacy.toString()).put("id", "default").put("priority", 100)
