@@ -430,7 +430,20 @@ private fun RoadTrackerApp(
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = { selectedTrip = null }) { Text("إغلاق") }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        TextButton(
+                            onClick = {
+                                routeVisible = !routeVisible
+                                appPreferences.edit().putBoolean("route_visible", routeVisible).apply()
+                            }
+                        ) {
+                            Text(if (routeVisible) "إخفاء المسار" else "إظهار المسار")
+                        }
+                        TextButton(onClick = { selectedTrip = null }) { Text("إغلاق") }
+                    }
                 }
             )
         }
