@@ -90,6 +90,7 @@ private fun RoadTrackerApp(
     var tripRecording by remember { mutableStateOf(false) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
+    val context = LocalContext.current
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
     var previousTripLocation by remember { mutableStateOf<Location?>(null) }
     var tripHistory by remember {
@@ -106,7 +107,6 @@ private fun RoadTrackerApp(
             }.getOrDefault(emptyList())
         )
     }
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val mapView = remember {
         MapView(context).apply {
