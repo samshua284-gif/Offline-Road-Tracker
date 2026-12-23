@@ -1,0 +1,140 @@
+package com.samshua.offlineroadtracker
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+internal data class OfflinePlaceResult(
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val category: String,
+    val countryCode: String
+)
+
+/**
+ * Local-only place index. It never performs network requests.
+ * Place records are populated by the verified offline dataset importer.
+ */
+internal class OfflinePlaceSearchDatabase(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE places (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                normalized_name TEXT NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                category TEXT NOT NULL DEFAULT '',
+                country_code TEXT NOT NULL DEFAULT ''
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX places_name_idx ON places(normalized_name)")
+        db.execSQL(
+            """CREATE VIRTUAL TABLE places_fts USING fts4(
+                name,
+                normalized_name,
+                category,
+                country_code,
+                tokenize=unicode61
+            )""".trimIndent()
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Keep the schema migration explicit; never discard the user's offline place data.
+    }
+
+    fun search(query: String, limit: Int = 12): List<OfflinePlaceResult> {
+        val normalized = normalize(query)
+        val tokens = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return emptyList()
+        val matchExpression = tokens.joinToString(" AND ") { token ->
+            "\"" + token.replace("\"", "") + "\"*"
+        }
+        val db = readableDatabase
+        val results = mutableListOf<OfflinePlaceResult>()
+        db.rawQuery(
+            """SELECT p.name, p.latitude, p.longitude, p.category, p.country_code
+               FROM places_fts f
+               JOIN places p ON p.id = f.docid
+               WHERE places_fts MATCH ?
+               ORDER BY length(p.name), p.name
+               LIMIT ?""".trimIndent(),
+            arrayOf(matchExpression, limit.coerceIn(1, 50).toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val lat = cursor.getDouble(1)
+                val lon = cursor.getDouble(2)
+                if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                    results += OfflinePlaceResult(
+                        cursor.getString(0), lat, lon,
+                        cursor.getString(3) ?: "", cursor.getString(4) ?: ""
+                    )
+                }
+            }
+        }
+        return results
+    }
+
+    /** Inserts a place and its FTS row in one transaction. Intended for the dataset importer. */
+    fun insertPlace(
+        id: Long,
+        name: String,
+        latitude: Double,
+        longitude: Double,
+        category: String = "",
+        countryCode: String = ""
+    ) {
+        require(id > 0L && name.isNotBlank())
+        require(latitude.isFinite() && latitude in -90.0..90.0)
+        require(longitude.isFinite() && longitude in -180.0..180.0)
+        val normalized = normalize(name)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("places", "id = ?", arrayOf(id.toString()))
+            val values = ContentValues().apply {
+                put("id", id)
+                put("name", name.trim())
+                put("normalized_name", normalized)
+                put("latitude", latitude)
+                put("longitude", longitude)
+                put("category", category)
+                put("country_code", countryCode.uppercase())
+            }
+            db.insertOrThrow("places", null, values)
+            db.delete("places_fts", "docid = ?", arrayOf(id.toString()))
+            val fts = ContentValues().apply {
+                put("docid", id)
+                put("name", name.trim())
+                put("normalized_name", normalized)
+                put("category", category)
+                put("country_code", countryCode.uppercase())
+            }
+            db.insertOrThrow("places_fts", null, fts)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    companion object {
+        private const val DATABASE_NAME = "offline_places.db"
+        private const val DATABASE_VERSION = 1
+
+        fun normalize(value: String): String {
+            val withoutMarks = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{Mn}+"), "")
+            return withoutMarks
+                .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
+                .replace('ى', 'ي').replace('ة', 'ه')
+                .lowercase(java.util.Locale.ROOT)
+                .trim()
+                .replace(Regex("\\s+"), " ")
+        }
+    }
+}
