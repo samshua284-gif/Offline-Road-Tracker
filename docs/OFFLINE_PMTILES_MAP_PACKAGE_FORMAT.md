@@ -98,3 +98,49 @@ Example additions to a package manifest:
 The ZIP must include every glyph file declared in the manifest at its exact path. Each PBF file is SHA-256 checked, and ranges must cover aligned blocks of 256 Unicode code points. The local style points MapLibre at the app-private extracted glyph directory using a `file://` URL. Label layers use collision avoidance and a halo for legibility.
 
 The package producer must include all glyph ranges required by the actual names and configured font stack. This import/render support does not supply geographic names or glyph data by itself; publishers must create and license those files, verify the vector source-layer and name-field schema, and include the exact source attribution. A missing glyph range can cause some characters to be absent. The current label object intentionally supports one verified font stack and one text field per vector asset; multilingual name selection and richer cartographic priorities remain later work.
+
+
+## Multiple label classes and collision priority
+
+A vector asset may use `labelLayers` instead of the legacy single `labels` object. The legacy object remains supported for existing packages. A package must use one form per asset, not both.
+
+```json
+"labelLayers": [
+  {
+    "id": "settlements",
+    "sourceLayer": "place",
+    "field": "name",
+    "fontStack": "Noto Sans Regular",
+    "minZoom": 5,
+    "maxZoom": 16,
+    "textSize": 12,
+    "priority": 10
+  },
+  {
+    "id": "watercourses",
+    "sourceLayer": "waterway",
+    "field": "name",
+    "fontStack": "Noto Sans Regular",
+    "minZoom": 9,
+    "maxZoom": 17,
+    "textSize": 11,
+    "priority": 20,
+    "textPadding": 3,
+    "textColor": "#315F86",
+    "haloColor": "#FFFFFF",
+    "haloWidth": 1.2
+  },
+  {
+    "id": "natural-features",
+    "sourceLayer": "natural",
+    "field": "name",
+    "fontStack": "Noto Sans Regular",
+    "minZoom": 8,
+    "maxZoom": 17,
+    "textSize": 12,
+    "priority": 30
+  }
+]
+```
+
+Each entry identifies a real source layer and name property supplied by the publisher; the examples are illustrative and must not be assumed to exist in a particular PMTiles archive. Up to 16 label classes are accepted per vector asset. IDs must be unique in the package. Lower numeric priority values are configured first in the style's symbol sort order; MapLibre collision handling suppresses overlapping labels according to placement availability. Zoom limits, text size, padding, and colors are validated. This is configurable layer ordering, not a substitute for reviewing the source data for duplicate or conflicting geographic names.

@@ -185,27 +185,36 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("line-width", 2.0)
                                     .put("line-opacity", 0.95))
                         )
-                        asset.optJSONObject("labels")?.let { label ->
-                            val labelLayer = JSONObject()
-                                .put("id", "offline-vector-labels")
-                                .put("type", "symbol")
-                                .put("source", sourceId)
-                                .put("source-layer", label.getString("sourceLayer"))
-                                .put("minzoom", label.getDouble("minZoom"))
-                                .put("maxzoom", label.getDouble("maxZoom"))
-                                .put("layout", JSONObject()
-                                    .put("text-field", JSONArray().put("get").put(label.getString("field")))
-                                    .put("text-font", JSONArray().put(label.getString("fontStack")))
-                                    .put("text-size", label.getDouble("textSize"))
-                                    .put("text-anchor", "center")
-                                    .put("text-allow-overlap", false)
-                                    .put("text-ignore-placement", false)
-                                    .put("text-padding", 2))
-                                .put("paint", JSONObject()
-                                    .put("text-color", "#34312B")
-                                    .put("text-halo-color", "#FFFFFF")
-                                    .put("text-halo-width", 1.25))
-                            layers.put(labelLayer)
+                        val labelConfigs = asset.optJSONArray("labelLayers")
+                            ?: asset.optJSONObject("labels")?.let { legacy -> JSONArray().put(
+                                JSONObject(legacy.toString()).put("id", "default").put("priority", 100)
+                            ) }
+                        labelConfigs?.let { configs ->
+                            val orderedLabels = (0 until configs.length()).map { configs.getJSONObject(it) }
+                                .sortedBy { it.getInt("priority") }
+                            for (label in orderedLabels) {
+                                val labelLayer = JSONObject()
+                                    .put("id", "offline-label-" + label.getString("id"))
+                                    .put("type", "symbol")
+                                    .put("source", sourceId)
+                                    .put("source-layer", label.getString("sourceLayer"))
+                                    .put("minzoom", label.getDouble("minZoom"))
+                                    .put("maxzoom", label.getDouble("maxZoom"))
+                                    .put("layout", JSONObject()
+                                        .put("text-field", JSONArray().put("get").put(label.getString("field")))
+                                        .put("text-font", JSONArray().put(label.getString("fontStack")))
+                                        .put("text-size", label.getDouble("textSize"))
+                                        .put("symbol-sort-key", label.getInt("priority"))
+                                        .put("text-anchor", "center")
+                                        .put("text-allow-overlap", false)
+                                        .put("text-ignore-placement", false)
+                                        .put("text-padding", label.optInt("textPadding", 2)))
+                                    .put("paint", JSONObject()
+                                        .put("text-color", label.optString("textColor", "#34312B"))
+                                        .put("text-halo-color", label.optString("haloColor", "#FFFFFF"))
+                                        .put("text-halo-width", label.optDouble("haloWidth", 1.25)))
+                                layers.put(labelLayer)
+                            }
                         }
                     }
                     "raster-dem" -> layers.put(
@@ -316,26 +325,51 @@ internal class OfflineMapPackageManager(context: Context) {
                 }
             }
         }
+        val labelLayerIds = mutableSetOf<String>()
         for (i in 0 until assets.length()) {
-            val labels = assets.getJSONObject(i).optJSONObject("labels") ?: continue
-            require(assets.getJSONObject(i).optString("role") == "vector") {
+            val asset = assets.getJSONObject(i)
+            val labels = asset.optJSONObject("labels")
+            val labelLayers = asset.optJSONArray("labelLayers")
+            require(labels == null || labelLayers == null) {
+                "استخدم labels القديم أو labelLayers الجديد، وليس كليهما"
+            }
+            val configs = labelLayers ?: labels?.let { JSONArray().put(
+                JSONObject(it.toString()).put("id", "default").put("priority", 100)
+            ) } ?: continue
+            require(asset.optString("role") == "vector") {
                 "تسميات النصوص تتطلب ملف متجهات"
             }
             require(glyphConfig != null) { "تسميات النصوص تتطلب ملفات Glyphs محلية" }
-            require(labels.optString("sourceLayer").matches(Regex("[A-Za-z0-9_.-]{1,100}"))) {
-                "طبقة مصدر التسميات غير صالحة"
+            require(configs.length() in 1..16) { "عدد طبقات التسميات غير صالح" }
+            for (labelIndex in 0 until configs.length()) {
+                val label = configs.getJSONObject(labelIndex)
+                val labelId = label.optString("id").trim()
+                require(labelId.matches(Regex("[A-Za-z0-9_-]{1,48}")) && labelLayerIds.add(labelId)) {
+                    "معرّف طبقة التسمية غير صالح أو مكرر"
+                }
+                require(label.optString("sourceLayer").matches(Regex("[A-Za-z0-9_.-]{1,100}"))) {
+                    "طبقة مصدر التسميات غير صالحة"
+                }
+                require(label.optString("field").matches(Regex("[A-Za-z0-9_:.-]{1,100}"))) {
+                    "حقل اسم المعلم غير صالح"
+                }
+                require(label.optString("fontStack") == glyphFontStack) {
+                    "مجموعة الخطوط في التسميات لا تطابق ملفات Glyphs"
+                }
+                val minZoom = label.optDouble("minZoom", -1.0)
+                val maxZoom = label.optDouble("maxZoom", -1.0)
+                val textSize = label.optDouble("textSize", -1.0)
+                val priority = label.optInt("priority", -1)
+                val padding = label.optInt("textPadding", 2)
+                val haloWidth = label.optDouble("haloWidth", 1.25)
+                require(minZoom in 0.0..24.0 && maxZoom in 0.0..24.0 && minZoom <= maxZoom &&
+                    textSize in 8.0..24.0 && priority in 0..10000 && padding in 0..16 &&
+                    haloWidth in 0.0..4.0) { "إعدادات أولوية أو تكبير أو نص التسميات غير صالحة" }
+                require(label.optString("textColor", "#34312B").matches(Regex("#[A-Fa-f0-9]{6}")) &&
+                    label.optString("haloColor", "#FFFFFF").matches(Regex("#[A-Fa-f0-9]{6}"))) {
+                    "ألوان التسميات غير صالحة"
+                }
             }
-            require(labels.optString("field").matches(Regex("[A-Za-z0-9_:.-]{1,100}"))) {
-                "حقل اسم المعلم غير صالح"
-            }
-            require(labels.optString("fontStack") == glyphFontStack) {
-                "مجموعة الخطوط في التسميات لا تطابق ملفات Glyphs"
-            }
-            val minZoom = labels.optDouble("minZoom", -1.0)
-            val maxZoom = labels.optDouble("maxZoom", -1.0)
-            val textSize = labels.optDouble("textSize", -1.0)
-            require(minZoom in 0.0..24.0 && maxZoom in 0.0..24.0 && minZoom <= maxZoom &&
-                textSize in 8.0..24.0) { "إعدادات تكبير أو حجم نص التسميات غير صالحة" }
         }
 
         when (type) {
