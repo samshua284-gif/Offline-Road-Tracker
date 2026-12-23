@@ -2,6 +2,7 @@ package com.samshua.offlineroadtracker
 
 import android.Manifest
 import android.content.Intent
+import android.media.AudioManager
 import android.content.pm.PackageManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,6 +61,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setVolumeControlStream(AudioManager.STREAM_MUSIC)
         MapLibre.getInstance(this)
         arabicTts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -71,9 +73,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             RoadTrackerApp(
                 onSpeak = { message ->
-                    if (ttsReady) arabicTts?.speak(
-                        message, TextToSpeech.QUEUE_FLUSH, null, "road-guide"
-                    )
+                    val speechEnabled = getSharedPreferences(
+                        "app_settings", android.content.Context.MODE_PRIVATE
+                    ).getBoolean("voice_enabled", true)
+                    if (speechEnabled && ttsReady) {
+                        arabicTts?.speak(
+                            message, TextToSpeech.QUEUE_FLUSH, null, "road-guide"
+                        )
+                    }
                 },
                 voiceAvailable = ttsReady
             )
