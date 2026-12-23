@@ -42,7 +42,10 @@ import androidx.lifecycle.Observer
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
 import org.maplibre.android.MapLibre
+import org.maplibre.android.module.http.HttpRequestUtil
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
@@ -111,6 +114,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
+        val mapRequestDispatcher = Dispatcher().apply {
+            maxRequests = 4
+            maxRequestsPerHost = 4
+        }
+        HttpRequestUtil.setOkHttpClient(
+            OkHttpClient.Builder()
+                .dispatcher(mapRequestDispatcher)
+                .addInterceptor { chain ->
+                    val request = chain.request().newBuilder()
+                        .header("User-Agent", "OfflineRoadTracker/1.0.0 (Android; com.samshua.offlineroadtracker)")
+                        .build()
+                    chain.proceed(request)
+                }
+                .build()
+        )
         MapLibre.getInstance(this)
         arabicTts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {

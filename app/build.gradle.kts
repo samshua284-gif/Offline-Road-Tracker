@@ -36,5 +36,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     // Native vector map engine with support for persistent offline regions.
     implementation("org.maplibre.gl:android-sdk:13.8.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
