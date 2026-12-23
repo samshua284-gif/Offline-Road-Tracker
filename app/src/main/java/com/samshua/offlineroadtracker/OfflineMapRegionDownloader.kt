@@ -19,6 +19,11 @@ internal class OfflineMapRegionDownloader(context: Context) {
     private val appContext = context.applicationContext
     private val offlineManager = OfflineManager.getInstance(appContext)
 
+    private companion object {
+        const val MAX_TILES_PER_DOWNLOAD = 3_000L
+        const val MAX_BYTES_PER_DOWNLOAD = 50L * 1024L * 1024L
+    }
+
     fun download(
         name: String,
         styleUrl: String,
@@ -59,7 +64,23 @@ internal class OfflineMapRegionDownloader(context: Context) {
                 override fun onCreate(region: OfflineRegion) {
                     onCreated(region.id)
                     region.setObserver(object : OfflineRegion.OfflineRegionObserver {
+                        private var limitExceeded = false
+
                         override fun onStatusChanged(status: OfflineRegionStatus) {
+                            if (!limitExceeded && (status.requiredResourceCount > MAX_TILES_PER_DOWNLOAD ||
+                                    status.completedResourceSize > MAX_BYTES_PER_DOWNLOAD)) {
+                                limitExceeded = true
+                                region.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                                region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
+                                    override fun onDelete() {
+                                        onError("تجاوزت المنطقة حد التنزيل المسموح (3000 بلاطة أو 50 MB)، أُلغي التنزيل وحُذفت المنطقة الجزئية.")
+                                    }
+                                    override fun onError(error: String) {
+                                        onError("تجاوزت المنطقة حد التنزيل المسموح؛ أُوقف التنزيل لكن تعذر حذف النسخة الجزئية: $error")
+                                    }
+                                })
+                                return
+                            }
                             onProgress(
                                 status.completedResourceCount,
                                 status.requiredResourceCount,
