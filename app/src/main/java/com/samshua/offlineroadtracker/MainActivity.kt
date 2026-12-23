@@ -85,7 +85,12 @@ private fun RoadTrackerApp(
 ) {
     var showLayers by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
-    var voiceEnabled by remember { mutableStateOf(true) }
+    val appPreferences = remember {
+        context.getSharedPreferences("app_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var voiceEnabled by remember {
+        mutableStateOf(appPreferences.getBoolean("voice_enabled", true))
+    }
     var locationMessage by remember { mutableStateOf("الخريطة جاهزة") }
     var tripRecording by remember { mutableStateOf(false) }
     var tripSeconds by remember { mutableIntStateOf(0) }
@@ -406,7 +411,10 @@ private fun RoadTrackerApp(
                                     Text("الصوت العربي")
                                     Switch(
                                         checked = voiceEnabled,
-                                        onCheckedChange = { voiceEnabled = it }
+                                        onCheckedChange = {
+                                            voiceEnabled = it
+                                            appPreferences.edit().putBoolean("voice_enabled", it).apply()
+                                        }
                                     )
                                 }
                                 IconButton(
