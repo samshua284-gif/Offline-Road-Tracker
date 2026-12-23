@@ -1,6 +1,13 @@
 name: Audit Oman geographic data sources
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/audit-oman-sources.yml'
+      - 'data/sources/oman-geographic-sources.json'
+      - 'scripts/audit_oman_sources.py'
+      - 'tests/test_audit_oman_sources.py'
   workflow_dispatch:
 
 permissions:
