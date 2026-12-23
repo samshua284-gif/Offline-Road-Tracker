@@ -1,0 +1,117 @@
+package com.samshua.offlineroadtracker
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import java.io.File
+import java.io.IOException
+
+/**
+ * Downloads verified offline assets into app-private storage.
+ * Enqueue through enqueue() so the request always has a connected-network constraint
+ * and a unique name per destination.
+ */
+class OfflineAssetDownloadWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val sourceUrl = inputData.getString(KEY_SOURCE_URL) ?: return Result.failure()
+        val relativePath = inputData.getString(KEY_RELATIVE_PATH) ?: return Result.failure()
+        val expectedSha256 = inputData.getString(KEY_EXPECTED_SHA256)
+
+        if (!sourceUrl.startsWith("https://", ignoreCase = true)) return Result.failure()
+        if (relativePath.isBlank() || relativePath.startsWith("/") ||
+            relativePath.split('/').any { it.isBlank() || it == "." || it == ".." ||
+                !it.matches(Regex("[A-Za-z0-9._-]+")) }) {
+            return Result.failure()
+        }
+
+        return try {
+            val root = File(applicationContext.filesDir, DOWNLOAD_DIRECTORY)
+            if (!root.exists() && !root.mkdirs()) {
+                throw IOException("Cannot create offline data directory")
+            }
+            val destination = File(root, relativePath)
+            val canonicalRoot = root.canonicalFile
+            val canonicalDestination = destination.canonicalFile
+            if (!canonicalDestination.toPath().startsWith(canonicalRoot.toPath()) ||
+                canonicalDestination == canonicalRoot) {
+                return Result.failure()
+            }
+
+            val downloaded = AtomicFileDownloader.download(
+                sourceUrl = sourceUrl,
+                destination = canonicalDestination,
+                expectedSha256 = expectedSha256
+            )
+            Result.success(
+                Data.Builder()
+                    .putString(KEY_RESULT_PATH, relativePath)
+                    .putLong(KEY_RESULT_BYTES, downloaded.bytesDownloaded)
+                    .putString(KEY_RESULT_SHA256, downloaded.sha256)
+                    .build()
+            )
+        } catch (_: IllegalArgumentException) {
+            Result.failure()
+        } catch (_: SecurityException) {
+            Result.failure()
+        } catch (_: Exception) {
+            if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
+        }
+    }
+
+    companion object {
+        const val KEY_SOURCE_URL = "source_url"
+        const val KEY_RELATIVE_PATH = "relative_path"
+        const val KEY_EXPECTED_SHA256 = "expected_sha256"
+        const val KEY_RESULT_PATH = "result_path"
+        const val KEY_RESULT_BYTES = "result_bytes"
+        const val KEY_RESULT_SHA256 = "result_sha256"
+
+        private const val DOWNLOAD_DIRECTORY = "offline-data"
+        private const val MAX_RETRIES = 4
+
+        fun enqueue(
+            context: Context,
+            sourceUrl: String,
+            relativePath: String,
+            expectedSha256: String? = null
+        ) {
+            val input = Data.Builder()
+                .putString(KEY_SOURCE_URL, sourceUrl)
+                .putString(KEY_RELATIVE_PATH, relativePath)
+                .apply {
+                    if (expectedSha256 != null) putString(KEY_EXPECTED_SHA256, expectedSha256)
+                }
+                .build()
+
+            val request = OneTimeWorkRequestBuilder<OfflineAssetDownloadWorker>()
+                .setInputData(input)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .setBackoffCriteria(
+                    androidx.work.BackoffPolicy.EXPONENTIAL,
+                    30,
+                    java.util.concurrent.TimeUnit.SECONDS
+                )
+                .build()
+
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "offline-asset-${relativePath.replace('/', '-')}",
+                ExistingWorkPolicy.KEEP,
+                request
+            )
+        }
+    }
+}
