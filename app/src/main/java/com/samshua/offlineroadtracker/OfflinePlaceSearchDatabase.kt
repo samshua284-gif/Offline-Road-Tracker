@@ -46,6 +46,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         db.execSQL(
             """CREATE VIRTUAL TABLE places_fts USING fts4(
                 name,
+                name_ar,
                 normalized_name,
                 category,
                 country_code,
@@ -75,6 +76,33 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                         put("normalized_name", cursor.getString(3))
                         put("category", cursor.getString(4))
                         put("country_code", cursor.getString(5))
+                    }
+                    db.insertOrThrow("places_fts", null, values)
+                }
+            }
+        }
+        if (oldVersion < 3) {
+            db.execSQL("DROP TABLE IF EXISTS places_fts")
+            db.execSQL(
+                """CREATE VIRTUAL TABLE places_fts USING fts4(
+                    name, name_ar, normalized_name, category, country_code,
+                    tokenize=unicode61
+                )""".trimIndent()
+            )
+            db.rawQuery(
+                "SELECT id, name, name_ar, normalized_name, category, country_code FROM places",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val values = ContentValues().apply {
+                        put("docid", cursor.getLong(0))
+                        put("name", cursor.getString(1))
+                        put("name_ar", cursor.getString(2) ?: "")
+                        put("normalized_name", normalize(
+                            cursor.getString(1) + " " + (cursor.getString(2) ?: "")
+                        ))
+                        put("category", cursor.getString(4) ?: "")
+                        put("country_code", cursor.getString(5) ?: "")
                     }
                     db.insertOrThrow("places_fts", null, values)
                 }
@@ -171,17 +199,16 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                     require(nameLanguage.isEmpty() || nameLanguage.matches(Regex("[a-z]{2}(-[A-Z]{2})?"))) {
                         "Invalid language code at line ${index + 1}"
                     }
-                    val normalized = normalize(name)
+                    val normalized = normalize("$name $nameArabic")
                     val place = ContentValues().apply {
                         put("id", id)
                         put("name", name)
                         put("name_ar", nameArabic)
-                        put("normalized_name", normalize("$name $nameArabic"))
+                        put("normalized_name", normalized)
                         put("latitude", latitude)
                         put("longitude", longitude)
                         put("category", category)
                         put("country_code", countryCode)
-                        put("name_ar", nameArabic)
                         put("name_source", nameSource)
                         put("source_id", sourceId)
                     }
@@ -189,6 +216,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                     val fts = ContentValues().apply {
                         put("docid", id)
                         put("name", name)
+                        put("name_ar", nameArabic)
                         put("normalized_name", normalized)
                         put("category", category)
                         put("country_code", countryCode)
@@ -236,6 +264,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             val fts = ContentValues().apply {
                 put("docid", id)
                 put("name", name.trim())
+                put("name_ar", "")
                 put("normalized_name", normalized)
                 put("category", category)
                 put("country_code", countryCode.uppercase())
@@ -249,7 +278,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "offline_places.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
 
         fun normalize(value: String): String {
             val withoutMarks = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
