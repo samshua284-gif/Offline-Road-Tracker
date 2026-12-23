@@ -353,10 +353,10 @@ private fun RoadTrackerApp(
                         map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
                         searchMarker?.let { map.removeMarker(it) }
                         searchMarker = map.addMarker(
-                            MarkerOptions().position(point).title(place.name)
+                            MarkerOptions().position(point).title(place.displayName)
                         )
                         selectedMapCoordinate = point
-                        searchStatus = "نتيجة من قاعدة البيانات المحلية: ${place.name}"
+                        searchStatus = "نتيجة من قاعدة البيانات المحلية: ${place.displayName}"
                     }
                 }
             }
