@@ -114,6 +114,9 @@ private fun RoadTrackerApp(
     var travelMode by remember {
         mutableStateOf(appPreferences.getString("travel_mode", "walking") ?: "walking")
     }
+    var mapAppearance by remember {
+        mutableStateOf(appPreferences.getString("map_appearance", "day") ?: "day")
+    }
     var distanceUnit by remember {
         mutableStateOf(appPreferences.getString("distance_unit", "km") ?: "km")
     }
@@ -145,6 +148,16 @@ private fun RoadTrackerApp(
             }.getOrDefault(emptyList())
         )
     }
+    LaunchedEffect(mapInstance, mapAppearance) {
+        val map = mapInstance ?: return@LaunchedEffect
+        val styleUrl = if (mapAppearance == "night") {
+            "https://tiles.openfreemap.org/styles/dark"
+        } else {
+            "https://tiles.openfreemap.org/styles/bright"
+        }
+        map.setStyle(styleUrl)
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     val mapView = remember {
         MapView(context).apply {
@@ -539,6 +552,28 @@ private fun RoadTrackerApp(
                                         onClick = {
                                             travelMode = mode
                                             appPreferences.edit().putString("travel_mode", mode).apply()
+                                        }
+                                    )
+                                    Text(label)
+                                }
+                            }
+                        }
+                        Divider()
+                        Text("مظهر الخريطة", style = MaterialTheme.typography.titleMedium)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("day" to "نهاري", "night" to "ليلي").forEach { (appearance, label) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        mapAppearance = appearance
+                                        appPreferences.edit().putString("map_appearance", appearance).apply()
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = mapAppearance == appearance,
+                                        onClick = {
+                                            mapAppearance = appearance
+                                            appPreferences.edit().putString("map_appearance", appearance).apply()
                                         }
                                     )
                                     Text(label)
