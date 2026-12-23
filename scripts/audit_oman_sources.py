@@ -106,6 +106,63 @@ def resolve_latest_item(collection: dict[str, Any], get_json: Callable[[str], di
     return max(items, key=item_timestamp)
 
 
+def discover_hot_catalog_layers(registry: dict[str, Any],
+                               get_json: Callable[[str], dict[str, Any]] = fetch_json) -> list[dict[str, Any]]:
+    """List every Oman HOT collection and its current published vector assets."""
+    hot_sources = [source for source in registry["sources"] if source.get("catalog") and source.get("collectionId")]
+    if not hot_sources:
+        raise RuntimeError("Registry has no HOT STAC catalog source")
+    catalog_url = require_https(str(hot_sources[0]["catalog"]), ALLOWED_HOT_HOSTS)
+    root = get_json(catalog_url)
+    country_code = str(registry["region"]["id"])
+    country_links = [link for link in links(root, "child")
+                     if str(link.get("href", "")).rstrip("/").endswith(f"/{country_code}/catalog.json")]
+    if len(country_links) != 1:
+        raise RuntimeError(f"Expected one country catalog for {country_code}; found {len(country_links)}")
+    country = get_json(require_https(str(country_links[0]["href"]), ALLOWED_HOT_HOSTS))
+    discovered = []
+    for child in links(country, "child"):
+        href = child.get("href")
+        if not href:
+            continue
+        collection = get_json(require_https(str(href), ALLOWED_HOT_HOSTS))
+        collection_id = str(collection.get("id") or "")
+        if not collection_id:
+            raise RuntimeError(f"HOT child collection has no ID: {href}")
+        item_links = [link for link in links(collection, "item") if link.get("href")]
+        if not item_links:
+            item_links = [link for link in links(collection, "child") if link.get("href")]
+        latest = None
+        if item_links:
+            latest = resolve_latest_item(collection, get_json)
+        assets = {}
+        if latest:
+            for key, asset in latest.get("assets", {}).items():
+                if not isinstance(asset, dict) or not asset.get("href"):
+                    continue
+                asset_url = require_https(str(asset["href"]), ALLOWED_HOT_HOSTS)
+                assets[str(key)] = {
+                    "href": asset_url,
+                    "type": asset.get("type"),
+                    "roles": asset.get("roles", []),
+                    "title": asset.get("title"),
+                    "fileSize": asset.get("file:size") or asset.get("size"),
+                    "checksum": asset.get("file:checksum") or asset.get("checksum:multihash"),
+                }
+        discovered.append({
+            "collectionId": collection_id,
+            "title": collection.get("title"),
+            "description": collection.get("description"),
+            "license": collection.get("license"),
+            "keywords": collection.get("keywords", []),
+            "itemId": latest.get("id") if latest else None,
+            "itemDatetime": item_timestamp(latest) if latest else None,
+            "assets": assets,
+            "availabilityStatus": "published_assets_found" if assets else "no_published_item_assets",
+        })
+    return sorted(discovered, key=lambda item: item["collectionId"])
+
+
 def resolve_hot_sources(registry: dict[str, Any], get_json: Callable[[str], dict[str, Any]] = fetch_json) -> list[dict[str, Any]]:
     hot_sources = [source for source in registry["sources"] if source.get("catalog") and source.get("collectionId")]
     if not hot_sources:
@@ -301,6 +358,7 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
     raw = registry_path.read_bytes()
     registry = json.loads(raw.decode("utf-8"))
     hot = resolve_hot_sources(registry, get_json)
+    hot_catalog_layers = discover_hot_catalog_layers(registry, get_json)
     try:
         from .inspect_oman_assets import inspect_hot_collections
     except ImportError:
@@ -321,7 +379,8 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
         "generatedAt": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         "region": registry["region"], "mapTypes": registry.get("mapTypes", []),
         "registrySha256": hashlib.sha256(raw).hexdigest(),
-        "hotCollections": hot, "hotAssetInspections": hot_asset_inspections,
+        "hotCollections": hot, "hotCatalogLayers": hot_catalog_layers,
+        "hotAssetInspections": hot_asset_inspections,
         "satelliteSources": satellite,
         "terrainSources": terrain, "geonamesSources": geonames,
         "limitations": [

@@ -6,6 +6,7 @@ from scripts.audit_oman_sources import (
     resolve_collection,
     resolve_latest_item,
     resolve_hot_sources,
+    discover_hot_catalog_layers,
     resolve_satellite_source,
     resolve_dem_source,
     parse_dem_tile,
@@ -117,6 +118,51 @@ class StacResolverTests(unittest.TestCase):
         result = resolve_dem_source(source, [51, 16, 53, 17], lambda _url, _hosts: listing)
         self.assertEqual(result["listedTileCount"], 2)
         self.assertEqual(len(result["unlistedGridCells"]), 0)
+
+
+    def test_discovers_all_hot_country_collections_and_asset_metadata(self):
+        registry = {"region": {"id": "OMN"}, "sources": [{
+            "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+            "collectionId": "known"}]}
+        root_url = "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json"
+        country_url = "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/catalog.json"
+        collection_url = "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/roads/collection.json"
+        item_url = "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/roads/item.json"
+        docs = {
+            root_url: {"links": [{"rel": "child", "href": country_url}]},
+            country_url: {"links": [{"rel": "child", "href": collection_url}]},
+            collection_url: {"id": "hotosm_omn_roads", "title": "Roads of Oman",
+                "license": "ODbL-1.0", "keywords": ["roads"],
+                "links": [{"rel": "item", "href": item_url}]},
+            item_url: {"type": "Feature", "id": "roads-release",
+                "properties": {"datetime": "2026-11-04T00:00:00Z"},
+                "assets": {"pmtiles": {"href": "https://production-raw-data-api.s3.amazonaws.com/roads.pmtiles",
+                    "file:size": 1234, "type": "application/vnd.pmtiles", "roles": ["visual"]}}}
+        }
+        result = discover_hot_catalog_layers(registry, lambda url: docs[url])
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["collectionId"], "hotosm_omn_roads")
+        self.assertEqual(result[0]["availabilityStatus"], "published_assets_found")
+        self.assertEqual(result[0]["itemId"], "roads-release")
+        self.assertEqual(result[0]["assets"]["pmtiles"]["fileSize"], 1234)
+
+    def test_hot_catalog_discovery_rejects_untrusted_collection_asset(self):
+        registry = {"region": {"id": "OMN"}, "sources": [{
+            "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+            "collectionId": "known"}]}
+        root_url = "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json"
+        country_url = "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/catalog.json"
+        collection_url = "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/roads/collection.json"
+        item_url = "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/roads/item.json"
+        docs = {
+            root_url: {"links": [{"rel": "child", "href": country_url}]},
+            country_url: {"links": [{"rel": "child", "href": collection_url}]},
+            collection_url: {"id": "roads", "links": [{"rel": "item", "href": item_url}]},
+            item_url: {"type": "Feature", "id": "bad", "properties": {"datetime": "2026-01-01"},
+                "assets": {"pmtiles": {"href": "https://example.com/roads.pmtiles"}}}
+        }
+        with self.assertRaisesRegex(ValueError, "Unexpected or insecure source URL"):
+            discover_hot_catalog_layers(registry, lambda url: docs[url])
 
 
 if __name__ == "__main__":
