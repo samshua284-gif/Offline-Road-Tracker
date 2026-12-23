@@ -2,6 +2,8 @@ package com.samshua.offlineroadtracker
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
@@ -17,6 +19,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -75,6 +78,11 @@ private fun RoadTrackerApp(
     var searchText by remember { mutableStateOf("") }
     var voiceEnabled by remember { mutableStateOf(true) }
     var locationMessage by remember { mutableStateOf("الخريطة جاهزة") }
+    var tripRecording by remember { mutableStateOf(false) }
+    var tripSeconds by remember { mutableIntStateOf(0) }
+    var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
+    var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
+    var previousTripLocation by remember { mutableStateOf<Location?>(null) }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val mapView = remember {
@@ -112,6 +120,62 @@ private fun RoadTrackerApp(
             locationMessage = "يرجى السماح بالوصول إلى الموقع"
         } catch (_: Exception) {
             locationMessage = "تعذر تحديد الموقع حالياً"
+        }
+    }
+
+    DisposableEffect(tripRecording) {
+        if (!tripRecording) {
+            onDispose { }
+        } else {
+            val fineGranted = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val coarseGranted = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!fineGranted && !coarseGranted) {
+                tripRecording = false
+                locationMessage = "امنح إذن الموقع أولاً من زر موقعي"
+                onDispose { }
+            } else {
+                val manager = context.getSystemService(LocationManager::class.java)
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        val previous = previousTripLocation
+                        if (location.hasAccuracy() && location.accuracy <= 50f) {
+                            if (previous != null) {
+                                val segment = previous.distanceTo(location)
+                                if (segment in 1f..500f) tripDistanceMeters += segment
+                            }
+                            previousTripLocation = location
+                            tripSpeedKmh = if (location.hasSpeed()) {
+                                location.speed * 3.6f
+                            } else 0f
+                        }
+                    }
+                }
+                try {
+                    manager.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER, 1000L, 0f, listener
+                    )
+                } catch (_: SecurityException) {
+                    tripRecording = false
+                    locationMessage = "تعذر بدء تسجيل GPS؛ تحقق من إذن الموقع"
+                } catch (_: Exception) {
+                    tripRecording = false
+                    locationMessage = "تعذر تشغيل GPS حالياً"
+                }
+                onDispose {
+                    try { manager.removeUpdates(listener) } catch (_: Exception) { }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(tripRecording) {
+        while (tripRecording) {
+            delay(1000L)
+            tripSeconds += 1
         }
     }
 
@@ -195,6 +259,72 @@ private fun RoadTrackerApp(
                             Icon(Icons.Default.MyLocation, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("موقعي")
+                        }
+                    }
+                    Card {
+                        Column(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                if (tripRecording) "تسجيل الرحلة جارٍ" else "تسجيل الرحلة",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text("المدة")
+                                    Text(String.format(Locale.US, "%02d:%02d:%02d",
+                                        tripSeconds / 3600, (tripSeconds % 3600) / 60,
+                                        tripSeconds % 60))
+                                }
+                                Column {
+                                    Text("المسافة")
+                                    Text(String.format(Locale.US, "%.2f كم", tripDistanceMeters / 1000f))
+                                }
+                                Column {
+                                    Text("السرعة")
+                                    Text(String.format(Locale.US, "%.1f كم/س", tripSpeedKmh))
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    enabled = !tripRecording,
+                                    onClick = {
+                                        val fine = ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.ACCESS_FINE_LOCATION
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        val coarse = ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.ACCESS_COARSE_LOCATION
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (fine || coarse) {
+                                            tripSeconds = 0
+                                            tripDistanceMeters = 0f
+                                            tripSpeedKmh = 0f
+                                            previousTripLocation = null
+                                            tripRecording = true
+                                            locationMessage = "بدأ تسجيل الرحلة"
+                                        } else {
+                                            locationMessage = "اضغط موقعي وامنح إذن الموقع قبل التسجيل"
+                                        }
+                                    }
+                                ) { Text("بدء الرحلة") }
+                                OutlinedButton(
+                                    enabled = tripRecording,
+                                    onClick = {
+                                        tripRecording = false
+                                        tripSpeedKmh = 0f
+                                        previousTripLocation = null
+                                        locationMessage = "تم إيقاف تسجيل الرحلة"
+                                    }
+                                ) { Text("إيقاف") }
+                            }
+                            Text(
+                                "يعمل التسجيل أثناء بقاء التطبيق مفتوحاً حالياً؛ حفظ الرحلات والعمل بالخلفية سيضافان لاحقاً.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
                     }
                     Card {
