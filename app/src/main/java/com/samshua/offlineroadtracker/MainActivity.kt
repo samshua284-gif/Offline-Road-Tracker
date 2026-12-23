@@ -225,6 +225,7 @@ private fun RoadTrackerApp(
         }.getOrDefault(emptyList()))
     }
     var showSavedPlaces by remember { mutableStateOf(false) }
+    var savedPlaceFilter by remember { mutableStateOf("") }
     var savedPlacePendingDelete by remember { mutableStateOf<SavedPlace?>(null) }
     var placeNameDraft by remember { mutableStateOf("") }
     var placeBeingEdited by remember { mutableStateOf<SavedPlace?>(null) }
@@ -588,7 +589,7 @@ private fun RoadTrackerApp(
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start)) {
-                        OutlinedButton(onClick = { showSavedPlaces = true }) {
+                        OutlinedButton(onClick = { savedPlaceFilter = ""; showSavedPlaces = true }) {
                             Text("الأماكن المحفوظة (${savedPlaces.size})")
                         }
                         OutlinedButton(
@@ -835,7 +836,20 @@ private fun RoadTrackerApp(
                             modifier = Modifier.heightIn(max = 420.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            savedPlaces.forEach { place ->
+                            OutlinedTextField(
+                                value = savedPlaceFilter,
+                                onValueChange = { savedPlaceFilter = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                label = { Text("بحث في الأماكن المحفوظة") }
+                            )
+                            val visiblePlaces = savedPlaces
+                                .filter { it.name.contains(savedPlaceFilter.trim(), ignoreCase = true) }
+                                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                            if (visiblePlaces.isEmpty()) {
+                                Text("لا توجد أماكن تطابق البحث")
+                            }
+                            visiblePlaces.forEach { place ->
                                 Card {
                                     Column(Modifier.fillMaxWidth().padding(8.dp)) {
                                         Text(place.name, style = MaterialTheme.typography.titleSmall)
@@ -850,6 +864,12 @@ private fun RoadTrackerApp(
                                                 placeNameDraft = place.name
                                                 showPlaceNameDialog = true
                                             }) { Text("إعادة تسمية") }
+                                            TextButton(onClick = {
+                                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                val coordinates = String.format(Locale.US, "%.6f, %.6f", place.latitude, place.longitude)
+                                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(place.name, coordinates))
+                                                searchStatus = "تم نسخ إحداثيات ${place.name}"
+                                            }) { Text("نسخ الإحداثيات") }
                                             TextButton(onClick = { savedPlacePendingDelete = place }) {
                                                 Text("حذف", color = MaterialTheme.colorScheme.error)
                                             }
