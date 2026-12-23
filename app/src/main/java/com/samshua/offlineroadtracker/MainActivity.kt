@@ -48,6 +48,32 @@ import org.maplibre.android.annotations.Polyline
 import org.maplibre.android.annotations.PolylineOptions
 import java.util.Locale
 
+private fun isDaylightAtLocation(latitude: Double, longitude: Double, timeMillis: Long): Boolean {
+    val calendar = java.util.Calendar.getInstance().apply { timeInMillis = timeMillis }
+    val day = calendar.get(java.util.Calendar.DAY_OF_YEAR)
+    val hour = calendar.get(java.util.Calendar.HOUR_OF_DAY) +
+        calendar.get(java.util.Calendar.MINUTE) / 60.0 +
+        calendar.get(java.util.Calendar.SECOND) / 3600.0
+    val yearAngle = 2.0 * Math.PI / 365.0 * (day - 1 + (hour - 12.0) / 24.0)
+    val equationOfTime = 229.18 * (0.000075 + 0.001868 * kotlin.math.cos(yearAngle) -
+        0.032077 * kotlin.math.sin(yearAngle) - 0.014615 * kotlin.math.cos(2 * yearAngle) -
+        0.040849 * kotlin.math.sin(2 * yearAngle))
+    val declination = 0.006918 - 0.399912 * kotlin.math.cos(yearAngle) +
+        0.070257 * kotlin.math.sin(yearAngle) - 0.006758 * kotlin.math.cos(2 * yearAngle) +
+        0.000907 * kotlin.math.sin(2 * yearAngle) - 0.002697 * kotlin.math.cos(3 * yearAngle) +
+        0.00148 * kotlin.math.sin(3 * yearAngle)
+    val zoneOffsetMinutes = (calendar.get(java.util.Calendar.ZONE_OFFSET) +
+        calendar.get(java.util.Calendar.DST_OFFSET)) / 60000.0
+    val trueSolarMinutes = ((hour * 60.0 + equationOfTime + 4.0 * longitude -
+        zoneOffsetMinutes) % 1440.0 + 1440.0) % 1440.0
+    val hourAngle = Math.toRadians(trueSolarMinutes / 4.0 - 180.0)
+    val latitudeRadians = Math.toRadians(latitude.coerceIn(-90.0, 90.0))
+    val sinElevation = kotlin.math.sin(latitudeRadians) * kotlin.math.sin(declination) +
+        kotlin.math.cos(latitudeRadians) * kotlin.math.cos(declination) * kotlin.math.cos(hourAngle)
+    val elevation = Math.toDegrees(kotlin.math.asin(sinElevation.coerceIn(-1.0, 1.0)))
+    return elevation > -0.833
+}
+
 private data class TripSummary(
     val durationSeconds: Int,
     val distanceMeters: Float,
@@ -150,12 +176,41 @@ private fun RoadTrackerApp(
     }
     LaunchedEffect(mapInstance, mapAppearance) {
         val map = mapInstance ?: return@LaunchedEffect
-        val styleUrl = if (mapAppearance == "night") {
-            "https://tiles.openfreemap.org/styles/dark"
-        } else {
-            "https://tiles.openfreemap.org/styles/bright"
+        val locationManager = context.getSystemService(LocationManager::class.java)
+        var lastAppliedStyle: String? = null
+        while (true) {
+            val effectiveAppearance = when (mapAppearance) {
+                "night" -> "night"
+                "auto" -> {
+                    val hasLocationPermission =
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    val location = if (hasLocationPermission) {
+                        runCatching {
+                            locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                                ?: locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                        }.getOrNull()
+                    } else null
+                    if (location != null && location.latitude.isFinite() && location.longitude.isFinite()) {
+                        if (isDaylightAtLocation(location.latitude, location.longitude, System.currentTimeMillis())) "day" else "night"
+                    } else {
+                        val localHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                        if (localHour in 7..18) "day" else "night"
+                    }
+                }
+                else -> "day"
+            }
+            val styleUrl = if (effectiveAppearance == "night") {
+                "https://tiles.openfreemap.org/styles/dark"
+            } else {
+                "https://tiles.openfreemap.org/styles/bright"
+            }
+            if (styleUrl != lastAppliedStyle) {
+                map.setStyle(styleUrl)
+                lastAppliedStyle = styleUrl
+            }
+            delay(if (mapAppearance == "auto") 15 * 60 * 1000L else Long.MAX_VALUE)
         }
-        map.setStyle(styleUrl)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -561,7 +616,7 @@ private fun RoadTrackerApp(
                         Divider()
                         Text("مظهر الخريطة", style = MaterialTheme.typography.titleMedium)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf("day" to "نهاري", "night" to "ليلي").forEach { (appearance, label) ->
+                            listOf("day" to "نهاري", "night" to "ليلي", "auto" to "تلقائي حسب الشروق والغروب").forEach { (appearance, label) ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         mapAppearance = appearance
