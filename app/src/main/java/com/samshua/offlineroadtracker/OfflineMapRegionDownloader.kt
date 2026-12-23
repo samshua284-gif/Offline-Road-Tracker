@@ -26,6 +26,7 @@ internal class OfflineMapRegionDownloader(context: Context) {
 
     fun download(
         name: String,
+        layerType: String = "road",
         styleUrl: String,
         bounds: LatLngBounds,
         minZoom: Double,
@@ -34,6 +35,10 @@ internal class OfflineMapRegionDownloader(context: Context) {
         onError: (String) -> Unit,
         onCreated: (Long) -> Unit
     ) {
+        if (layerType !in setOf("road", "satellite", "hybrid", "terrain")) {
+            onError("نوع طبقة الخرائط غير معروف")
+            return
+        }
         if (!styleUrl.startsWith("https://", ignoreCase = true)) {
             onError("يجب استخدام مصدر خرائط آمن عبر HTTPS")
             return
@@ -52,6 +57,7 @@ internal class OfflineMapRegionDownloader(context: Context) {
         )
         val metadata = JSONObject()
             .put("name", name)
+            .put("layerType", layerType)
             .put("createdAt", System.currentTimeMillis())
             .put("providerStyle", styleUrl)
             .toString()

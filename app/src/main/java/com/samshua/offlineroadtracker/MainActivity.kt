@@ -1151,6 +1151,7 @@ private fun RoadTrackerApp(
                                 offlineMapRunning = true
                                 offlineMapDownloader.download(
                                     name = "منطقة محفوظة",
+                                    layerType = "road",
                                     styleUrl = styleUrl,
                                     bounds = bounds,
                                     minZoom = zoom,
@@ -1212,6 +1213,16 @@ private fun RoadTrackerApp(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(region.name, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "نوع الحزمة: " + when (region.layerType) {
+                                        "road" -> "الطرق"
+                                        "satellite" -> "القمر الصناعي"
+                                        "hybrid" -> "هجين"
+                                        "terrain" -> "التضاريس"
+                                        else -> "غير معروف"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                                 Text(
                                     if (region.isComplete) "مكتملة ومتاحة للاستخدام دون اتصال • ${region.completedBytes / (1024 * 1024)} MB" else
                                         "غير مكتملة: ${region.completedResources} من ${region.requiredResources} مورد • ${region.completedBytes / (1024 * 1024)} MB",

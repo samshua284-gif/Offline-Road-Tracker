@@ -11,7 +11,8 @@ internal data class OfflineMapRegionInfo(
     val completedResources: Long,
     val requiredResources: Long,
     val isComplete: Boolean,
-    val completedBytes: Long = 0L
+    val completedBytes: Long = 0L,
+    val layerType: String = "road"
 )
 
 internal class OfflineMapRegionManager(context: Context) {
@@ -39,6 +40,8 @@ internal class OfflineMapRegionManager(context: Context) {
                     }.getOrNull()
                     val name = metadata?.optString("name")
                         ?.takeIf { !it.isNullOrBlank() } ?: "منطقة محفوظة #${region.id}"
+                    val layerType = metadata?.optString("layerType", "road")
+                        ?.takeIf { it in setOf("road", "satellite", "hybrid", "terrain") } ?: "road"
                     region.getStatus(object : OfflineRegion.OfflineRegionStatusCallback {
                         override fun onStatus(status: org.maplibre.android.offline.OfflineRegionStatus?) {
                             results[index] = OfflineMapRegionInfo(
@@ -47,14 +50,15 @@ internal class OfflineMapRegionManager(context: Context) {
                                 status?.completedResourceCount ?: 0L,
                                 status?.requiredResourceCount ?: 0L,
                                 status?.isComplete ?: false,
-                                status?.completedResourceSize ?: 0L
+                                status?.completedResourceSize ?: 0L,
+                                layerType
                             )
                             remaining--
                             if (remaining == 0) onRegions(results.filterNotNull())
                         }
 
                         override fun onError(error: String?) {
-                            results[index] = OfflineMapRegionInfo(region.id, name, 0L, 0L, false)
+                            results[index] = OfflineMapRegionInfo(region.id, name, 0L, 0L, false, 0L, layerType)
                             remaining--
                             if (remaining == 0) onRegions(results.filterNotNull())
                         }
