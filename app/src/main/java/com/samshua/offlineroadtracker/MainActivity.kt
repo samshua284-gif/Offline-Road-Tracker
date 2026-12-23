@@ -18,6 +18,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -89,12 +93,19 @@ private fun RoadTrackerApp(
 ) {
     val context = LocalContext.current
     var showLayers by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     val appPreferences = remember {
         context.getSharedPreferences("app_settings", android.content.Context.MODE_PRIVATE)
     }
     var voiceEnabled by remember {
         mutableStateOf(appPreferences.getBoolean("voice_enabled", true))
+    }
+    var distanceUnit by remember {
+        mutableStateOf(appPreferences.getString("distance_unit", "km") ?: "km")
+    }
+    var speedUnit by remember {
+        mutableStateOf(appPreferences.getString("speed_unit", "kmh") ?: "kmh")
     }
     var locationMessage by remember { mutableStateOf("الخريطة جاهزة") }
     var tripRecording by remember { mutableStateOf(false) }
@@ -229,8 +240,18 @@ private fun RoadTrackerApp(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("مسجل الطريق") },
+                    title = { Text(if (showSettings) "الإعدادات" else "مسجل الطريق") },
+                    navigationIcon = {
+                        if (showSettings) {
+                            IconButton(onClick = { showSettings = false }) {
+                                Icon(Icons.Default.ArrowBack, contentDescription = "عودة")
+                            }
+                        }
+                    },
                     actions = {
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "الإعدادات")
+                        }
                         IconButton(onClick = { showLayers = true }) {
                             Icon(Icons.Default.Layers, contentDescription = "طبقات الخرائط")
                         }
@@ -453,6 +474,79 @@ private fun RoadTrackerApp(
                     }
                 }
             )
+        }
+        if (showSettings) {
+            Dialog(
+                onDismissRequest = { showSettings = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("إعدادات التطبيق", style = MaterialTheme.typography.headlineSmall)
+                            TextButton(onClick = { showSettings = false }) { Text("تم") }
+                        }
+                        Text("الإرشاد الصوتي", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(if (voiceAvailable) "الصوت العربي متاح" else "الصوت العربي غير جاهز على الجهاز")
+                            Switch(
+                                checked = voiceEnabled,
+                                onCheckedChange = {
+                                    voiceEnabled = it
+                                    appPreferences.edit().putBoolean("voice_enabled", it).apply()
+                                }
+                            )
+                        }
+                        Divider()
+                        Text("وحدة المسافة", style = MaterialTheme.typography.titleMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = distanceUnit == "km", onClick = {
+                                distanceUnit = "km"
+                                appPreferences.edit().putString("distance_unit", "km").apply()
+                            })
+                            Text("كيلومتر")
+                            Spacer(Modifier.width(16.dp))
+                            RadioButton(selected = distanceUnit == "mi", onClick = {
+                                distanceUnit = "mi"
+                                appPreferences.edit().putString("distance_unit", "mi").apply()
+                            })
+                            Text("ميل")
+                        }
+                        Text("وحدة السرعة", style = MaterialTheme.typography.titleMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = speedUnit == "kmh", onClick = {
+                                speedUnit = "kmh"
+                                appPreferences.edit().putString("speed_unit", "kmh").apply()
+                            })
+                            Text("كم/س")
+                            Spacer(Modifier.width(16.dp))
+                            RadioButton(selected = speedUnit == "mph", onClick = {
+                                speedUnit = "mph"
+                                appPreferences.edit().putString("speed_unit", "mph").apply()
+                            })
+                            Text("ميل/س")
+                        }
+                        Divider()
+                        Text("مسجل الطريق", style = MaterialTheme.typography.titleMedium)
+                        Text("الإصدار 1.0.0")
+                        Text("تُحفظ إعداداتك على هذا الجهاز.")
+                    }
+                }
+            }
         }
         if (showLayers) {
             ModalBottomSheet(onDismissRequest = { showLayers = false }) {
