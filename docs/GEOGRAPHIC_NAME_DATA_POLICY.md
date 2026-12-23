@@ -34,10 +34,16 @@ Never synthesize an Arabic spelling by transliterating an English name and prese
 ## Display and search rules
 
 - A feature with no verified name has no map label. Never display a generated label such as “Unnamed area” as if it were a geographic name.
+- Each real-world feature has at most one primary visible label at a given map scale. Do not render every source record or every language variant as a separate label for the same feature.
+- Alternate names, historical forms, and multilingual variants remain searchable in the offline index, but are not all drawn simultaneously on the map. Select one display name using a documented locale and source-precedence policy.
+- Deduplicate source records using stable source identifiers where available, feature class, spatial proximity, and geometry/topology. Name similarity alone is never sufficient to merge records; distinct nearby features with identical names must remain distinct.
+- Preserve source records and provenance when records are linked as aliases or candidate duplicates. Do not discard conflicting source names during reconciliation.
+- When sources disagree, choose one display label according to documented authority, source quality, language, and local naming rules; retain the alternatives for search and audit.
+- Apply collision avoidance and zoom-dependent decluttering so labels do not overlap or accumulate. Decluttering affects rendering only and must not delete features or names from the search index.
+- For line and polygon features, place or repeat labels only as appropriate to the geometry and available map space, avoiding repeated stacks of the same name.
 - Use the same independently switchable name layer over Road, Satellite, Hybrid, and Terrain.
 - Search must index canonical and alternate names, including Arabic and source-language forms, and work from installed local data while offline.
 - Render point, line, and area features appropriately; do not reduce rivers, wadis, or mountain ranges to arbitrary point labels when source geometry exists.
-- Apply zoom-dependent decluttering without deleting names from the underlying search index.
 
 ## Offline package and update rules
 
