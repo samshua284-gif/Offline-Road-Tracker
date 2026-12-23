@@ -97,7 +97,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             input.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 lines.forEachIndexed { index, line ->
                     if (line.isBlank() || line.startsWith("#")) return@forEachIndexed
-                    val columns = line.split('\\t')
+                    val columns = line.split('\t')
                     require(columns.size == 6) { "Invalid place row at line ${index + 1}" }
                     val id = columns[0].toLong()
                     val name = columns[1].trim()
