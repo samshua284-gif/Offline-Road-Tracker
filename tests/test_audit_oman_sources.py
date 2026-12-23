@@ -71,6 +71,41 @@ class StacResolverTests(unittest.TestCase):
         self.assertEqual(result["selectedScenes"][0]["itemId"], "clear")
         self.assertEqual(result["selectedScenes"][0]["cloudCoverPercent"], 5.0)
 
+    def test_satellite_groups_collection_one_scenes_by_grid_code(self):
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
+            "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,
+            "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
+            "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
+            "groundSampleDistanceMetres": 10, "selectionPolicy": "best cloud"}
+        document = {"features": [
+            {"id": "older", "type": "Feature", "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 12, "grid:code": "MGRS-39QWA"}, "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}},
+            {"id": "clearer", "type": "Feature", "properties": {"datetime": "2025-10-01T00:00:00Z", "eo:cloud_cover": 4, "grid:code": "MGRS-39QWA"}, "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/b.tif"}}},
+            {"id": "other-tile", "type": "Feature", "properties": {"datetime": "2025-10-02T00:00:00Z", "eo:cloud_cover": 8, "grid:code": "MGRS-39QWB"}, "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/c.tif"}}}]}
+        def fake_get(url, _hosts):
+            if "?" in url:
+                return document
+            return {"features": []}
+        result = resolve_satellite_source(source, now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=fake_get)
+        self.assertEqual(result["selectedSceneCount"], 2)
+        by_tile = {item["mgrsTile"]: item for item in result["selectedScenes"]}
+        self.assertEqual(set(by_tile), {"39QWA", "39QWB"})
+        self.assertEqual(by_tile["39QWA"]["itemId"], "clearer")
+        self.assertEqual(by_tile["39QWA"]["cloudCoverPercent"], 4.0)
+
+    def test_satellite_rejects_scene_without_tile_metadata(self):
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
+            "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,
+            "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
+            "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
+            "groundSampleDistanceMetres": 10, "selectionPolicy": "best cloud"}
+        document = {"features": [{"id": "missing-grid", "type": "Feature",
+            "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 10},
+            "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}}]}
+        def fake_get(url, _hosts):
+            return document if "?" in url else {"features": []}
+        with self.assertRaisesRegex(RuntimeError, "no recognized MGRS tile metadata"):
+            resolve_satellite_source(source, now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=fake_get)
+
     def test_dem_tiles_parse_signed_grid(self):
         self.assertEqual(parse_dem_tile("Copernicus_DSM_COG_10_N16_00_E051_00_DEM"), (16, 51))
         self.assertEqual(parse_dem_tile("Copernicus_DSM_COG_30_S01_00_W003_00_DEM"), (-1, -3))

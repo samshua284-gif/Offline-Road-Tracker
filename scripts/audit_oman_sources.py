@@ -197,7 +197,20 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
             cloud = 100.0
         if cloud > float(source.get("maxCloudCoverPercent", 100)):
             continue
-        tile = str(props.get("s2:mgrs_tile") or props.get("mgrs:tile") or item.get("id"))
+        tile_value = (props.get("s2:mgrs_tile") or props.get("mgrs:tile") or props.get("grid:code"))
+        if tile_value:
+            tile = str(tile_value).removeprefix("MGRS-")
+        else:
+            zone = props.get("mgrs:utm_zone")
+            band = props.get("mgrs:latitude_band")
+            square = props.get("mgrs:grid_square")
+            if zone is not None and band and square:
+                tile = f"{int(zone):02d}{band}{square}"
+            else:
+                raise RuntimeError(
+                    f"Sentinel scene {item.get('id')} has no recognized MGRS tile metadata "
+                    "(expected s2:mgrs_tile, mgrs:tile, grid:code, or mgrs:* fields)"
+                )
         candidate = {"item": item, "cloud": cloud, "tile": tile}
         previous = best_by_tile.get(tile)
         if previous is None or cloud < previous["cloud"] or (cloud == previous["cloud"] and item_timestamp(item) > item_timestamp(previous["item"])):
