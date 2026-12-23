@@ -225,6 +225,7 @@ private fun RoadTrackerApp(
         }.getOrDefault(emptyList()))
     }
     var showSavedPlaces by remember { mutableStateOf(false) }
+    var savedPlacePendingDelete by remember { mutableStateOf<SavedPlace?>(null) }
     var placeNameDraft by remember { mutableStateOf("") }
     var placeBeingEdited by remember { mutableStateOf<SavedPlace?>(null) }
     var showPlaceNameDialog by remember { mutableStateOf(false) }
@@ -794,17 +795,26 @@ private fun RoadTrackerApp(
                         onClick = {
                             val name = placeNameDraft.trim()
                             val editing = placeBeingEdited
-                            val updated = if (editing == null) {
-                                val point = selectedMapCoordinate
-                                if (point == null) savedPlaces else savedPlaces + SavedPlace(
-                                    System.currentTimeMillis(), name, point.latitude, point.longitude
-                                )
-                            } else {
-                                savedPlaces.map { if (it.id == editing.id) it.copy(name = name) else it }
+                            val duplicateName = savedPlaces.any {
+                                it.id != editing?.id && it.name.trim().equals(name, ignoreCase = true)
                             }
-                            persistSavedPlaces(updated)
-                            showPlaceNameDialog = false
-                            placeBeingEdited = null
+                            if (duplicateName) {
+                                searchStatus = "يوجد مكان محفوظ بهذا الاسم؛ اختر اسماً مختلفاً"
+                            } else {
+                                val updated = if (editing == null) {
+                                    val point = selectedMapCoordinate
+                                    if (point == null) savedPlaces else {
+                                        var newId = System.currentTimeMillis()
+                                        while (savedPlaces.any { it.id == newId }) newId++
+                                        savedPlaces + SavedPlace(newId, name, point.latitude, point.longitude)
+                                    }
+                                } else {
+                                    savedPlaces.map { if (it.id == editing.id) it.copy(name = name) else it }
+                                }
+                                persistSavedPlaces(updated)
+                                showPlaceNameDialog = false
+                                placeBeingEdited = null
+                            }
                         }
                     ) { Text("حفظ") }
                 },
@@ -840,9 +850,9 @@ private fun RoadTrackerApp(
                                                 placeNameDraft = place.name
                                                 showPlaceNameDialog = true
                                             }) { Text("إعادة تسمية") }
-                                            TextButton(onClick = {
-                                                persistSavedPlaces(savedPlaces.filterNot { it.id == place.id })
-                                            }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                                            TextButton(onClick = { savedPlacePendingDelete = place }) {
+                                                Text("حذف", color = MaterialTheme.colorScheme.error)
+                                            }
                                         }
                                     }
                                 }
@@ -852,6 +862,22 @@ private fun RoadTrackerApp(
                 },
                 confirmButton = {
                     TextButton(onClick = { showSavedPlaces = false }) { Text("إغلاق") }
+                }
+            )
+        }
+        savedPlacePendingDelete?.let { place ->
+            AlertDialog(
+                onDismissRequest = { savedPlacePendingDelete = null },
+                title = { Text("حذف المكان المحفوظ؟") },
+                text = { Text("سيتم حذف \"${place.name}\" من قائمة الأماكن المحفوظة على هذا الجهاز.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        persistSavedPlaces(savedPlaces.filterNot { it.id == place.id })
+                        savedPlacePendingDelete = null
+                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { savedPlacePendingDelete = null }) { Text("إلغاء") }
                 }
             )
         }
