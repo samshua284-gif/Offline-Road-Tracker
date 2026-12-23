@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse, datetime as dt, hashlib, json, struct, sys, zipfile
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import quote
 try:
     from .audit_oman_sources import ROOT, REGISTRY, discover_hot_catalog_layers
     from .inspect_oman_assets import HOT_HOSTS, MAX_ASSET_BYTES, download_asset, inspect_pmtiles
@@ -15,6 +16,16 @@ ATTRIBUTION = "© OpenStreetMap contributors"
 EXPECTED_COLLECTION = "hotosm_omn_roads"
 EXPECTED_LAYER = "roads"
 MAX_ROAD_ASSET = 64 * 1024 * 1024
+MAX_GLYPH_FILE = 16 * 1024 * 1024
+PROTOMAPS_HOSTS = {"raw.githubusercontent.com"}
+FONT_COMMIT = "028c18f713baecad011301ff7a69acc39bcc2ae7"
+FONT_STACK = "Noto Sans Regular"
+GLYPH_RANGES = (
+    "0-255", "256-511",
+    "1536-1791", "1792-2047", "2048-2303",
+    "64256-64511", "64512-64767", "64768-65023", "65024-65279",
+)
+FONT_BASE_URL = f"https://raw.githubusercontent.com/protomaps/basemaps-assets/{FONT_COMMIT}/fonts"
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -55,7 +66,8 @@ def validate_road_inspection(inspection: dict[str, Any]) -> dict[str, Any]:
     return layers[0]
 
 def make_manifest(collection: dict[str, Any], asset: dict[str, Any],
-                  asset_bytes: bytes, inspection: dict[str, Any]) -> dict[str, Any]:
+                  asset_bytes: bytes, inspection: dict[str, Any],
+                  glyph_data: dict[str, bytes]) -> dict[str, Any]:
     if collection.get("collectionId") != EXPECTED_COLLECTION:
         raise ValueError("Unexpected HOT collection; only the Oman roads collection is accepted")
     if collection.get("license") != "ODbL-1.0":
@@ -84,12 +96,38 @@ def make_manifest(collection: dict[str, Any], asset: dict[str, Any],
             "url": source_url,
             "release": f"{collection['itemId']} ({timestamp})",
             "license": "ODbL-1.0", "attribution": ATTRIBUTION
+        }, {
+            "id": "protomaps-noto-sans-regular",
+            "name": "Protomaps basemaps-assets — Noto Sans Regular glyphs",
+            "url": f"https://github.com/protomaps/basemaps-assets/tree/{FONT_COMMIT}/fonts",
+            "release": FONT_COMMIT,
+            "license": "SIL Open Font License 1.1",
+            "licenseUrl": f"https://github.com/protomaps/basemaps-assets/blob/{FONT_COMMIT}/fonts/OFL.txt",
+            "attribution": "Noto Sans; SIL Open Font License 1.1; Protomaps basemaps-assets"
         }],
         "assets": [{
             "file": "oman-roads.pmtiles", "role": "vector",
             "sourceId": "hot-osm-oman-roads", "sourceLayer": layer["id"],
-            "sha256": sha256_bytes(asset_bytes)
+            "sha256": sha256_bytes(asset_bytes),
+            "labelLayers": [{
+                "id": "road-names", "sourceLayer": layer["id"],
+                "field": "name_ar", "fallbackField": "name_en",
+                "fontStack": FONT_STACK, "minZoom": 8, "maxZoom": 12,
+                "textSize": 11, "priority": 25, "placement": "line",
+                "rotationAlignment": "map", "maxAngle": 35,
+                "symbolSpacing": 300, "textPadding": 2,
+                "textColor": "#3D3A35", "haloColor": "#FFFFFF", "haloWidth": 1.3
+            }]
         }],
+        "glyphs": {
+            "template": "glyphs/{fontstack}/{range}.pbf",
+            "fontStack": FONT_STACK,
+            "sourceId": "protomaps-noto-sans-regular",
+            "files": [{
+                "file": f"glyphs/{FONT_STACK}/{glyph_range}.pbf",
+                "sha256": sha256_bytes(glyph_data[glyph_range])
+            } for glyph_range in GLYPH_RANGES]
+        },
         "dataQuality": {
             "publisher": "HOT / OpenStreetMap contributors",
             "collectionId": EXPECTED_COLLECTION, "itemId": collection["itemId"],
@@ -98,21 +136,29 @@ def make_manifest(collection: dict[str, Any], asset: dict[str, Any],
             "vectorFeatureCount": inspection.get("metadata", {}).get("tilestats", {}).get("layers", [{}])[0].get("count"),
             "availableNameFields": sorted(set(layer.get("fields", [])) & {"name", "name_ar", "name_en"}),
             "sourceLayer": layer["id"],
+            "labelField": "name_ar", "fallbackLabelField": "name_en",
+            "glyphFontStack": FONT_STACK, "glyphRangeCount": len(GLYPH_RANGES),
             "coverageNote": "Crowdsourced OSM coverage is incomplete and varies by area. This is not an official government map."
         }
     }
 
-def write_package(output: Path, manifest: dict[str, Any], asset_bytes: bytes) -> None:
+def write_package(output: Path, manifest: dict[str, Any], asset_bytes: bytes,
+                  glyph_data: dict[str, bytes]) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(output.suffix + ".tmp")
     try:
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as archive:
             archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
             archive.writestr("assets/oman-roads.pmtiles", asset_bytes)
+            for glyph_range, glyph_bytes in glyph_data.items():
+                archive.writestr(f"glyphs/{FONT_STACK}/{glyph_range}.pbf", glyph_bytes)
         with zipfile.ZipFile(temporary, "r") as archive:
             if archive.testzip() is not None:
                 raise ValueError("Generated Oman road package ZIP failed CRC verification")
-            if set(archive.namelist()) != {"manifest.json", "assets/oman-roads.pmtiles"}:
+            expected_entries = {"manifest.json", "assets/oman-roads.pmtiles"} | {
+                f"glyphs/{FONT_STACK}/{glyph_range}.pbf" for glyph_range in glyph_data
+            }
+            if set(archive.namelist()) != expected_entries:
                 raise ValueError("Generated road package contains unexpected entries")
         temporary.replace(output)
     finally:
@@ -120,7 +166,8 @@ def write_package(output: Path, manifest: dict[str, Any], asset_bytes: bytes) ->
 
 def build_package(registry: dict[str, Any], output: Path,
                   discover: Callable[[dict[str, Any]], list[dict[str, Any]]] = discover_hot_catalog_layers,
-                  downloader: Callable[[str, set[str], int], bytes] = download_asset) -> dict[str, Any]:
+                  downloader: Callable[[str, set[str], int], bytes] = download_asset,
+                  glyph_downloader: Callable[[str, set[str], int], bytes] = download_asset) -> dict[str, Any]:
     collections = discover(registry)
     matches = [item for item in collections if item.get("collectionId") == EXPECTED_COLLECTION]
     if len(matches) != 1:
@@ -145,13 +192,22 @@ def build_package(registry: dict[str, Any], output: Path,
     validate_pmtiles_layout(data)
     inspection = inspect_pmtiles(data)
     validate_road_inspection(inspection)
-    manifest = make_manifest(collection, asset, data, inspection)
-    write_package(output, manifest, data)
+    glyph_data = {}
+    for glyph_range in GLYPH_RANGES:
+        glyph_url = f"{FONT_BASE_URL}/{quote(FONT_STACK, safe='')}/{glyph_range}.pbf"
+        glyph_bytes = glyph_downloader(glyph_url, PROTOMAPS_HOSTS, MAX_GLYPH_FILE)
+        if not glyph_bytes or len(glyph_bytes) > MAX_GLYPH_FILE:
+            raise ValueError(f"Invalid local glyph PBF size for range {glyph_range}")
+        glyph_data[glyph_range] = glyph_bytes
+    manifest = make_manifest(collection, asset, data, inspection, glyph_data)
+    write_package(output, manifest, data, glyph_data)
     return {"output": str(output), "packageId": manifest["packageId"],
         "version": manifest["version"], "itemId": collection["itemId"],
         "assetBytes": len(data), "sha256": manifest["assets"][0]["sha256"],
         "sourceLayer": manifest["assets"][0]["sourceLayer"],
-        "maxZoom": inspection.get("maxZoom"), "license": manifest["sources"][0]["license"]}
+        "maxZoom": inspection.get("maxZoom"), "license": manifest["sources"][0]["license"],
+        "glyphRanges": len(glyph_data), "glyphBytes": sum(map(len, glyph_data.values())),
+        "labels": manifest["assets"][0]["labelLayers"][0]["field"]}
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

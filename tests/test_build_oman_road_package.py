@@ -1,7 +1,8 @@
 import hashlib, json, tempfile, unittest, zipfile
 from pathlib import Path
 from scripts.build_oman_road_package import (
-    build_package, make_manifest, validate_pmtiles_layout, validate_road_inspection, write_package
+    build_package, make_manifest, validate_pmtiles_layout, validate_road_inspection, write_package,
+    GLYPH_RANGES
 )
 
 def fake_pmtiles():
@@ -37,16 +38,19 @@ class OmanRoadPackageTests(unittest.TestCase):
     def test_manifest_has_provenance_and_digest(self):
         data=b"verified PMTiles bytes"; m=make_manifest(self.collection(len(data)),{
             "href":"https://production-raw-data-api.s3.amazonaws.com/roads.pmtiles","fileSize":len(data)},
-            data,self.inspection())
+            data,self.inspection(),{r:b"glyph-"+r.encode() for r in GLYPH_RANGES})
         self.assertEqual(m["layerType"],"road"); self.assertEqual(m["assets"][0]["sourceLayer"],"roads")
         self.assertEqual(m["assets"][0]["sha256"],hashlib.sha256(data).hexdigest())
         self.assertEqual(m["sources"][0]["license"],"ODbL-1.0")
         self.assertIn("name_ar",m["dataQuality"]["availableNameFields"])
+        self.assertEqual(m["assets"][0]["labelLayers"][0]["field"],"name_ar")
+        self.assertEqual(m["assets"][0]["labelLayers"][0]["fallbackField"],"name_en")
+        self.assertEqual(len(m["glyphs"]["files"]),len(GLYPH_RANGES))
     def test_rejects_wrong_license_and_size(self):
         data=b"abc"; c=self.collection(4)
-        with self.assertRaisesRegex(ValueError,"size"): make_manifest(c,{"href":"https://x","fileSize":4},data,self.inspection())
+        with self.assertRaisesRegex(ValueError,"size"): make_manifest(c,{"href":"https://x","fileSize":4},data,self.inspection(),{r:b"glyph-"+r.encode() for r in GLYPH_RANGES})
         c=self.collection(3); c["license"]="unknown"
-        with self.assertRaisesRegex(ValueError,"licence"): make_manifest(c,{"href":"https://x"},data,self.inspection())
+        with self.assertRaisesRegex(ValueError,"licence"): make_manifest(c,{"href":"https://x"},data,self.inspection(),{r:b"glyph-"+r.encode() for r in GLYPH_RANGES})
     def test_writes_importer_compatible_zip(self):
         data=b"pmtiles-placeholder"; m={"packageSchemaVersion":1,"packageId":"oman-roads-osm",
             "version":"2026.11.04","region":"OM","layerType":"road",
@@ -55,7 +59,7 @@ class OmanRoadPackageTests(unittest.TestCase):
             "assets":[{"file":"oman-roads.pmtiles","role":"vector","sourceId":"hot","sourceLayer":"roads",
                 "sha256":hashlib.sha256(data).hexdigest()}]}
         with tempfile.TemporaryDirectory() as tmp:
-            p=Path(tmp)/"package.zip"; write_package(p,m,data)
+            p=Path(tmp)/"package.zip"; write_package(p,m,data,{})
             with zipfile.ZipFile(p) as z:
                 self.assertEqual(set(z.namelist()),{"manifest.json","assets/oman-roads.pmtiles"})
                 self.assertEqual(json.loads(z.read("manifest.json"))["packageId"],"oman-roads-osm")
@@ -64,10 +68,12 @@ class OmanRoadPackageTests(unittest.TestCase):
         data=fake_pmtiles(); c=self.collection(len(data))
         with tempfile.TemporaryDirectory() as tmp:
             result=build_package({"sources":[],"region":{"id":"OMN"}},Path(tmp)/"p.zip",
-                discover=lambda _:[c],downloader=lambda *_:data)
+                discover=lambda _:[c],downloader=lambda *_:data,
+                glyph_downloader=lambda url,*_:b"glyph-"+url.rsplit("/",1)[-1].encode())
             self.assertEqual(result["sourceLayer"],"roads"); self.assertTrue(Path(tmp,"p.zip").is_file())
             with zipfile.ZipFile(Path(tmp)/"p.zip") as archive:
                 self.assertEqual(archive.read("assets/oman-roads.pmtiles"),data)
+                self.assertEqual(len([n for n in archive.namelist() if n.endswith(".pbf")]),len(GLYPH_RANGES))
     def test_rejects_invalid_pmtiles_section_ranges(self):
         h=bytearray(127); h[:7]=b"PMTiles"; h[7]=3
         with self.assertRaisesRegex(ValueError,"ranges"): validate_pmtiles_layout(bytes(h))

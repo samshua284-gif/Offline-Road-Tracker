@@ -186,3 +186,14 @@ Run the Python builder at scripts/build_oman_road_package.py or dispatch the Bui
 The builder downloads only the published roads PMTiles asset, enforces the allow-listed HOT S3 host and a 64 MiB limit, checks the advertised size, validates PMTiles v3 section ranges and MVT tile type, and inspects the embedded metadata. It requires the exact roads vector source layer, an ID and highway classification, and at least one source-backed name field. It then creates an importer-compatible ZIP with the original PMTiles bytes, SHA-256, current HOT item ID/date, ODbL-1.0, and OpenStreetMap attribution.
 
 This first package draws the verified road vector layer but deliberately does not include text labels: the importer requires actual licensed local glyph PBF files before enabling labels. The package is not a complete cartographic basemap, has a maximum zoom of 12 in the currently audited release, and reflects crowdsourced OSM coverage. It must be imported by the app's PMTiles package importer; it is not bundled into the APK.
+
+
+## Arabic road labels and offline font glyphs
+
+The road package includes source-backed labels using the verified HOT vector source layer roads. The primary field is name_ar and the fallback is name_en; no translation is generated. Labels follow the road line geometry and use collision avoidance at zoom levels 8–12.
+
+Glyph PBFs are downloaded from a pinned Protomaps basemaps-assets commit, not from a floating latest URL. The package contains the exact Unicode ranges required for Latin, Arabic, Arabic Supplement/Extended, and Arabic Presentation Forms. Every glyph file is included in the manifest with SHA-256, the Noto Sans font stack, its pinned source commit, and the SIL Open Font License 1.1 provenance. The glyphs are stored locally inside the imported package, so label rendering does not need an online font server.
+
+The style uses the normal Glyph-PBF path and deliberately does not set the MapLibre Native font-faces property. MapLibre Native issue 4513 documents an RTL ordering defect in the font-faces/HarfBuzz path; the issue author reports the default Glyph-PBF path preserves RTL order. This avoids the known problematic path, but a real Android-device visual check is still required before claiming Arabic labels render correctly on all devices and MapLibre versions.
+
+This does not turn crowdsourced OSM names into official Omani names. Arabic labels appear only where the upstream name_ar property is present; name_en is used only as an explicit source field fallback.
