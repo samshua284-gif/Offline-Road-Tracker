@@ -285,13 +285,13 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                         put("country_code", countryCode)
                         put("name_source", nameSource)
                         put("source_id", sourceId)
-                        put("alternate_names", allAlternateNames)
+                        put("alternate_names", alternateNames)
                     }
                     db.insertOrThrow("places", null, place)
-                    insertAlternateNameRecords(db, id, alternateNameRecords)
-                    legacyAlternateNames.forEach { legacyName ->
-                        insertAlternateNameRecords(db, id, listOf(OfflineAlternateName(legacyName)))
-                    }
+                    val recordsToInsert = (alternateNameRecords +
+                        legacyAlternateNames.map { OfflineAlternateName(it) })
+                        .distinctBy { listOf(it.name, it.language, it.type) }
+                    insertAlternateNameRecords(db, id, recordsToInsert)
                     val fts = ContentValues().apply {
                         put("docid", id)
                         put("name", name)
@@ -345,13 +345,14 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 put("longitude", longitude)
                 put("category", category)
                 put("country_code", countryCode.uppercase())
-                put("alternate_names", alternateNames)
+                put("alternate_names", allAlternateNames)
             }
             db.insertOrThrow("places", null, values)
-            insertAlternateNameRecords(db, id, alternateNameRecords)
-            alternateNames.split('|').map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach { legacyName ->
-                insertAlternateNameRecords(db, id, listOf(OfflineAlternateName(legacyName)))
-            }
+            val recordsToInsert = (alternateNameRecords +
+                alternateNames.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+                    .map { OfflineAlternateName(it) })
+                .distinctBy { listOf(it.name, it.language, it.type) }
+            insertAlternateNameRecords(db, id, recordsToInsert)
             db.delete("places_fts", "docid = ?", arrayOf(id.toString()))
             val fts = ContentValues().apply {
                 put("docid", id)
@@ -360,7 +361,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 put("normalized_name", normalized)
                 put("category", category)
                 put("country_code", countryCode.uppercase())
-                put("alternate_names", alternateNames)
+                put("alternate_names", allAlternateNames)
             }
             db.insertOrThrow("places_fts", null, fts)
             db.setTransactionSuccessful()
