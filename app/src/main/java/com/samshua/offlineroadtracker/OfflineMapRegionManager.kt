@@ -48,9 +48,12 @@ internal class OfflineMapRegionManager(context: Context) {
                             metadata.optString("name").isNotBlank() &&
                             schemaVersion in 0..1 -> "road"
                         schemaVersion == 2 &&
-                            metadata?.optString("sourceId") == "openfreemap" &&
+                            metadata?.optString("name")?.isNotBlank() == true &&
+                            metadata.optString("sourceId") == "openfreemap" &&
                             metadata.optString("layerType") == "road" &&
-                            metadata.optString("sourceStyle") in setOf("bright", "dark") -> "road"
+                            metadata.optString("sourceStyle") in setOf("bright", "dark") &&
+                            metadata.optString("providerStyle") ==
+                                "https://tiles.openfreemap.org/styles/${metadata.optString("sourceStyle")}" -> "road"
                         else -> "unknown"
                     }
                     region.getStatus(object : OfflineRegion.OfflineRegionStatusCallback {
