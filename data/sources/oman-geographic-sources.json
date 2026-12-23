@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "region": {
+    "id": "OMN",
+    "name": "Oman",
+    "countryCode": "OM"
+  },
+  "policy": {
+    "neverInventArabicNames": true,
+    "onlyDisplaySourceBackedNames": true,
+    "retainOriginalFeatureIds": true,
+    "keepGeometryType": true,
+    "noAssumedCompleteness": true
+  },
+  "sources": [
+    {
+      "id": "hot-osm-oman-waterways",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_waterways",
+      "layer": "waterways",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "waterway",
+        "water",
+        "natural=water",
+        "natural=wetland",
+        "natural=bay"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "geometryPolicy": {
+        "retainOriginalGeometry": true,
+        "allow": [
+          "LineString",
+          "MultiLineString",
+          "Polygon",
+          "MultiPolygon"
+        ],
+        "note": "This layer contains mapped water features; it does not prove every stream is a named wadi. Do not relabel streams as wadis without a source-backed classification."
+      },
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area.",
+        "Arabic name attributes must be checked in the actual export schema before import."
+      ]
+    },
+    {
+      "id": "hot-osm-oman-populated-places",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_populated_places",
+      "layer": "populated_places",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "place=city",
+        "place=town",
+        "place=village",
+        "place=hamlet",
+        "place=isolated_dwelling",
+        "landuse=residential"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Residential land polygons are not necessarily named settlements.",
+        "Use original feature IDs and geometry for deduplication."
+      ]
+    },
+    {
+      "id": "geonames-oman",
+      "publisher": "GeoNames",
+      "catalog": "https://download.geonames.org/export/dump/",
+      "download": "https://download.geonames.org/export/dump/OM.zip",
+      "featureClasses": {
+        "mountains": [
+          "T.MT",
+          "T.HLL",
+          "T.PK",
+          "T.RNG"
+        ],
+        "hydrography": [
+          "H.STM",
+          "H.STMI",
+          "H.RVN",
+          "H.WAD"
+        ]
+      },
+      "license": "CC-BY",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "GeoNames",
+      "geometryPolicy": {
+        "sourceGeometry": "Point",
+        "note": "GeoNames country dump provides named feature points, not mountain or wadi boundary/centerline geometry. Do not fabricate lines or polygons from points."
+      },
+      "caveats": [
+        "Data is provided as-is and may be incomplete or inaccurate.",
+        "Alternate-name tables are separate and require their own source/version attribution.",
+        "Arabic variants are eligible for display only when explicitly present with language metadata."
+      ]
+    }
+  ],
+  "unresolvedSources": [
+    {
+      "id": "oman-official-geographic-names",
+      "status": "not-yet-verified-for-redistribution",
+      "purpose": [
+        "official Arabic names",
+        "wadi and mountain line/polygon extents",
+        "local variants and accepted spellings"
+      ],
+      "note": "Do not package government data until an accessible dataset, reuse license, attribution requirements, and schema are confirmed."
+    }
+  ],
+  "importRequirements": [
+    "Resolve the HOT STAC catalog to the current Oman collection item; do not hardcode expiring asset URLs.",
+    "Record upstream collection item ID, publication timestamp, download URL, file checksum, and license in package manifest.",
+    "Preserve OSM element IDs and geometry type; never reduce line or area features to invented points.",
+    "Use GeoNames feature codes as feature categories, not as evidence of official Omani naming.",
+    "Validate Arabic names from explicit name:ar/name_ar fields or language-tagged aliases; never transliterate English automatically.",
+    "Generate map PMTiles and searchable name packages from the same versioned source snapshot."
+  ]
+}
