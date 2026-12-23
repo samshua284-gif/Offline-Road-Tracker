@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
@@ -104,6 +105,7 @@ private fun RoadTrackerApp(
     var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var routePolyline by remember { mutableStateOf<Polyline?>(null) }
+    var selectedTrip by remember { mutableStateOf<TripSummary?>(null) }
     var tripHistory by remember {
         mutableStateOf(
             runCatching {
@@ -363,6 +365,7 @@ private fun RoadTrackerApp(
                                 Text("الرحلات المحفوظة", style = MaterialTheme.typography.titleMedium)
                                 tripHistory.forEachIndexed { index, item ->
                                     ListItem(
+                                        modifier = Modifier.clickable { selectedTrip = item },
                                         headlineContent = { Text("رحلة ${index + 1} • ${item.savedAt}") },
                                         supportingContent = {
                                             Text(String.format(
@@ -407,6 +410,29 @@ private fun RoadTrackerApp(
                     }
                 }
             }
+        }
+        selectedTrip?.let { trip ->
+            AlertDialog(
+                onDismissRequest = { selectedTrip = null },
+                title = { Text("تفاصيل الرحلة المحفوظة") },
+                text = {
+                    Text(
+                        String.format(
+                            Locale.US,
+                            "%s\\nالمسافة: %.2f كم\\nالمدة: %02d:%02d:%02d\\nمتوسط السرعة: %.1f كم/س",
+                            trip.savedAt,
+                            trip.distanceMeters / 1000f,
+                            trip.durationSeconds / 3600,
+                            (trip.durationSeconds % 3600) / 60,
+                            trip.durationSeconds % 60,
+                            trip.averageSpeedKmh
+                        )
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { selectedTrip = null }) { Text("إغلاق") }
+                }
+            )
         }
         if (showLayers) {
             ModalBottomSheet(onDismissRequest = { showLayers = false }) {
