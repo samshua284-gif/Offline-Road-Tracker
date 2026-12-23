@@ -410,30 +410,6 @@ private fun RoadTrackerApp(
                             }
                         }
                     }
-                    Card {
-                        Text(
-                            locationMessage,
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    if (voiceEnabled) {
-                        Card {
-                            Row(
-                                Modifier.fillMaxWidth().padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("الصوت العربي")
-                                IconButton(
-                                    enabled = voiceAvailable,
-                                    onClick = { onSpeak("أنت تعرض الخريطة. تم تجهيز اختبار الصوت العربي.") }
-                                ) {
-                                    Icon(Icons.Default.VolumeUp, contentDescription = "اختبار الإرشاد الصوتي")
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
