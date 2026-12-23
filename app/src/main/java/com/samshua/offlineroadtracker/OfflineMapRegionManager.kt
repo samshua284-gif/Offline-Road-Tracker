@@ -40,11 +40,13 @@ internal class OfflineMapRegionManager(context: Context) {
                     }.getOrNull()
                     val name = metadata?.optString("name")
                         ?.takeIf { !it.isNullOrBlank() } ?: "منطقة محفوظة #${region.id}"
-                    val schemaVersion = metadata?.optInt("schemaVersion", 0) ?: 0
-                    // Older packs were created only from the approved OpenFreeMap road style.
-                    // For schema v2, trust the layer label only when its provenance fields agree.
+                    val schemaVersion = metadata?.optInt("schemaVersion", 0) ?: -1
+                    // Legacy packs are trusted only when their metadata is valid and named.
+                    // For schema v2, all provenance fields must agree with the approved source.
                     val layerType = when {
-                        schemaVersion < 2 -> "road"
+                        metadata != null &&
+                            metadata.optString("name").isNotBlank() &&
+                            schemaVersion in 0..1 -> "road"
                         schemaVersion == 2 &&
                             metadata?.optString("sourceId") == "openfreemap" &&
                             metadata.optString("layerType") == "road" &&
