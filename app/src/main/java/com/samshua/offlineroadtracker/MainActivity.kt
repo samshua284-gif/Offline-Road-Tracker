@@ -1367,6 +1367,7 @@ private fun RoadTrackerApp(
                     )
                 }
                 Divider(Modifier.padding(vertical = 8.dp))
+                // One selectable row per installed package; no duplicate legacy selection block.
                 Text("طبقات الخرائط المحلية", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
                 val mapTypeNames = mapOf(
