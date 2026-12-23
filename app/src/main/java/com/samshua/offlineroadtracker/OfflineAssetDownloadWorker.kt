@@ -105,6 +105,7 @@ class OfflineAssetDownloadWorker(
         const val KEY_PROGRESS_BYTES = "progress_bytes"
         const val KEY_PROGRESS_TOTAL_BYTES = "progress_total_bytes"
 
+        const val TAG_OFFLINE_ASSET_DOWNLOAD = "offline-asset-download"
         private const val DOWNLOAD_DIRECTORY = "offline-data"
         private const val MAX_RETRIES = 4
         private const val PROGRESS_MIN_INTERVAL_MS = 250L
@@ -126,6 +127,7 @@ class OfflineAssetDownloadWorker(
 
             val request = OneTimeWorkRequestBuilder<OfflineAssetDownloadWorker>()
                 .setInputData(input)
+                .addTag(TAG_OFFLINE_ASSET_DOWNLOAD)
                 .setConstraints(
                     Constraints.Builder()
                         .setRequiredNetworkType(NetworkType.CONNECTED)
