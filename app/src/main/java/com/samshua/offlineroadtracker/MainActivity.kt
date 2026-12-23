@@ -47,6 +47,10 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.layers.PropertyFactory.textColor
+import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
+import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
 import org.maplibre.android.annotations.Polyline
 import org.maplibre.android.annotations.PolylineOptions
 import java.util.Locale
@@ -75,6 +79,18 @@ private fun isDaylightAtLocation(latitude: Double, longitude: Double, timeMillis
         kotlin.math.cos(latitudeRadians) * kotlin.math.cos(declination) * kotlin.math.cos(hourAngle)
     val elevation = Math.toDegrees(kotlin.math.asin(sinElevation.coerceIn(-1.0, 1.0)))
     return elevation > -0.833
+}
+
+private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNight: Boolean) {
+    val labelColor = if (isNight) "#F5F7FA" else "#263238"
+    val haloColor = if (isNight) "#18212B" else "#FFFFFF"
+    style.getLayers().filterIsInstance<SymbolLayer>().forEach { layer ->
+        layer.setProperties(
+            textColor(labelColor),
+            textHaloColor(haloColor),
+            textHaloWidth(1.25f)
+        )
+    }
 }
 
 private data class TripSummary(
@@ -219,7 +235,9 @@ private fun RoadTrackerApp(
                 "https://tiles.openfreemap.org/styles/bright"
             }
             if (styleUrl != lastAppliedStyle) {
-                map.setStyle(styleUrl)
+                map.setStyle(styleUrl) { style ->
+                    applyMapLabelContrast(style, effectiveAppearance == "night")
+                }
                 lastAppliedStyle = styleUrl
             }
             delay(if (mapAppearance == "auto") 15 * 60 * 1000L else Long.MAX_VALUE)
