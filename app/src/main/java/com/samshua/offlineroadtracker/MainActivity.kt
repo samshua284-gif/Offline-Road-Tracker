@@ -262,7 +262,7 @@ private fun RoadTrackerApp(
             Box(Modifier.fillMaxSize().padding(padding)) {
                 AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
                 Column(
-                    Modifier.fillMaxWidth().padding(12.dp),
+                    Modifier.fillMaxSize().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
@@ -275,7 +275,7 @@ private fun RoadTrackerApp(
                             Icon(Icons.Default.Search, contentDescription = "بحث")
                         }
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start)) {
                         OutlinedButton(
                             enabled = routePoints.size >= 2,
                             onClick = {
@@ -303,6 +303,7 @@ private fun RoadTrackerApp(
                             Text("موقعي")
                         }
                     }
+                    Spacer(Modifier.weight(1f))
                     OutlinedButton(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { tripPanelExpanded = !tripPanelExpanded }
