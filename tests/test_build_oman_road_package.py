@@ -45,6 +45,7 @@ class OmanRoadPackageTests(unittest.TestCase):
         self.assertIn("name_ar",m["dataQuality"]["availableNameFields"])
         self.assertEqual(m["assets"][0]["labelLayers"][0]["field"],"name_ar")
         self.assertEqual(m["assets"][0]["labelLayers"][0]["fallbackField"],"name_en")
+        self.assertEqual(m["assets"][0]["labelLayers"][0]["placement"],"line-center")
         self.assertEqual(len(m["glyphs"]["files"]),len(GLYPH_RANGES))
     def test_rejects_wrong_license_and_size(self):
         data=b"abc"; c=self.collection(4)

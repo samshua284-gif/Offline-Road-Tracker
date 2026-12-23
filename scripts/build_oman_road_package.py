@@ -113,7 +113,7 @@ def make_manifest(collection: dict[str, Any], asset: dict[str, Any],
                 "id": "road-names", "sourceLayer": layer["id"],
                 "field": "name_ar", "fallbackField": "name_en",
                 "fontStack": FONT_STACK, "minZoom": 8, "maxZoom": 12,
-                "textSize": 11, "priority": 25, "placement": "line",
+                "textSize": 11, "priority": 25, "placement": "line-center",
                 "rotationAlignment": "map", "maxAngle": 35,
                 "symbolSpacing": 300, "textPadding": 2,
                 "textColor": "#3D3A35", "haloColor": "#FFFFFF", "haloWidth": 1.3
