@@ -42,8 +42,10 @@ class OfflineAssetDownloadWorker(
             val destination = File(root, relativePath)
             val canonicalRoot = root.canonicalFile
             val canonicalDestination = destination.canonicalFile
-            if (!canonicalDestination.toPath().startsWith(canonicalRoot.toPath()) ||
-                canonicalDestination == canonicalRoot) {
+            val rootPath = canonicalRoot.path
+            val destinationPath = canonicalDestination.path
+            if (canonicalDestination == canonicalRoot ||
+                !destinationPath.startsWith(rootPath + File.separator)) {
                 return Result.failure()
             }
 
