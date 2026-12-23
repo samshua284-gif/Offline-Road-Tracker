@@ -1,59 +1,71 @@
 import unittest
+import datetime as dt
 
 from scripts.audit_oman_sources import (
     resolve_collection,
     resolve_latest_item,
     resolve_hot_sources,
+    resolve_satellite_source,
+    resolve_dem_source,
+    parse_dem_tile,
 )
 
 
 class StacResolverTests(unittest.TestCase):
     def test_resolves_collection_from_country_children(self):
-        country = {"links": [
-            {"rel": "child", "href": "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/waterways/collection.json"}
-        ]}
-        collection = {"id": "hotosm_omn_waterways"}
-        result = resolve_collection(country, "hotosm_omn_waterways", lambda _url: collection)
+        country = {"links": [{"rel": "child", "href": "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/waterways/collection.json"}]}
+        result = resolve_collection(country, "hotosm_omn_waterways", lambda _url: {"id": "hotosm_omn_waterways"})
         self.assertEqual(result["id"], "hotosm_omn_waterways")
 
     def test_selects_latest_item_by_datetime(self):
         collection = {"id": "demo", "links": [
             {"rel": "item", "href": "https://production-raw-data-api.s3.amazonaws.com/old.json"},
-            {"rel": "item", "href": "https://production-raw-data-api.s3.amazonaws.com/new.json"},
-        ]}
+            {"rel": "item", "href": "https://production-raw-data-api.s3.amazonaws.com/new.json"}]}
         items = {
-            "https://production-raw-data-api.s3.amazonaws.com/old.json": {
-                "type": "Feature", "id": "old", "properties": {"datetime": "2025-01-01T00:00:00Z"}, "assets": {"pmtiles": {}}
-            },
-            "https://production-raw-data-api.s3.amazonaws.com/new.json": {
-                "type": "Feature", "id": "new", "properties": {"datetime": "2026-01-01T00:00:00Z"}, "assets": {"pmtiles": {}}
-            },
-        }
-        result = resolve_latest_item(collection, lambda url: items[url])
-        self.assertEqual(result["id"], "new")
+            "https://production-raw-data-api.s3.amazonaws.com/old.json": {"type": "Feature", "id": "old", "properties": {"datetime": "2025-01-01T00:00:00Z"}, "assets": {"pmtiles": {}}},
+            "https://production-raw-data-api.s3.amazonaws.com/new.json": {"type": "Feature", "id": "new", "properties": {"datetime": "2026-01-01T00:00:00Z"}, "assets": {"pmtiles": {}}}}
+        self.assertEqual(resolve_latest_item(collection, lambda url: items[url])["id"], "new")
 
     def test_rejects_non_https_asset_host(self):
-        registry = {
-            "region": {"id": "OMN"},
-            "sources": [{
-                "id": "hot-osm-oman-waterways", "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
-                "collectionId": "hotosm_omn_waterways", "expectedFormats": ["pmtiles"]
-            }]
-        }
-        root = {"links": [{"rel": "child", "href": "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/catalog.json"}]}
-        country = {"links": [{"rel": "child", "href": "https://production-raw-data-api.s3.amazonaws.com/collection.json"}]}
-        collection = {"id": "hotosm_omn_waterways", "links": [{"rel": "item", "href": "https://production-raw-data-api.s3.amazonaws.com/item.json"}]}
-        item = {"type": "Feature", "id": "item", "properties": {"datetime": "2026-01-01"}, "assets": {
-            "pmtiles": {"href": "http://example.com/unsafe.pmtiles"}
-        }}
+        registry = {"region": {"id": "OMN"}, "sources": [{
+            "id": "hot-osm-oman-waterways", "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+            "collectionId": "hotosm_omn_waterways", "expectedFormats": ["pmtiles"]}]}
         docs = {
-            "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json": root,
-            "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/catalog.json": country,
-            "https://production-raw-data-api.s3.amazonaws.com/collection.json": collection,
-            "https://production-raw-data-api.s3.amazonaws.com/item.json": item,
-        }
+            "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json": {"links": [{"rel": "child", "href": "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/catalog.json"}]},
+            "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/catalog.json": {"links": [{"rel": "child", "href": "https://production-raw-data-api.s3.amazonaws.com/collection.json"}]},
+            "https://production-raw-data-api.s3.amazonaws.com/collection.json": {"id": "hotosm_omn_waterways", "links": [{"rel": "item", "href": "https://production-raw-data-api.s3.amazonaws.com/item.json"}]},
+            "https://production-raw-data-api.s3.amazonaws.com/item.json": {"type": "Feature", "id": "item", "properties": {"datetime": "2026-01-01"}, "assets": {"pmtiles": {"href": "http://example.com/unsafe.pmtiles"}}}}
         with self.assertRaises(ValueError):
             resolve_hot_sources(registry, lambda url: docs[url])
+
+    def test_satellite_selects_lowest_cloud_scene_per_tile(self):
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
+            "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,
+            "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
+            "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
+            "groundSampleDistanceMetres": 10, "selectionPolicy": "best cloud"}
+        docs = {
+            "https://earth-search.aws.element84.com/v1/search?collections=sentinel-2-c1-l2a&bbox=51%2C16%2C60%2C27&datetime=2024-01-01T00%3A00%3A00Z%2F2026-01-01T00%3A00%3A00Z&limit=100": {
+                "features": [
+                    {"id": "cloudy", "type": "Feature", "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 25, "s2:mgrs_tile": "40RCP"}, "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}},
+                    {"id": "clear", "type": "Feature", "properties": {"datetime": "2025-10-01T00:00:00Z", "eo:cloud_cover": 5, "s2:mgrs_tile": "40RCP"}, "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/b.tif"}}}]}}
+        def fake_get(url, _hosts):
+            return docs[url]
+        result = resolve_satellite_source(source, now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=fake_get)
+        self.assertEqual(result["selectedSceneCount"], 1)
+        self.assertEqual(result["selectedScenes"][0]["itemId"], "clear")
+
+    def test_dem_tiles_parse_signed_grid(self):
+        self.assertEqual(parse_dem_tile("Copernicus_DSM_COG_10_N16_00_E051_00_DEM"), (16, 51))
+        self.assertEqual(parse_dem_tile("Copernicus_DSM_COG_30_S01_00_W003_00_DEM"), (-1, -3))
+        self.assertIsNone(parse_dem_tile("not-a-dem-tile"))
+
+    def test_dem_resolver_reports_available_and_unlisted_cells(self):
+        source = {"id": "dem", "tileList": "https://copernicus-dem-30m.s3.amazonaws.com/tileList.txt", "resolutionMetres": 30}
+        listing = "Copernicus_DSM_COG_10_N16_00_E051_00_DEM\nCopernicus_DSM_COG_10_N16_00_E052_00_DEM\n"
+        result = resolve_dem_source(source, [51, 16, 53, 17], lambda _url, _hosts: listing)
+        self.assertEqual(result["listedTileCount"], 2)
+        self.assertEqual(len(result["unlistedGridCells"]), 0)
 
 
 if __name__ == "__main__":

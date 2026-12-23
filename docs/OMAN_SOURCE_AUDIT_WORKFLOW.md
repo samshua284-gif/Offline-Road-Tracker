@@ -1,24 +1,40 @@
-# Oman geographic data source audit
+# Oman four-map source audit
 
-The repository includes a reproducible STAC resolver at `scripts/audit_oman_sources.py`. It reads `data/sources/oman-geographic-sources.json`, discovers the Oman country catalog from the HOT root catalog, resolves the registered collection IDs, chooses the latest published STAC item, and records the available GeoParquet/PMTiles asset URLs and upstream metadata. It also checks the GeoNames country archive response headers.
+The Oman source audit resolves the source inputs for all four planned offline map types. The registry stores a single Oman bounding box used by the imagery and elevation audits:
+
+- **Road:** HOT/OSM Oman waterways and populated-place STAC collections (GeoParquet plus PMTiles).
+- **Satellite:** Sentinel-2 Collection 1 Level-2A scenes from Earth Search STAC. It selects a low-cloud recent scene per MGRS tile and records true-colour assets. The selected scenes are inputs to a later cloud-masked national mosaic, not a finished mosaic.
+- **Hybrid:** the same satellite raster source combined with the road vector sources; it is a composition, not a separate imagery source.
+- **Terrain:** Copernicus DEM GLO-30 Public and GLO-90 tile inventories. The audit records which 1-degree grid cells are listed in each public bucket.
 
 Run locally:
 
 ```bash
-python scripts/audit_oman_sources.py --output artifacts/oman-source-audit.json
 python -m unittest discover -s tests -v
+python scripts/audit_oman_sources.py --output artifacts/oman-source-audit.json
 ```
 
-Or run the separate GitHub Actions workflow **Audit Oman geographic data sources** manually. It uploads a 30-day JSON audit artifact. This workflow does not change the APK, download large source archives, or publish a map package.
+Or run the separate GitHub Actions workflow **Audit Oman geographic data sources** manually. It uploads a JSON source audit. This workflow does not alter the APK or download the full imagery/DEM archive.
 
-## Safety and scope
+## Resolution and data-quality limits
 
-- STAC asset URLs are resolved at run time; expiring or replaced URLs are not hardcoded.
-- STAC JSON and asset URLs must use HTTPS and the registered HOT host.
-- The resolver fails closed if the Oman country catalog, a registered collection, an item, or expected assets cannot be found.
-- The audit records source item IDs, timestamps, asset URLs, file sizes/checksums when supplied, license and attribution from the registry.
-- It does not assume the PMTiles vector source-layer names or GeoParquet field schema. Those must be inspected against the actual upstream release before a package can be generated.
-- It does not translate English names into Arabic or assert that mapped waterways are officially named wadis.
-- The current app's geographic search database is point-based. Line and polygon geometry must remain in the map data until a geometry-aware search/index format is implemented.
+- Sentinel-2 visible RGB bands are 10 m ground-sampling distance. This is satellite imagery, not street/building-level imagery. A national mosaic needs cloud masking and pixel selection across multiple scenes.
+- Copernicus DEM GLO-30 Public is not complete for every tile worldwide. GLO-90 is a lower-resolution alternative; do not silently label 90 m data as 30 m.
+- Copernicus DEM is a Digital Surface Model (DSM), including vegetation and buildings, not a bare-earth terrain model (DTM).
+- DEM tile-list entries are intersected with a rectangular Oman area of interest for this audit. Unlisted grid cells may be sea or outside the country; a verified land boundary is required before reporting coverage gaps.
+- HOT vector source-layer names and GeoParquet geometry/attribute schemas must be inspected from the exact resolved release before map package generation.
+- OSM and GeoNames names are not automatically official Omani spellings. Arabic display requires an explicit source-provided Arabic value and provenance.
+- The official Oman mapping authority describes map review/approval responsibilities and a catalogue that includes image, elevation, point-cloud, and map products. Obtain the necessary access, licensing, and publication approvals before distributing official Oman map products.
 
-This is the first executable source-discovery stage, not a finished Oman map-data release. A later data-build stage must inspect the resolved PMTiles metadata and GeoParquet schema, create the two app-supported package formats, validate checksums and feature counts, and retain complete provenance.
+## Data products still to build
+
+This audit does not yet create PMTiles or raster tiles. The next production stage must:
+1. Download the exact resolved release assets and verify upstream checksums where supplied.
+2. Inspect source-layer and property names, coordinate reference systems, geometry types, and raster metadata.
+3. Build the road vector archive and source-backed geographic-name index.
+4. Create a cloud-masked Sentinel-2 RGB mosaic and convert it to a raster package.
+5. Build DEM-derived elevation, hillshade, and optional contours, recording per-tile resolution and missing coverage.
+6. Compose Hybrid from the same satellite and road release IDs.
+7. Generate app-format ZIP packages with manifests, checksums, attribution, licences, and source versions; validate each package before distribution.
+
+The same source interfaces and processing stages can later be parameterized by country AOI and country-specific official sources for worldwide map coverage.

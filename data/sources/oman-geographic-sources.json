@@ -3,7 +3,13 @@
   "region": {
     "id": "OMN",
     "name": "Oman",
-    "countryCode": "OM"
+    "countryCode": "OM",
+    "bbox": [
+      51.8,
+      16.6,
+      60,
+      26.5
+    ]
   },
   "policy": {
     "neverInventArabicNames": true,
@@ -117,6 +123,73 @@
         "Alternate-name tables are separate and require their own source/version attribution.",
         "Arabic variants are eligible for display only when explicitly present with language metadata."
       ]
+    },
+    {
+      "id": "sentinel-2-oman",
+      "publisher": "European Space Agency / Copernicus",
+      "processor": "Element 84 Earth Search",
+      "stacApi": "https://earth-search.aws.element84.com/v1/search",
+      "collectionId": "sentinel-2-c1-l2a",
+      "bbox": [
+        51.8,
+        16.6,
+        60,
+        26.5
+      ],
+      "lookbackDays": 730,
+      "maxCloudCoverPercent": 35,
+      "assets": [
+        "visual",
+        "red",
+        "green",
+        "blue",
+        "scl"
+      ],
+      "preferredAsset": "visual",
+      "allowedAssetHosts": [
+        "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com",
+        "sentinel-cogs.s3.us-west-2.amazonaws.com"
+      ],
+      "license": "Copernicus Sentinel Data - free, full and open",
+      "licenseUrl": "https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice",
+      "attribution": "Contains modified Copernicus Sentinel data [year]",
+      "groundSampleDistanceMetres": 10,
+      "selectionPolicy": "Choose the least-cloudy recent scene per MGRS tile; preserve item IDs and scene dates. A later mosaic builder must cloud-mask and combine scenes rather than treating one scene as a seamless national mosaic.",
+      "caveats": [
+        "10 m is the native resolution of visible RGB bands, not sub-metre imagery.",
+        "Cloud and haze gaps may remain; a true cloud-free national mosaic requires pixel-level compositing across scenes.",
+        "The imagery is not a street/building-level basemap."
+      ]
+    },
+    {
+      "id": "copernicus-dem-oman-30m",
+      "publisher": "Copernicus / DLR / Airbus, hosted by AWS",
+      "tileList": "https://copernicus-dem-30m.s3.amazonaws.com/tileList.txt",
+      "bucket": "https://copernicus-dem-30m.s3.amazonaws.com/",
+      "resolutionMetres": 30,
+      "arcSeconds": 10,
+      "license": "Copernicus DEM GLO-30 Public terms",
+      "licenseUrl": "https://spacedata.copernicus.eu/",
+      "attribution": "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+      "caveats": [
+        "GLO-30 Public has incomplete public tile availability; audit reports unlisted grid cells.",
+        "This is a Digital Surface Model (DSM), including vegetation and buildings, not a bare-earth DTM."
+      ]
+    },
+    {
+      "id": "copernicus-dem-oman-90m",
+      "publisher": "Copernicus / DLR / Airbus, hosted by AWS",
+      "tileList": "https://copernicus-dem-90m.s3.amazonaws.com/tileList.txt",
+      "bucket": "https://copernicus-dem-90m.s3.amazonaws.com/",
+      "resolutionMetres": 90,
+      "arcSeconds": 30,
+      "license": "Copernicus DEM GLO-90 terms",
+      "licenseUrl": "https://spacedata.copernicus.eu/",
+      "attribution": "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+      "caveats": [
+        "90 m is lower resolution than GLO-30; do not describe it as 30 m.",
+        "This is a Digital Surface Model (DSM), including vegetation and buildings."
+      ]
     }
   ],
   "unresolvedSources": [
@@ -138,5 +211,44 @@
     "Use GeoNames feature codes as feature categories, not as evidence of official Omani naming.",
     "Validate Arabic names from explicit name:ar/name_ar fields or language-tagged aliases; never transliterate English automatically.",
     "Generate map PMTiles and searchable name packages from the same versioned source snapshot."
+  ],
+  "mapTypes": [
+    {
+      "id": "road",
+      "sourceIds": [
+        "hot-osm-oman-waterways",
+        "hot-osm-oman-populated-places"
+      ],
+      "composition": "vector PMTiles",
+      "offline": true
+    },
+    {
+      "id": "satellite",
+      "sourceIds": [
+        "sentinel-2-oman"
+      ],
+      "composition": "cloud-screened true-colour raster mosaic",
+      "targetResolutionMetres": 10,
+      "offline": true
+    },
+    {
+      "id": "hybrid",
+      "sourceIds": [
+        "sentinel-2-oman",
+        "hot-osm-oman-waterways",
+        "hot-osm-oman-populated-places"
+      ],
+      "composition": "satellite raster beneath vector overlays",
+      "offline": true
+    },
+    {
+      "id": "terrain",
+      "sourceIds": [
+        "copernicus-dem-oman-30m",
+        "copernicus-dem-oman-90m"
+      ],
+      "composition": "DEM-derived elevation, hillshade and contours",
+      "offline": true
+    }
   ]
-}
+}\n

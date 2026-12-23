@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Resolve the current Oman HOT STAC releases without downloading map data."""
+"""Resolve current licensed source releases for the four Oman offline map types."""
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import hashlib
 import json
+import math
+import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
@@ -15,18 +18,18 @@ from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "data/sources/oman-geographic-sources.json"
-USER_AGENT = "OfflineRoadTracker-DataAudit/1.0 (open-source dataset provenance audit)"
+USER_AGENT = "OfflineRoadTracker-DataAudit/1.1 (open-source dataset provenance audit)"
 ALLOWED_HOT_HOSTS = {"production-raw-data-api.s3.amazonaws.com"}
+ALLOWED_EARTH_SEARCH_HOSTS = {"earth-search.aws.element84.com"}
+DEM_TILE_PATTERN = re.compile(r"^Copernicus_DSM_COG_(?:10|30)_(N|S)(\d{2})_00_(E|W)(\d{3})_00_DEM$")
 
 
 def fetch_json(url: str) -> dict[str, Any]:
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOT_HOSTS:
-        raise ValueError(f"Refusing untrusted STAC URL: {url}")
+        raise ValueError(f"Refusing untrusted HOT STAC URL: {url}")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     with urllib.request.urlopen(request, timeout=45) as response:
-        if response.status != 200:
-            raise RuntimeError(f"HTTP {response.status} while reading {url}")
         raw = response.read(12 * 1024 * 1024 + 1)
     if len(raw) > 12 * 1024 * 1024:
         raise ValueError(f"STAC document exceeds 12 MiB: {url}")
@@ -34,6 +37,33 @@ def fetch_json(url: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"STAC document is not a JSON object: {url}")
     return value
+
+
+def fetch_external_json(url: str, allowed_hosts: set[str]) -> dict[str, Any]:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in allowed_hosts:
+        raise ValueError(f"Refusing untrusted external JSON URL: {url}")
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/geo+json, application/json"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        raw = response.read(24 * 1024 * 1024 + 1)
+    if len(raw) > 24 * 1024 * 1024:
+        raise ValueError(f"External JSON document exceeds 24 MiB: {url}")
+    value = json.loads(raw.decode("utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"External JSON document is not an object: {url}")
+    return value
+
+
+def fetch_text(url: str, allowed_hosts: set[str], max_bytes: int = 8 * 1024 * 1024) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in allowed_hosts:
+        raise ValueError(f"Refusing untrusted text URL: {url}")
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        raw = response.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"Text source exceeds {max_bytes} bytes: {url}")
+    return raw.decode("utf-8")
 
 
 def links(document: dict[str, Any], rel: str) -> list[dict[str, Any]]:
@@ -53,8 +83,9 @@ def item_timestamp(item: dict[str, Any]) -> str:
 
 
 def resolve_collection(country: dict[str, Any], collection_id: str, get_json: Callable[[str], dict[str, Any]]) -> dict[str, Any]:
-    candidates = [link for link in links(country, "child") if link.get("href")]
-    for link in candidates:
+    for link in links(country, "child"):
+        if not link.get("href"):
+            continue
         collection = get_json(require_https(str(link["href"]), ALLOWED_HOT_HOSTS))
         if collection.get("id") == collection_id:
             return collection
@@ -79,51 +110,163 @@ def resolve_hot_sources(registry: dict[str, Any], get_json: Callable[[str], dict
     hot_sources = [source for source in registry["sources"] if source.get("catalog") and source.get("collectionId")]
     if not hot_sources:
         raise RuntimeError("Registry has no HOT STAC sources")
-    root_url = str(hot_sources[0]["catalog"])
-    root = get_json(require_https(root_url, ALLOWED_HOT_HOSTS))
+    root = get_json(require_https(str(hot_sources[0]["catalog"]), ALLOWED_HOT_HOSTS))
     country_code = str(registry["region"]["id"])
     country_links = [link for link in links(root, "child") if link.get("href", "").rstrip("/").endswith(f"/{country_code}/catalog.json")]
     if len(country_links) != 1:
         raise RuntimeError(f"Expected one country catalog for {country_code}; found {len(country_links)}")
     country = get_json(require_https(str(country_links[0]["href"]), ALLOWED_HOT_HOSTS))
-
     resolved = []
     for source in hot_sources:
         collection = resolve_collection(country, str(source["collectionId"]), get_json)
         item = resolve_latest_item(collection, get_json)
-        assets = item["assets"]
         selected = {}
         for expected in source.get("expectedFormats", []):
-            asset = assets.get(expected)
+            asset = item["assets"].get(expected)
             if asset is None:
                 continue
             href = require_https(str(asset.get("href", "")), ALLOWED_HOT_HOSTS)
             selected[expected] = {
-                "href": href,
-                "type": asset.get("type"),
-                "roles": asset.get("roles", []),
-                "title": asset.get("title"),
-                "fileSize": asset.get("file:size") or asset.get("size"),
+                "href": href, "type": asset.get("type"), "roles": asset.get("roles", []),
+                "title": asset.get("title"), "fileSize": asset.get("file:size") or asset.get("size"),
                 "checksum": asset.get("file:checksum") or asset.get("checksum:multihash"),
             }
         if not selected:
             raise RuntimeError(f"No expected GeoParquet/PMTiles assets found for {source['id']}")
         resolved.append({
-            "sourceId": source["id"],
-            "collectionId": collection["id"],
-            "collectionTitle": collection.get("title"),
-            "itemId": item.get("id"),
+            "sourceId": source["id"], "collectionId": collection["id"],
+            "collectionTitle": collection.get("title"), "itemId": item.get("id"),
             "itemDatetime": item_timestamp(item),
             "itemUrl": next((x.get("href") for x in links(item, "self")), None),
-            "license": source.get("license"),
-            "attribution": source.get("attribution"),
+            "license": source.get("license"), "attribution": source.get("attribution"),
             "assets": selected,
-            "stacProperties": {
-                key: value for key, value in (item.get("properties") or {}).items()
-                if key in {"datetime", "created", "updated", "start_datetime", "end_datetime", "license", "version"}
-            },
+            "stacProperties": {key: value for key, value in (item.get("properties") or {}).items()
+                               if key in {"datetime", "created", "updated", "start_datetime", "end_datetime", "license", "version"}},
         })
     return resolved
+
+
+def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = None,
+                             get_json: Callable[[str, set[str]], dict[str, Any]] = fetch_external_json,
+                             max_pages: int = 10) -> dict[str, Any]:
+    host = urlparse(str(source["stacApi"])).hostname
+    allowed_hosts = {str(host)}
+    current = now or dt.datetime.now(dt.timezone.utc)
+    start = current - dt.timedelta(days=int(source.get("lookbackDays", 730)))
+    query = {
+        "collections": [source["collectionId"]],
+        "bbox": source["bbox"],
+        "datetime": f"{start.strftime('%Y-%m-%dT%H:%M:%SZ')}/{current.strftime('%Y-%m-%dT%H:%M:%SZ')}",
+        "limit": 100,
+    }
+    url = str(source["stacApi"])
+    items: list[dict[str, Any]] = []
+    for page in range(max_pages):
+        if page == 0:
+            params = urllib.parse.urlencode({
+                "collections": source["collectionId"],
+                "bbox": ",".join(str(x) for x in source["bbox"]),
+                "datetime": query["datetime"],
+                "limit": "100",
+            })
+            page_url = url + "?" + params
+        else:
+            page_url = url
+        document = get_json(page_url, allowed_hosts)
+        features = document.get("features")
+        if not isinstance(features, list):
+            raise RuntimeError("Sentinel-2 STAC search returned no features array")
+        items.extend(feature for feature in features if isinstance(feature, dict) and isinstance(feature.get("assets"), dict))
+        next_links = [link for link in links(document, "next") if link.get("href")]
+        if not next_links:
+            break
+        next_link = next_links[0]
+        url = require_https(str(next_link["href"]), allowed_hosts)
+    if not items:
+        raise RuntimeError("No Sentinel-2 L2A scenes found for Oman in the configured lookback period")
+
+    best_by_tile: dict[str, dict[str, Any]] = {}
+    for item in items:
+        props = item.get("properties") or {}
+        cloud = props.get("eo:cloud_cover")
+        if cloud is None:
+            cloud = 100.0
+        try:
+            cloud = float(cloud)
+        except (TypeError, ValueError):
+            cloud = 100.0
+        if cloud > float(source.get("maxCloudCoverPercent", 100)):
+            continue
+        tile = str(props.get("s2:mgrs_tile") or props.get("mgrs:tile") or item.get("id"))
+        candidate = {"item": item, "cloud": cloud, "tile": tile}
+        previous = best_by_tile.get(tile)
+        if previous is None or cloud < previous["cloud"] or (cloud == previous["cloud"] and item_timestamp(item) > item_timestamp(previous["item"])):
+            best_by_tile[tile] = candidate
+
+    if not best_by_tile:
+        raise RuntimeError("Sentinel-2 scenes were found, but none met the configured cloud-cover threshold")
+    selected = []
+    for tile, record in sorted(best_by_tile.items()):
+        item = record["item"]
+        asset_records = {}
+        for asset_key in source.get("assets", []):
+            asset = (item.get("assets") or {}).get(asset_key)
+            if not isinstance(asset, dict) or not asset.get("href"):
+                continue
+            href = str(asset["href"])
+            parsed = urlparse(href)
+            if parsed.scheme != "https" or parsed.hostname not in set(source.get("allowedAssetHosts", [])):
+                raise ValueError(f"Unexpected Sentinel asset URL: {href}")
+            asset_records[asset_key] = {"href": href, "type": asset.get("type"), "roles": asset.get("roles", [])}
+        if source.get("preferredAsset") not in asset_records and not all(k in asset_records for k in ("red", "green", "blue")):
+            raise RuntimeError(f"Sentinel scene {item.get('id')} lacks a true-colour asset")
+        selected.append({
+            "mgrsTile": tile, "itemId": item.get("id"), "datetime": item_timestamp(item),
+            "cloudCoverPercent": record["cloud"], "assets": asset_records,
+            "license": source.get("license"), "attribution": source.get("attribution"),
+        })
+    return {
+        "sourceId": source["id"], "collectionId": source["collectionId"],
+        "bbox": source["bbox"], "targetResolutionMetres": source["groundSampleDistanceMetres"],
+        "lookbackStart": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "itemsScanned": len(items), "pagesScanned": min(max_pages, page + 1),
+        "selectedSceneCount": len(selected), "selectedScenes": selected,
+        "selectionPolicy": source["selectionPolicy"],
+        "note": "Selected scenes are inputs to a later cloud-masked mosaic. They are not yet a seamless national satellite map."
+    }
+
+
+def parse_dem_tile(name: str) -> tuple[int, int] | None:
+    match = DEM_TILE_PATTERN.fullmatch(name.strip())
+    if not match:
+        return None
+    lat = int(match.group(2)) * (1 if match.group(1) == "N" else -1)
+    lon = int(match.group(4)) * (1 if match.group(3) == "E" else -1)
+    return lat, lon
+
+
+def resolve_dem_source(source: dict[str, Any], bbox: list[float],
+                       get_text: Callable[[str, set[str]], str] = fetch_text) -> dict[str, Any]:
+    base = str(source["tileList"])
+    host = urlparse(base).hostname
+    if not host or not host.endswith(".s3.amazonaws.com"):
+        raise ValueError(f"Unexpected DEM tile-list host: {base}")
+    lines = get_text(base, {host}).splitlines()
+    available = {line.strip() for line in lines if parse_dem_tile(line.strip()) is not None}
+    west, south, east, north = bbox
+    required = {(lat, lon) for lat in range(math.floor(south), math.ceil(north))
+                for lon in range(math.floor(west), math.ceil(east))}
+    found = sorted(name for name in available if (coords := parse_dem_tile(name)) in required)
+    present_coords = {parse_dem_tile(name) for name in found}
+    unlisted = sorted(f"{lat:+03d}/{lon:+04d}" for lat, lon in required if (lat, lon) not in present_coords)
+    return {
+        "sourceId": source["id"], "resolutionMetres": source["resolutionMetres"],
+        "tileListUrl": base, "candidateGridCellCount": len(required),
+        "listedTileCount": len(found), "listedTiles": found,
+        "unlistedGridCells": unlisted, "license": source.get("license"),
+        "attribution": source.get("attribution"),
+        "note": "Unlisted cells in the rectangular bounding box may be sea or areas outside the country. Intersect with an authoritative Oman land boundary before treating them as coverage gaps."
+    }
 
 
 def head_source(url: str) -> dict[str, Any]:
@@ -132,41 +275,44 @@ def head_source(url: str) -> dict[str, Any]:
         raise ValueError(f"Unexpected GeoNames download host: {url}")
     request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=45) as response:
-        return {
-            "url": response.geturl(),
-            "httpStatus": response.status,
-            "contentLength": response.headers.get("Content-Length"),
-            "lastModified": response.headers.get("Last-Modified"),
-            "contentType": response.headers.get("Content-Type"),
-        }
+        return {"url": response.geturl(), "httpStatus": response.status,
+                "contentLength": response.headers.get("Content-Length"),
+                "lastModified": response.headers.get("Last-Modified"),
+                "contentType": response.headers.get("Content-Type")}
 
 
 def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[str, Any]] = fetch_json,
-                 head: Callable[[str], dict[str, Any]] = head_source) -> dict[str, Any]:
+                 head: Callable[[str], dict[str, Any]] = head_source,
+                 external_json: Callable[[str, set[str]], dict[str, Any]] = fetch_external_json,
+                 get_text: Callable[[str, set[str]], str] = fetch_text) -> dict[str, Any]:
     raw = registry_path.read_bytes()
     registry = json.loads(raw.decode("utf-8"))
     hot = resolve_hot_sources(registry, get_json)
     geonames = []
     for source in registry["sources"]:
         if source.get("id", "").startswith("geonames-") and source.get("download"):
-            geonames.append({
-                "sourceId": source["id"],
-                "license": source.get("license"),
-                "attribution": source.get("attribution"),
-                "asset": head(str(source["download"])),
-            })
+            geonames.append({"sourceId": source["id"], "license": source.get("license"),
+                             "attribution": source.get("attribution"), "asset": head(str(source["download"]))})
+    satellite_sources = [s for s in registry["sources"] if s.get("stacApi")]
+    satellite = [resolve_satellite_source(s, get_json=external_json) for s in satellite_sources]
+    terrain_sources = [s for s in registry["sources"] if s.get("tileList")]
+    terrain = [resolve_dem_source(s, registry["region"].get("bbox", [51.8, 16.6, 60.0, 26.5]), get_text)
+               for s in terrain_sources]
     return {
-        "reportSchemaVersion": 1,
+        "reportSchemaVersion": 2,
         "generatedAt": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
-        "region": registry["region"],
+        "region": registry["region"], "mapTypes": registry.get("mapTypes", []),
         "registrySha256": hashlib.sha256(raw).hexdigest(),
-        "hotCollections": hot,
-        "geonamesSources": geonames,
+        "hotCollections": hot, "satelliteSources": satellite,
+        "terrainSources": terrain, "geonamesSources": geonames,
         "limitations": [
-            "This is a source-resolution audit only; it does not download or package map data.",
+            "This is a source-resolution audit only; it does not download, mosaic, or package map data.",
+            "Sentinel-2 scenes are selected inputs, not a cloud-free national mosaic; 10 m is not street-level imagery.",
+            "Copernicus DEM GLO-30 Public has incomplete public tile availability; unlisted grid cells need a land-boundary intersection check.",
+            "Copernicus DEM is a DSM, not a bare-earth DTM.",
             "HOT PMTiles source-layer names and GeoParquet columns/geometries still require inspection before package generation.",
             "No Arabic names are inferred or translated by this report.",
-            "Resolved asset URLs may change at the next upstream release; rerun the audit before every data build."
+            "Official Oman map publication and redistribution requirements must be cleared with the national authority."
         ]
     }
 
@@ -180,9 +326,9 @@ def main() -> int:
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"Resolved {len(report['hotCollections'])} HOT collections; report: {output}")
-        for collection in report["hotCollections"]:
-            print(f"- {collection['collectionId']} / {collection['itemId']}: {', '.join(collection['assets'])}")
+        print(f"Resolved {len(report['hotCollections'])} HOT collections, "
+              f"{len(report['satelliteSources'])} satellite source(s), "
+              f"{len(report['terrainSources'])} terrain source(s); report: {output}")
         return 0
     except (OSError, ValueError, RuntimeError, urllib.error.URLError, json.JSONDecodeError) as exc:
         print(f"Source audit failed: {exc}", file=sys.stderr)
