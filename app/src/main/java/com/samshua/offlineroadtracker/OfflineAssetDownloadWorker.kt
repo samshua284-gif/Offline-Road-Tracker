@@ -49,18 +49,35 @@ class OfflineAssetDownloadWorker(
                 return Result.failure()
             }
 
+            var lastProgressTimeMs = 0L
+            var lastProgressBytes = 0L
             val downloaded = AtomicFileDownloader.download(
                 sourceUrl = sourceUrl,
                 destination = canonicalDestination,
                 expectedSha256 = expectedSha256,
                 onProgress = { downloadedBytes, totalBytes ->
-                    setProgressAsync(
-                        Data.Builder()
-                            .putLong(KEY_PROGRESS_BYTES, downloadedBytes)
-                            .putLong(KEY_PROGRESS_TOTAL_BYTES, totalBytes)
-                            .build()
-                    )
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val timeElapsed = now - lastProgressTimeMs >= PROGRESS_MIN_INTERVAL_MS
+                    val bytesAdvanced = downloadedBytes - lastProgressBytes >= PROGRESS_MIN_BYTES
+                    val downloadComplete = totalBytes >= 0L && downloadedBytes >= totalBytes
+                    if (timeElapsed || bytesAdvanced || downloadComplete) {
+                        setProgressAsync(
+                            Data.Builder()
+                                .putLong(KEY_PROGRESS_BYTES, downloadedBytes)
+                                .putLong(KEY_PROGRESS_TOTAL_BYTES, totalBytes)
+                                .build()
+                        )
+                        lastProgressTimeMs = now
+                        lastProgressBytes = downloadedBytes
+                    }
                 }
+            )
+            // Publish a final 100% value even when the server did not provide Content-Length.
+            setProgress(
+                Data.Builder()
+                    .putLong(KEY_PROGRESS_BYTES, downloaded.bytesDownloaded)
+                    .putLong(KEY_PROGRESS_TOTAL_BYTES, downloaded.bytesDownloaded)
+                    .build()
             )
             Result.success(
                 Data.Builder()
@@ -90,6 +107,8 @@ class OfflineAssetDownloadWorker(
 
         private const val DOWNLOAD_DIRECTORY = "offline-data"
         private const val MAX_RETRIES = 4
+        private const val PROGRESS_MIN_INTERVAL_MS = 250L
+        private const val PROGRESS_MIN_BYTES = 256L * 1024L
 
         fun enqueue(
             context: Context,
