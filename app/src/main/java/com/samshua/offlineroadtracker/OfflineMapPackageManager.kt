@@ -47,12 +47,18 @@ internal class OfflineMapPackageManager(context: Context) {
                         val bytes = readBounded(zip, MAX_MANIFEST)
                         manifestBytes = bytes
                         File(staging, "manifest.json").writeBytes(bytes)
-                    } else {
-                        require(entry.name.matches(Regex("assets/[A-Za-z0-9._-]+\\.pmtiles"))) {
-                            "اسم ملف غير مسموح داخل الحزمة"
-                        }
+                    } else if (entry.name.matches(Regex("assets/[A-Za-z0-9._-]+\\.pmtiles"))) {
                         total += copyBounded(zip, File(staging, entry.name.substringAfter('/')), MAX_ASSET)
                         require(total <= MAX_PACKAGE) { "الحزمة تتجاوز الحجم الإجمالي المسموح" }
+                    } else if (entry.name.matches(Regex("glyphs/[A-Za-z0-9._ -]{1,100}/[0-9]{1,6}-[0-9]{1,6}\\.pbf"))) {
+                        val glyphFile = File(staging, entry.name)
+                        require(glyphFile.parentFile?.mkdirs() == true || glyphFile.parentFile?.isDirectory == true) {
+                            "تعذر إنشاء مجلد ملفات الخطوط"
+                        }
+                        total += copyBounded(zip, glyphFile, MAX_GLYPH_FILE)
+                        require(total <= MAX_PACKAGE) { "الحزمة تتجاوز الحجم الإجمالي المسموح" }
+                    } else {
+                        throw IllegalArgumentException("اسم ملف غير مسموح داخل الحزمة")
                     }
                     zip.closeEntry()
                 }
@@ -62,8 +68,16 @@ internal class OfflineMapPackageManager(context: Context) {
             val listedFiles = (0 until manifest.getJSONArray("assets").length()).map {
                 manifest.getJSONArray("assets").getJSONObject(it).getString("file")
             }.toSet()
-            val extractedFiles = staging.listFiles()?.filter { it.name.endsWith(".pmtiles") }?.map { it.name }?.toSet() ?: emptySet()
+            val extractedFiles = staging.listFiles()?.filter { it.isFile && it.name.endsWith(".pmtiles") }?.map { it.name }?.toSet() ?: emptySet()
             require(listedFiles == extractedFiles) { "ملفات الحزمة لا تطابق قائمة manifest" }
+            val glyphManifest = manifest.optJSONObject("glyphs")
+            val listedGlyphs = glyphManifest?.optJSONArray("files")?.let { array ->
+                (0 until array.length()).map { array.getJSONObject(it).getString("file") }.toSet()
+            } ?: emptySet()
+            val extractedGlyphs = File(staging, "glyphs").takeIf { it.isDirectory }
+                ?.walkTopDown()?.filter { it.isFile }?.map { it.relativeTo(staging).invariantSeparatorsPath }?.toSet()
+                ?: emptySet()
+            require(listedGlyphs == extractedGlyphs) { "ملفات Glyphs لا تطابق قائمة manifest" }
 
             target = File(root, installed.packageId)
             if (target.exists()) {
@@ -162,14 +176,38 @@ internal class OfflineMapPackageManager(context: Context) {
                             .put("source", sourceId)
                             .put("paint", JSONObject().put("raster-opacity", 1.0))
                     )
-                    "vector" -> layers.put(
-                        JSONObject().put("id", "offline-vector-lines").put("type", "line")
-                            .put("source", sourceId).put("source-layer", asset.getString("sourceLayer"))
-                            .put("paint", JSONObject()
-                                .put("line-color", "#D18B36")
-                                .put("line-width", 2.0)
-                                .put("line-opacity", 0.95))
-                    )
+                    "vector" -> {
+                        layers.put(
+                            JSONObject().put("id", "offline-vector-lines").put("type", "line")
+                                .put("source", sourceId).put("source-layer", asset.getString("sourceLayer"))
+                                .put("paint", JSONObject()
+                                    .put("line-color", "#D18B36")
+                                    .put("line-width", 2.0)
+                                    .put("line-opacity", 0.95))
+                        )
+                        asset.optJSONObject("labels")?.let { label ->
+                            val labelLayer = JSONObject()
+                                .put("id", "offline-vector-labels")
+                                .put("type", "symbol")
+                                .put("source", sourceId)
+                                .put("source-layer", label.getString("sourceLayer"))
+                                .put("minzoom", label.getDouble("minZoom"))
+                                .put("maxzoom", label.getDouble("maxZoom"))
+                                .put("layout", JSONObject()
+                                    .put("text-field", JSONArray().put("get").put(label.getString("field")))
+                                    .put("text-font", JSONArray().put(label.getString("fontStack")))
+                                    .put("text-size", label.getDouble("textSize"))
+                                    .put("text-anchor", "center")
+                                    .put("text-allow-overlap", false)
+                                    .put("text-ignore-placement", false)
+                                    .put("text-padding", 2))
+                                .put("paint", JSONObject()
+                                    .put("text-color", "#34312B")
+                                    .put("text-halo-color", "#FFFFFF")
+                                    .put("text-halo-width", 1.25))
+                            layers.put(labelLayer)
+                        }
+                    }
                     "raster-dem" -> layers.put(
                         JSONObject().put("id", "offline-terrain-hillshade").put("type", "hillshade")
                             .put("source", sourceId)
@@ -177,11 +215,14 @@ internal class OfflineMapPackageManager(context: Context) {
                     )
                 }
             }
-            JSONObject().put("version", 8)
+            val style = JSONObject().put("version", 8)
                 .put("name", "Offline ${installed.layerType} • ${installed.region}")
                 .put("sources", sources)
                 .put("layers", layers)
-                .toString()
+            if (manifest.optJSONObject("glyphs") != null) {
+                style.put("glyphs", "file://" + directory.absolutePath + "/glyphs/{fontstack}/{range}.pbf")
+            }
+            style.toString()
         }.getOrNull()
     }
 
@@ -242,6 +283,61 @@ internal class OfflineMapPackageManager(context: Context) {
             require(sha256(file) == hash) { "فشل التحقق من بصمة الملف: $fileName" }
             validateHeader(file, role)
         }
+        val glyphConfig = manifest.optJSONObject("glyphs")
+        val glyphFontStack = glyphConfig?.optString("fontStack")?.trim().orEmpty()
+        if (glyphConfig != null) {
+            require(glyphConfig.optString("template") == "glyphs/{fontstack}/{range}.pbf") {
+                "قالب Glyphs غير مدعوم"
+            }
+            require(glyphFontStack.matches(Regex("[A-Za-z0-9._ -]{1,100}"))) {
+                "اسم مجموعة الخطوط غير صالح"
+            }
+            val glyphFiles = glyphConfig.optJSONArray("files")
+                ?: throw IllegalArgumentException("قائمة ملفات Glyphs مفقودة")
+            require(glyphFiles.length() in 1..1024) { "عدد ملفات Glyphs غير صالح" }
+            val seenGlyphs = mutableSetOf<String>()
+            for (i in 0 until glyphFiles.length()) {
+                val glyph = glyphFiles.getJSONObject(i)
+                val name = glyph.optString("file").trim()
+                require(name.matches(Regex("glyphs/[A-Za-z0-9._ -]{1,100}/[0-9]{1,6}-[0-9]{1,6}\\.pbf")) &&
+                    name.startsWith("glyphs/$glyphFontStack/") && seenGlyphs.add(name)) {
+                    "مسار ملف Glyphs غير صالح أو مكرر"
+                }
+                val range = Regex("([0-9]+)-([0-9]+)\\.pbf$").find(name)
+                    ?: throw IllegalArgumentException("نطاق Glyphs غير صالح")
+                val start = range.groupValues[1].toInt()
+                val end = range.groupValues[2].toInt()
+                require(start % 256 == 0 && end - start == 255) { "نطاق Glyphs يجب أن يغطي 256 رمزاً" }
+                val file = File(dir, name).canonicalFile
+                require(file.isFile && file.path.startsWith(dir.canonicalPath + File.separator) &&
+                    file.length() in 1..MAX_GLYPH_FILE) { "ملف Glyphs مفقود أو حجمه غير صالح: $name" }
+                require(sha256(file) == glyph.optString("sha256").lowercase(java.util.Locale.ROOT)) {
+                    "فشل التحقق من بصمة Glyphs: $name"
+                }
+            }
+        }
+        for (i in 0 until assets.length()) {
+            val labels = assets.getJSONObject(i).optJSONObject("labels") ?: continue
+            require(assets.getJSONObject(i).optString("role") == "vector") {
+                "تسميات النصوص تتطلب ملف متجهات"
+            }
+            require(glyphConfig != null) { "تسميات النصوص تتطلب ملفات Glyphs محلية" }
+            require(labels.optString("sourceLayer").matches(Regex("[A-Za-z0-9_.-]{1,100}"))) {
+                "طبقة مصدر التسميات غير صالحة"
+            }
+            require(labels.optString("field").matches(Regex("[A-Za-z0-9_:.-]{1,100}"))) {
+                "حقل اسم المعلم غير صالح"
+            }
+            require(labels.optString("fontStack") == glyphFontStack) {
+                "مجموعة الخطوط في التسميات لا تطابق ملفات Glyphs"
+            }
+            val minZoom = labels.optDouble("minZoom", -1.0)
+            val maxZoom = labels.optDouble("maxZoom", -1.0)
+            val textSize = labels.optDouble("textSize", -1.0)
+            require(minZoom in 0.0..24.0 && maxZoom in 0.0..24.0 && minZoom <= maxZoom &&
+                textSize in 8.0..24.0) { "إعدادات تكبير أو حجم نص التسميات غير صالحة" }
+        }
+
         when (type) {
             "road" -> require(roles == setOf("vector")) { "حزمة الطرق تتطلب ملف MVT متجهاً" }
             "satellite" -> require(roles == setOf("raster")) { "حزمة الأقمار الصناعية تتطلب ملفاً نقطياً" }
@@ -330,6 +426,7 @@ internal class OfflineMapPackageManager(context: Context) {
         private const val HEADER_SIZE = 127
         private const val MAX_MANIFEST = 1024L * 1024
         private const val MAX_ASSET = 1024L * 1024 * 1024
+        private const val MAX_GLYPH_FILE = 16L * 1024 * 1024
         private const val MAX_PACKAGE = 2L * 1024 * 1024 * 1024
     }
 }

@@ -55,3 +55,46 @@ The initial local render styles are intentionally minimal: vector road lines, ra
 The app extracts to a private staging directory, validates manifest/source/license/attribution fields and archive digests and headers, then promotes the staged package. A previous installed package is preserved until the staged package is activated successfully.
 
 Manifest fields record provenance but do not prove that a publisher's licence grants offline redistribution. Verify the exact licence and redistribution rights before publishing or bundling a dataset.
+
+
+## Optional offline labels and glyphs
+
+A vector asset may include an optional `labels` object. Labels are rendered only when the package also includes a verified local `glyphs` collection. Existing schema-v1 packages without these fields remain valid and keep their previous rendering behavior.
+
+Example additions to a package manifest:
+
+```json
+{
+  "glyphs": {
+    "template": "glyphs/{fontstack}/{range}.pbf",
+    "fontStack": "Noto Sans Regular",
+    "files": [
+      {
+        "file": "glyphs/Noto Sans Regular/0-255.pbf",
+        "sha256": "64 lowercase hexadecimal characters"
+      }
+    ]
+  },
+  "assets": [
+    {
+      "file": "oman-road.pmtiles",
+      "role": "vector",
+      "sourceId": "publisher-release-id",
+      "sourceLayer": "transportation",
+      "sha256": "64 lowercase hexadecimal characters",
+      "labels": {
+        "sourceLayer": "place",
+        "field": "name",
+        "fontStack": "Noto Sans Regular",
+        "minZoom": 5,
+        "maxZoom": 16,
+        "textSize": 12
+      }
+    }
+  ]
+}
+```
+
+The ZIP must include every glyph file declared in the manifest at its exact path. Each PBF file is SHA-256 checked, and ranges must cover aligned blocks of 256 Unicode code points. The local style points MapLibre at the app-private extracted glyph directory using a `file://` URL. Label layers use collision avoidance and a halo for legibility.
+
+The package producer must include all glyph ranges required by the actual names and configured font stack. This import/render support does not supply geographic names or glyph data by itself; publishers must create and license those files, verify the vector source-layer and name-field schema, and include the exact source attribution. A missing glyph range can cause some characters to be absent. The current label object intentionally supports one verified font stack and one text field per vector asset; multilingual name selection and richer cartographic priorities remain later work.
