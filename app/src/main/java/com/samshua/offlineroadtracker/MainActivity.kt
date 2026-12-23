@@ -1400,17 +1400,6 @@ private fun RoadTrackerApp(
                     }
                 }
                 TextButton(onClick = {
-                                    val selected = packagesOfType.first()
-                                    activeOfflineMapPackageId = selected.packageId
-                                    appPreferences.edit().putString("active_offline_map_package", selected.packageId).apply()
-                                }) {
-                                    Text(if (activeOfflineMapPackageId == packagesOfType.first().packageId) "مفعّلة" else "عرض")
-                                }
-                            }
-                        }
-                    )
-                }
-                TextButton(onClick = {
                     activeOfflineMapPackageId = null
                     appPreferences.edit().remove("active_offline_map_package").apply()
                     mapPackageStatus = "تم الرجوع إلى خريطة الإنترنت"
