@@ -25,7 +25,8 @@ internal data class OfflinePlaceResult(
     val nameSource: String = "",
     val sourceId: String = "",
     val alternateNames: String = "",
-    val alternateNameRecords: List<OfflineAlternateName> = emptyList()
+    val alternateNameRecords: List<OfflineAlternateName> = emptyList(),
+    val nameLanguage: String = ""
 ) {
     /** Use Arabic only when the dataset explicitly supplies a verified Arabic name. */
     val displayName: String get() = nameArabic?.takeIf { it.isNotBlank() } ?: name
@@ -51,7 +52,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 name_ar TEXT NOT NULL DEFAULT '',
                 name_source TEXT NOT NULL DEFAULT '',
                 source_id TEXT NOT NULL DEFAULT '',
-                alternate_names TEXT NOT NULL DEFAULT ''
+                alternate_names TEXT NOT NULL DEFAULT '',
+                name_language TEXT NOT NULL DEFAULT ''
             )""".trimIndent()
         )
         db.execSQL("CREATE INDEX places_name_idx ON places(normalized_name)")
@@ -167,6 +169,9 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 }
             }
         }
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE places ADD COLUMN name_language TEXT NOT NULL DEFAULT ''")
+        }
     }
 
     fun search(query: String, limit: Int = 12): List<OfflinePlaceResult> {
@@ -180,7 +185,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         val results = mutableListOf<OfflinePlaceResult>()
         db.rawQuery(
             """SELECT p.name, p.latitude, p.longitude, p.category, p.country_code,
-                      p.name_ar, p.name_source, p.source_id, p.alternate_names, p.id
+                      p.name_ar, p.name_source, p.source_id, p.alternate_names, p.id, p.name_language
                FROM places_fts f
                JOIN places p ON p.id = f.docid
                WHERE places_fts MATCH ?
@@ -198,7 +203,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                         cursor.getString(5)?.takeIf { it.isNotBlank() },
                         cursor.getString(6) ?: "", cursor.getString(7) ?: "",
                         cursor.getString(8) ?: "",
-                        readAlternateNameRecords(db, cursor.getLong(9))
+                        readAlternateNameRecords(db, cursor.getLong(9)),
+                        cursor.getString(10) ?: ""
                     )
                 }
             }
@@ -270,7 +276,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                     require(nameArabic.isEmpty() || nameSource.isNotBlank()) {
                         "Arabic name requires a recorded source at line ${index + 1}"
                     }
-                    require(nameLanguage.isEmpty() || nameLanguage.matches(Regex("[a-z]{2}(-[A-Z]{2})?"))) {
+                    require(nameLanguage.isEmpty() || nameLanguage.matches(Regex("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*"))) {
                         "Invalid language code at line ${index + 1}"
                     }
                     val normalized = normalize("$name $nameArabic ${alternateNames.replace('|', ' ')}")
@@ -286,6 +292,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                         put("name_source", nameSource)
                         put("source_id", sourceId)
                         put("alternate_names", alternateNames)
+                        put("name_language", nameLanguage)
                     }
                     db.insertOrThrow("places", null, place)
                     val recordsToInsert = (alternateNameRecords +
@@ -322,7 +329,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         category: String = "",
         countryCode: String = "",
         alternateNames: String = "",
-        alternateNameRecords: List<OfflineAlternateName> = emptyList()
+        alternateNameRecords: List<OfflineAlternateName> = emptyList(),
+        nameLanguage: String = ""
     ) {
         require(id > 0L && name.isNotBlank())
         require(latitude.isFinite() && latitude in -90.0..90.0)
@@ -330,6 +338,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         val allAlternateNames = (alternateNames.split('|').map { it.trim() }.filter { it.isNotEmpty() } +
             alternateNameRecords.map { it.name }).distinct().joinToString("|")
         require(allAlternateNames.length <= 2000 && allAlternateNames.split('|').size <= 20)
+        require(nameLanguage.isEmpty() || nameLanguage.matches(Regex("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")))
         validateAlternateNameRecords(alternateNameRecords)
         val normalized = normalize("$name ${allAlternateNames.replace('|', ' ')}")
         val db = writableDatabase
@@ -346,6 +355,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 put("category", category)
                 put("country_code", countryCode.uppercase())
                 put("alternate_names", allAlternateNames)
+                put("name_language", nameLanguage)
             }
             db.insertOrThrow("places", null, values)
             val recordsToInsert = (alternateNameRecords +
@@ -449,7 +459,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "offline_places.db"
-        private const val DATABASE_VERSION = 5
+        private const val DATABASE_VERSION = 6
 
         fun normalize(value: String): String {
             val withoutMarks = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
