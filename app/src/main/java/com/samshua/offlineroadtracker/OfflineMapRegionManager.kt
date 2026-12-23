@@ -38,8 +38,8 @@ internal class OfflineMapRegionManager(context: Context) {
                     val metadata = runCatching {
                         JSONObject(String(region.metadata, Charsets.UTF_8))
                     }.getOrNull()
-                    val name = metadata?.optString("name")
-                        ?.takeIf { !it.isNullOrBlank() } ?: "منطقة محفوظة #${region.id}"
+                    // Preserve an unnamed region as unnamed; do not invent a geographic label.
+                    val name = metadata?.optString("name")?.takeIf { !it.isNullOrBlank() } ?: ""
                     val schemaVersion = metadata?.optInt("schemaVersion", 0) ?: -1
                     // Legacy packs are trusted only when their metadata is valid and named.
                     // For schema v2, all provenance fields must agree with the approved source.
@@ -48,7 +48,7 @@ internal class OfflineMapRegionManager(context: Context) {
                             metadata.optString("name").isNotBlank() &&
                             schemaVersion in 0..1 -> "road"
                         schemaVersion == 2 &&
-                            metadata?.optString("name")?.isNotBlank() == true &&
+                            metadata != null &&
                             metadata.optString("sourceId") == "openfreemap" &&
                             metadata.optString("layerType") == "road" &&
                             metadata.optString("sourceStyle") in setOf("bright", "dark") &&

@@ -1150,7 +1150,7 @@ private fun RoadTrackerApp(
                                 offlineMapProgress = 0f
                                 offlineMapRunning = true
                                 offlineMapDownloader.download(
-                                    name = "منطقة محفوظة",
+                                    name = "",
                                     layerType = "road",
                                     styleUrl = styleUrl,
                                     bounds = bounds,
