@@ -19,7 +19,7 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private var arabicTts: TextToSpeech? = null
-    private var ttsReady = false
+    private var ttsReady by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
