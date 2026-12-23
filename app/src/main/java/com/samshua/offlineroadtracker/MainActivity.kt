@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
+import org.json.JSONArray
+import org.json.JSONObject
 import android.location.LocationManager
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
@@ -33,6 +35,13 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
 import java.util.Locale
+
+private data class TripSummary(
+    val durationSeconds: Int,
+    val distanceMeters: Float,
+    val averageSpeedKmh: Float,
+    val savedAt: String
+)
 
 class MainActivity : ComponentActivity() {
     private var arabicTts: TextToSpeech? = null
@@ -83,6 +92,20 @@ private fun RoadTrackerApp(
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
     var previousTripLocation by remember { mutableStateOf<Location?>(null) }
+    var tripHistory by remember {
+        mutableStateOf(
+            runCatching {
+                val saved = context.getSharedPreferences("trip_history", android.content.Context.MODE_PRIVATE)
+                    .getString("items", "[]") ?: "[]"
+                val array = JSONArray(saved)
+                (0 until array.length()).map { index ->
+                    val item = array.getJSONObject(index)
+                    TripSummary(item.optInt("duration"), item.optDouble("distance").toFloat(),
+                        item.optDouble("averageSpeed").toFloat(), item.optString("savedAt"))
+                }
+            }.getOrDefault(emptyList())
+        )
+    }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val mapView = remember {
@@ -317,7 +340,30 @@ private fun RoadTrackerApp(
                                         tripRecording = false
                                         tripSpeedKmh = 0f
                                         previousTripLocation = null
-                                        locationMessage = "تم إيقاف تسجيل الرحلة"
+                                        if (tripSeconds > 0) {
+                                            val average = (tripDistanceMeters / 1000f) /
+                                                (tripSeconds / 3600f)
+                                            val summary = TripSummary(
+                                                tripSeconds, tripDistanceMeters, average,
+                                                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                                                    .format(java.util.Date())
+                                            )
+                                            val updated = (listOf(summary) + tripHistory).take(30)
+                                            tripHistory = updated
+                                            val array = JSONArray()
+                                            updated.forEach { item ->
+                                                array.put(JSONObject().apply {
+                                                    put("duration", item.durationSeconds)
+                                                    put("distance", item.distanceMeters.toDouble())
+                                                    put("averageSpeed", item.averageSpeedKmh.toDouble())
+                                                    put("savedAt", item.savedAt)
+                                                })
+                                            }
+                                            context.getSharedPreferences(
+                                                "trip_history", android.content.Context.MODE_PRIVATE
+                                            ).edit().putString("items", array.toString()).apply()
+                                        }
+                                        locationMessage = "تم إيقاف التسجيل وحفظ ملخص الرحلة"
                                     }
                                 ) { Text("إيقاف") }
                             }
@@ -325,6 +371,28 @@ private fun RoadTrackerApp(
                                 "يعمل التسجيل أثناء بقاء التطبيق مفتوحاً حالياً؛ حفظ الرحلات والعمل بالخلفية سيضافان لاحقاً.",
                                 style = MaterialTheme.typography.bodySmall
                             )
+                        }
+                    }
+                    if (tripHistory.isNotEmpty()) {
+                        Card {
+                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text("الرحلات المحفوظة", style = MaterialTheme.typography.titleMedium)
+                                tripHistory.forEachIndexed { index, item ->
+                                    ListItem(
+                                        headlineContent = { Text("رحلة ${index + 1} • ${item.savedAt}") },
+                                        supportingContent = {
+                                            Text(String.format(
+                                                Locale.US, "%.2f كم • %02d:%02d:%02d • متوسط %.1f كم/س",
+                                                item.distanceMeters / 1000f,
+                                                item.durationSeconds / 3600,
+                                                (item.durationSeconds % 3600) / 60,
+                                                item.durationSeconds % 60,
+                                                item.averageSpeedKmh
+                                            ))
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                     Card {
