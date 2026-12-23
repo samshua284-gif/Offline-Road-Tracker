@@ -1,0 +1,37 @@
+name: Build Oman offline road map package
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/build_oman_road_package.py"
+      - "scripts/audit_oman_sources.py"
+      - "scripts/inspect_oman_assets.py"
+      - "tests/test_build_oman_road_package.py"
+      - ".github/workflows/build-oman-road-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-road-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run road package tests
+        run: python -m unittest tests.test_build_oman_road_package -v
+      - name: Build verified Oman road PMTiles package
+        run: python scripts/build_oman_road_package.py --output dist/oman-road-package.zip
+      - name: Upload importable Oman road package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oman-Offline-Road-Map-Package
+          path: dist/oman-road-package.zip
+          if-no-files-found: error
+          retention-days: 30

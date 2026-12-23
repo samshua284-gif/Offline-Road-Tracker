@@ -177,3 +177,12 @@ Example for a named watercourse:
 ```
 
 The source geometry must actually be linear for `line` placement. These options control MapLibre symbol placement; they do not establish that a source layer contains wadis or rivers, and the package publisher remains responsible for verifying the layer geometry and name attributes.
+
+
+## Building the first importable Oman road package
+
+Run the Python builder at scripts/build_oman_road_package.py or dispatch the Build Oman offline road map package workflow. The builder resolves the current hotosm_omn_roads item from the HOT Oman STAC catalog at runtime; it does not hardcode an expiring asset URL.
+
+The builder downloads only the published roads PMTiles asset, enforces the allow-listed HOT S3 host and a 64 MiB limit, checks the advertised size, validates PMTiles v3 section ranges and MVT tile type, and inspects the embedded metadata. It requires the exact roads vector source layer, an ID and highway classification, and at least one source-backed name field. It then creates an importer-compatible ZIP with the original PMTiles bytes, SHA-256, current HOT item ID/date, ODbL-1.0, and OpenStreetMap attribution.
+
+This first package draws the verified road vector layer but deliberately does not include text labels: the importer requires actual licensed local glyph PBF files before enabling labels. The package is not a complete cartographic basemap, has a maximum zoom of 12 in the currently audited release, and reflects crowdsourced OSM coverage. It must be imported by the app's PMTiles package importer; it is not bundled into the APK.
