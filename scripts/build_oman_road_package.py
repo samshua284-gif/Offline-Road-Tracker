@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build a verified, importable Oman road PMTiles package from the latest HOT release."""
+"""Build an importable Oman road and waterways PMTiles package from current HOT releases."""
 from __future__ import annotations
 import argparse, datetime as dt, hashlib, json, struct, sys, zipfile
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 try:
     from .audit_oman_sources import ROOT, REGISTRY, discover_hot_catalog_layers
     from .inspect_oman_assets import HOT_HOSTS, MAX_ASSET_BYTES, download_asset, inspect_pmtiles
@@ -13,16 +13,21 @@ except ImportError:
     from inspect_oman_assets import HOT_HOSTS, MAX_ASSET_BYTES, download_asset, inspect_pmtiles
 
 ATTRIBUTION = "© OpenStreetMap contributors"
-EXPECTED_COLLECTION = "hotosm_omn_roads"
-EXPECTED_LAYER = "roads"
-MAX_ROAD_ASSET = 64 * 1024 * 1024
+EXPECTED_COLLECTIONS = {
+    "hotosm_omn_roads": {"layer": "roads", "file": "oman-roads.pmtiles",
+        "sourceId": "hot-osm-oman-roads", "labelId": "road-names",
+        "minZoom": 8, "textSize": 11, "priority": 25, "symbolSpacing": 300},
+    "hotosm_omn_waterways": {"layer": "waterways", "file": "oman-waterways.pmtiles",
+        "sourceId": "hot-osm-oman-waterways", "labelId": "waterway-names",
+        "minZoom": 9, "textSize": 10, "priority": 15, "symbolSpacing": 500},
+}
+MAX_VECTOR_ASSET = 64 * 1024 * 1024
 MAX_GLYPH_FILE = 16 * 1024 * 1024
 PROTOMAPS_HOSTS = {"raw.githubusercontent.com"}
 FONT_COMMIT = "028c18f713baecad011301ff7a69acc39bcc2ae7"
 FONT_STACK = "Noto Sans Regular"
 GLYPH_RANGES = (
-    "0-255", "256-511",
-    "1536-1791", "1792-2047", "2048-2303",
+    "0-255", "256-511", "1536-1791", "1792-2047", "2048-2303",
     "64256-64511", "64512-64767", "64768-65023", "65024-65279",
 )
 FONT_BASE_URL = f"https://raw.githubusercontent.com/protomaps/basemaps-assets/{FONT_COMMIT}/fonts"
@@ -32,7 +37,7 @@ def sha256_bytes(data: bytes) -> str:
 
 def validate_pmtiles_layout(data: bytes) -> None:
     if len(data) < 127 or data[:7] != b"PMTiles" or data[7] != 3:
-        raise ValueError("Road asset is not a PMTiles v3 archive")
+        raise ValueError("HOT vector asset is not a PMTiles v3 archive")
     u64 = lambda offset: struct.unpack_from("<Q", data, offset)[0]
     root_offset, root_length = u64(8), u64(16)
     metadata_offset, metadata_length = u64(24), u64(32)
@@ -48,118 +53,139 @@ def validate_pmtiles_layout(data: bytes) -> None:
         and 0 <= tile_length <= size-tile_offset and u64(72) > 0):
         raise ValueError("PMTiles v3 header contains invalid section ranges")
     if data[99] != 1:
-        raise ValueError("Oman road asset must contain MVT vector tiles")
+        raise ValueError("HOT asset must contain MVT vector tiles")
 
-def validate_road_inspection(inspection: dict[str, Any]) -> dict[str, Any]:
+def validate_vector_inspection(inspection: dict[str, Any], collection_id: str) -> dict[str, Any]:
+    expected = EXPECTED_COLLECTIONS[collection_id]
     if inspection.get("format") != "PMTiles" or inspection.get("version") != 3:
-        raise ValueError("Road asset must be PMTiles v3")
+        raise ValueError(f"{collection_id} asset must be PMTiles v3")
     if inspection.get("tileType") != "mvt":
-        raise ValueError("Road asset must contain MVT vector tiles")
-    layers = [item for item in inspection.get("vectorLayers", []) if item.get("id") == EXPECTED_LAYER]
+        raise ValueError(f"{collection_id} asset must contain MVT vector tiles")
+    layers = [item for item in inspection.get("vectorLayers", []) if item.get("id") == expected["layer"]]
     if len(layers) != 1:
-        raise ValueError("PMTiles metadata does not contain exactly one 'roads' source layer")
+        raise ValueError(f"{collection_id} PMTiles metadata must contain exactly one '{expected['layer']}' source layer")
     fields = set(layers[0].get("fields", []))
-    if not {"id", "highway"}.issubset(fields):
-        raise ValueError("Roads source layer is missing its feature ID or highway classification")
+    required = {"id", "highway"} if collection_id == "hotosm_omn_roads" else {"id", "waterway"}
+    if not required.issubset(fields):
+        raise ValueError(f"{expected['layer']} source layer is missing its feature ID or classification field")
     if not {"name", "name_ar", "name_en"}.intersection(fields):
-        raise ValueError("Roads source layer has no source-backed name fields")
+        raise ValueError(f"{expected['layer']} source layer has no source-backed name fields")
     return layers[0]
 
-def make_manifest(collection: dict[str, Any], asset: dict[str, Any],
-                  asset_bytes: bytes, inspection: dict[str, Any],
-                  glyph_data: dict[str, bytes]) -> dict[str, Any]:
-    if collection.get("collectionId") != EXPECTED_COLLECTION:
-        raise ValueError("Unexpected HOT collection; only the Oman roads collection is accepted")
+def validate_collection(collection: dict[str, Any], collection_id: str) -> dict[str, Any]:
+    expected = EXPECTED_COLLECTIONS[collection_id]
+    if collection.get("collectionId") != collection_id:
+        raise ValueError("Unexpected HOT collection")
     if collection.get("license") != "ODbL-1.0":
-        raise ValueError(f"Unexpected HOT roads licence: {collection.get('license')}")
+        raise ValueError(f"Unexpected {expected['layer']} licence: {collection.get('license')}")
     if collection.get("availabilityStatus") != "published_assets_found":
-        raise ValueError("The latest HOT roads release has no published assets")
+        raise ValueError(f"The latest HOT {expected['layer']} release has no published assets")
     if not collection.get("itemId") or not collection.get("itemDatetime"):
-        raise ValueError("HOT road release ID and publication timestamp are required")
-    if asset.get("fileSize") is not None and int(asset["fileSize"]) != len(asset_bytes):
-        raise ValueError("Downloaded road asset size does not match the STAC release metadata")
-    layer = validate_road_inspection(inspection)
-    timestamp = str(collection["itemDatetime"])
-    try:
-        release_date = dt.datetime.fromisoformat(timestamp.replace("Z", "+00:00")).date()
-    except ValueError as exc:
-        raise ValueError("HOT road release timestamp is invalid") from exc
-    source_url = str(asset.get("href") or "")
-    if not source_url.startswith("https://"):
-        raise ValueError("HOT road asset URL must use HTTPS")
-    return {
-        "packageSchemaVersion": 1, "packageId": "oman-roads-osm",
-        "version": release_date.strftime("%Y.%m.%d"), "region": "OM", "layerType": "road",
-        "sources": [{
-            "id": "hot-osm-oman-roads",
-            "name": "Humanitarian OpenStreetMap Team — Roads of Oman",
-            "url": source_url,
+        raise ValueError(f"HOT {expected['layer']} release ID and timestamp are required")
+    asset = collection.get("assets", {}).get("pmtiles")
+    if not isinstance(asset, dict) or not asset.get("href"):
+        raise ValueError(f"The current HOT {expected['layer']} release has no PMTiles asset")
+    url = str(asset["href"])
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in HOT_HOSTS:
+        raise ValueError(f"Refusing untrusted HOT {expected['layer']} asset URL: {url}")
+    if asset.get("fileSize") is not None and int(asset["fileSize"]) > MAX_VECTOR_ASSET:
+        raise ValueError(f"Published HOT {expected['layer']} PMTiles asset exceeds the 64 MiB safety limit")
+    return asset
+
+def make_manifest(collections: dict[str, dict[str, Any]],
+                  vector_data: dict[str, tuple[dict[str, Any], bytes, dict[str, Any]]],
+                  glyph_data: dict[str, bytes]) -> dict[str, Any]:
+    timestamps = []
+    sources = []
+    assets = []
+    quality = {}
+    for collection_id, expected in EXPECTED_COLLECTIONS.items():
+        collection = collections[collection_id]
+        asset, data, inspection = vector_data[collection_id]
+        layer = validate_vector_inspection(inspection, collection_id)
+        timestamp = str(collection["itemDatetime"])
+        try:
+            release_date = dt.datetime.fromisoformat(timestamp.replace("Z", "+00:00")).date()
+        except ValueError as exc:
+            raise ValueError(f"HOT {expected['layer']} release timestamp is invalid") from exc
+        timestamps.append(release_date)
+        sources.append({
+            "id": expected["sourceId"],
+            "name": f"Humanitarian OpenStreetMap Team — {expected['layer'].capitalize()} of Oman",
+            "url": str(asset["href"]),
             "release": f"{collection['itemId']} ({timestamp})",
             "license": "ODbL-1.0", "attribution": ATTRIBUTION
-        }, {
-            "id": "protomaps-noto-sans-regular",
-            "name": "Protomaps basemaps-assets — Noto Sans Regular glyphs",
-            "url": f"https://github.com/protomaps/basemaps-assets/tree/{FONT_COMMIT}/fonts",
-            "release": FONT_COMMIT,
-            "license": "SIL Open Font License 1.1",
-            "licenseUrl": f"https://github.com/protomaps/basemaps-assets/blob/{FONT_COMMIT}/fonts/OFL.txt",
-            "attribution": "Noto Sans; SIL Open Font License 1.1; Protomaps basemaps-assets"
-        }],
-        "assets": [{
-            "file": "oman-roads.pmtiles", "role": "vector",
-            "sourceId": "hot-osm-oman-roads", "sourceLayer": layer["id"],
-            "sha256": sha256_bytes(asset_bytes),
+        })
+        assets.append({
+            "file": expected["file"], "role": "vector",
+            "sourceId": expected["sourceId"], "sourceLayer": layer["id"],
+            "sha256": sha256_bytes(data),
             "labelLayers": [{
-                "id": "road-names", "sourceLayer": layer["id"],
+                "id": expected["labelId"], "sourceLayer": layer["id"],
                 "field": "name_ar", "fallbackField": "name_en",
-                "fontStack": FONT_STACK, "minZoom": 8, "maxZoom": 12,
-                "textSize": 11, "priority": 25, "placement": "line-center",
-                "rotationAlignment": "map", "maxAngle": 35,
-                "symbolSpacing": 300, "textPadding": 2,
-                "textColor": "#3D3A35", "haloColor": "#FFFFFF", "haloWidth": 1.3
+                "fontStack": FONT_STACK, "minZoom": expected["minZoom"], "maxZoom": 12,
+                "textSize": expected["textSize"], "priority": expected["priority"],
+                "placement": "line-center", "rotationAlignment": "map", "maxAngle": 35,
+                "symbolSpacing": expected["symbolSpacing"], "textPadding": 2,
+                "textColor": "#28536B" if collection_id == "hotosm_omn_waterways" else "#3D3A35",
+                "haloColor": "#FFFFFF", "haloWidth": 1.3
             }]
-        }],
+        })
+        stats_layers = inspection.get("metadata", {}).get("tilestats", {}).get("layers", [])
+        quality[collection_id] = {
+            "itemId": collection["itemId"], "publishedAt": timestamp,
+            "pmtilesMinZoom": inspection.get("minZoom"), "pmtilesMaxZoom": inspection.get("maxZoom"),
+            "vectorFeatureCount": next((item.get("count") for item in stats_layers if item.get("layer") == layer["id"]), None),
+            "sourceLayer": layer["id"],
+            "availableNameFields": sorted(set(layer.get("fields", [])) & {"name", "name_ar", "name_en"}),
+            "labelField": "name_ar", "fallbackLabelField": "name_en",
+        }
+    sources.append({
+        "id": "protomaps-noto-sans-regular",
+        "name": "Protomaps basemaps-assets — Noto Sans Regular glyphs",
+        "url": f"https://github.com/protomaps/basemaps-assets/tree/{FONT_COMMIT}/fonts",
+        "release": FONT_COMMIT, "license": "SIL Open Font License 1.1",
+        "licenseUrl": f"https://github.com/protomaps/basemaps-assets/blob/{FONT_COMMIT}/fonts/OFL.txt",
+        "attribution": "Noto Sans; SIL Open Font License 1.1; Protomaps basemaps-assets"
+    })
+    return {
+        "packageSchemaVersion": 1, "packageId": "oman-roads-osm",
+        "version": min(timestamps).strftime("%Y.%m.%d"), "region": "OM", "layerType": "road",
+        "sources": sources, "assets": assets,
         "glyphs": {
-            "template": "glyphs/{fontstack}/{range}.pbf",
-            "fontStack": FONT_STACK,
+            "template": "glyphs/{fontstack}/{range}.pbf", "fontStack": FONT_STACK,
             "sourceId": "protomaps-noto-sans-regular",
-            "files": [{
-                "file": f"glyphs/{FONT_STACK}/{glyph_range}.pbf",
-                "sha256": sha256_bytes(glyph_data[glyph_range])
-            } for glyph_range in GLYPH_RANGES]
+            "files": [{"file": f"glyphs/{FONT_STACK}/{r}.pbf", "sha256": sha256_bytes(glyph_data[r])}
+                      for r in GLYPH_RANGES]
         },
         "dataQuality": {
             "publisher": "HOT / OpenStreetMap contributors",
-            "collectionId": EXPECTED_COLLECTION, "itemId": collection["itemId"],
-            "publishedAt": timestamp, "pmtilesMinZoom": inspection.get("minZoom"),
-            "pmtilesMaxZoom": inspection.get("maxZoom"),
-            "vectorFeatureCount": inspection.get("metadata", {}).get("tilestats", {}).get("layers", [{}])[0].get("count"),
-            "availableNameFields": sorted(set(layer.get("fields", [])) & {"name", "name_ar", "name_en"}),
-            "sourceLayer": layer["id"],
-            "labelField": "name_ar", "fallbackLabelField": "name_en",
-            "glyphFontStack": FONT_STACK, "glyphRangeCount": len(GLYPH_RANGES),
-            "coverageNote": "Crowdsourced OSM coverage is incomplete and varies by area. This is not an official government map."
+            "collections": quality,
+            "coverageNote": "Crowdsourced OSM coverage is incomplete and varies by area. This is not an official government map. Water features retain their source geometry and are not all classified as wadis."
         }
     }
 
-def write_package(output: Path, manifest: dict[str, Any], asset_bytes: bytes,
+def write_package(output: Path, manifest: dict[str, Any],
+                  vector_data: dict[str, tuple[dict[str, Any], bytes, dict[str, Any]]],
                   glyph_data: dict[str, bytes]) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(output.suffix + ".tmp")
     try:
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as archive:
             archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
-            archive.writestr("assets/oman-roads.pmtiles", asset_bytes)
+            for collection_id, expected in EXPECTED_COLLECTIONS.items():
+                archive.writestr(f"assets/{expected['file']}", vector_data[collection_id][1])
             for glyph_range, glyph_bytes in glyph_data.items():
                 archive.writestr(f"glyphs/{FONT_STACK}/{glyph_range}.pbf", glyph_bytes)
         with zipfile.ZipFile(temporary, "r") as archive:
             if archive.testzip() is not None:
-                raise ValueError("Generated Oman road package ZIP failed CRC verification")
-            expected_entries = {"manifest.json", "assets/oman-roads.pmtiles"} | {
-                f"glyphs/{FONT_STACK}/{glyph_range}.pbf" for glyph_range in glyph_data
+                raise ValueError("Generated Oman road/waterways package ZIP failed CRC verification")
+            expected_entries = {"manifest.json"} | {f"assets/{x['file']}" for x in EXPECTED_COLLECTIONS.values()} | {
+                f"glyphs/{FONT_STACK}/{r}.pbf" for r in glyph_data
             }
             if set(archive.namelist()) != expected_entries:
-                raise ValueError("Generated road package contains unexpected entries")
+                raise ValueError("Generated road/waterways package contains unexpected entries")
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
@@ -168,30 +194,25 @@ def build_package(registry: dict[str, Any], output: Path,
                   discover: Callable[[dict[str, Any]], list[dict[str, Any]]] = discover_hot_catalog_layers,
                   downloader: Callable[[str, set[str], int], bytes] = download_asset,
                   glyph_downloader: Callable[[str, set[str], int], bytes] = download_asset) -> dict[str, Any]:
-    collections = discover(registry)
-    matches = [item for item in collections if item.get("collectionId") == EXPECTED_COLLECTION]
-    if len(matches) != 1:
-        raise RuntimeError(f"Expected exactly one Oman HOT roads collection; found {len(matches)}")
-    collection = matches[0]
-    if collection.get("availabilityStatus") != "published_assets_found":
-        raise RuntimeError("The Oman HOT roads collection has no published release")
-    asset = collection.get("assets", {}).get("pmtiles")
-    if not isinstance(asset, dict) or not asset.get("href"):
-        raise RuntimeError("The current Oman HOT roads release has no PMTiles asset")
-    url = str(asset["href"])
-    from urllib.parse import urlparse
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in HOT_HOSTS:
-        raise ValueError(f"Refusing untrusted HOT road asset URL: {url}")
-    expected_size = asset.get("fileSize")
-    if expected_size is not None and int(expected_size) > MAX_ROAD_ASSET:
-        raise ValueError("Published road PMTiles asset exceeds the 64 MiB safety limit")
-    data = downloader(url, HOT_HOSTS, MAX_ROAD_ASSET)
-    if len(data) > MAX_ROAD_ASSET:
-        raise ValueError("Downloaded road PMTiles asset exceeds the 64 MiB safety limit")
-    validate_pmtiles_layout(data)
-    inspection = inspect_pmtiles(data)
-    validate_road_inspection(inspection)
+    discovered = discover(registry)
+    collections = {}
+    vector_data = {}
+    for collection_id in EXPECTED_COLLECTIONS:
+        matches = [item for item in discovered if item.get("collectionId") == collection_id]
+        if len(matches) != 1:
+            raise RuntimeError(f"Expected exactly one HOT collection {collection_id}; found {len(matches)}")
+        collection = matches[0]
+        asset = validate_collection(collection, collection_id)
+        data = downloader(str(asset["href"]), HOT_HOSTS, MAX_VECTOR_ASSET)
+        if len(data) > MAX_VECTOR_ASSET:
+            raise ValueError(f"Downloaded HOT asset exceeds the 64 MiB safety limit: {collection_id}")
+        if asset.get("fileSize") is not None and int(asset["fileSize"]) != len(data):
+            raise ValueError(f"Downloaded {collection_id} asset size does not match STAC release metadata")
+        validate_pmtiles_layout(data)
+        inspection = inspect_pmtiles(data)
+        validate_vector_inspection(inspection, collection_id)
+        collections[collection_id] = collection
+        vector_data[collection_id] = (asset, data, inspection)
     glyph_data = {}
     for glyph_range in GLYPH_RANGES:
         glyph_url = f"{FONT_BASE_URL}/{quote(FONT_STACK, safe='')}/{glyph_range}.pbf"
@@ -199,15 +220,16 @@ def build_package(registry: dict[str, Any], output: Path,
         if not glyph_bytes or len(glyph_bytes) > MAX_GLYPH_FILE:
             raise ValueError(f"Invalid local glyph PBF size for range {glyph_range}")
         glyph_data[glyph_range] = glyph_bytes
-    manifest = make_manifest(collection, asset, data, inspection, glyph_data)
-    write_package(output, manifest, data, glyph_data)
-    return {"output": str(output), "packageId": manifest["packageId"],
-        "version": manifest["version"], "itemId": collection["itemId"],
-        "assetBytes": len(data), "sha256": manifest["assets"][0]["sha256"],
-        "sourceLayer": manifest["assets"][0]["sourceLayer"],
-        "maxZoom": inspection.get("maxZoom"), "license": manifest["sources"][0]["license"],
-        "glyphRanges": len(glyph_data), "glyphBytes": sum(map(len, glyph_data.values())),
-        "labels": manifest["assets"][0]["labelLayers"][0]["field"]}
+    manifest = make_manifest(collections, vector_data, glyph_data)
+    write_package(output, manifest, vector_data, glyph_data)
+    return {
+        "output": str(output), "packageId": manifest["packageId"], "version": manifest["version"],
+        "collections": {key: {"itemId": collections[key]["itemId"],
+            "assetBytes": len(vector_data[key][1]), "sha256": manifest["assets"][i]["sha256"],
+            "sourceLayer": manifest["assets"][i]["sourceLayer"],
+            "maxZoom": vector_data[key][2].get("maxZoom")} for i, key in enumerate(EXPECTED_COLLECTIONS)},
+        "glyphRanges": len(glyph_data), "glyphBytes": sum(map(len, glyph_data.values()))
+    }
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
