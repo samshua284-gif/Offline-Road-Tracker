@@ -122,6 +122,69 @@ internal class OfflineMapPackageManager(context: Context) {
         }.getOrDefault(emptyMap())
     }
 
+    @Synchronized
+    fun buildOfflineStyleJson(packageId: String): String? {
+        if (!packageId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) return null
+        val directory = File(root, packageId).canonicalFile
+        if (!directory.isDirectory || !directory.path.startsWith(root.canonicalPath + File.separator)) return null
+        return runCatching {
+            val manifest = JSONObject(File(directory, "manifest.json").readText(Charsets.UTF_8))
+            val installed = validate(manifest, directory)
+            require(installed.packageId == packageId) { "معرّف الحزمة لا يطابق مجلدها" }
+            val assets = manifest.getJSONArray("assets")
+            val orderedAssets = (0 until assets.length()).map { assets.getJSONObject(it) }
+                .sortedBy { if (it.optString("role") == "raster") 0 else 1 }
+            val sources = JSONObject()
+            val layers = JSONArray()
+            for (asset in orderedAssets) {
+                val role = asset.getString("role")
+                val fileName = asset.getString("file")
+                val file = File(directory, fileName).canonicalFile
+                require(file.isFile && file.path.startsWith(directory.path + File.separator)) {
+                    "ملف الخريطة غير موجود داخل الحزمة"
+                }
+                val sourceId = "offline-" + role
+                val source = JSONObject()
+                    .put("type", role)
+                    .put("url", "pmtiles://file://" + file.absolutePath)
+                    .put("attribution", manifest.optJSONArray("sources")?.let { sourceArray ->
+                        (0 until sourceArray.length()).mapNotNull { sourceIndex ->
+                            sourceArray.optJSONObject(sourceIndex)?.optString("attribution")
+                        }.filter { it.isNotBlank() }.distinct().joinToString(" • ")
+                    } ?: "")
+                if (role == "raster" || role == "raster-dem") source.put("tileSize", 256)
+                if (role == "raster-dem") source.put("encoding", asset.getString("encoding"))
+                sources.put(sourceId, source)
+
+                when (role) {
+                    "raster" -> layers.put(
+                        JSONObject().put("id", "offline-raster-layer").put("type", "raster")
+                            .put("source", sourceId)
+                            .put("paint", JSONObject().put("raster-opacity", 1.0))
+                    )
+                    "vector" -> layers.put(
+                        JSONObject().put("id", "offline-vector-lines").put("type", "line")
+                            .put("source", sourceId).put("source-layer", asset.getString("sourceLayer"))
+                            .put("paint", JSONObject()
+                                .put("line-color", "#D18B36")
+                                .put("line-width", 2.0)
+                                .put("line-opacity", 0.95))
+                    )
+                    "raster-dem" -> layers.put(
+                        JSONObject().put("id", "offline-terrain-hillshade").put("type", "hillshade")
+                            .put("source", sourceId)
+                            .put("paint", JSONObject().put("hillshade-exaggeration", 0.45))
+                    )
+                }
+            }
+            JSONObject().put("version", 8)
+                .put("name", "Offline ${installed.layerType} • ${installed.region}")
+                .put("sources", sources)
+                .put("layers", layers)
+                .toString()
+        }.getOrNull()
+    }
+
     private fun validate(manifest: JSONObject, dir: File): InstalledOfflineMapPackage {
         require(manifest.optInt("packageSchemaVersion", -1) == 1) { "إصدار الحزمة غير مدعوم" }
         val id = manifest.optString("packageId").trim()
@@ -160,6 +223,16 @@ internal class OfflineMapPackageManager(context: Context) {
             }
             require(role in setOf("vector", "raster", "raster-dem") && roles.add(role)) {
                 "دور ملف الخريطة غير صالح أو مكرر"
+            }
+            if (role == "vector") {
+                require(asset.optString("sourceLayer").isNotBlank()) {
+                    "ملف المتجهات يحتاج اسم sourceLayer الفعلي الموجود داخل PMTiles"
+                }
+            }
+            if (role == "raster-dem") {
+                require(asset.optString("encoding") in setOf("mapbox", "terrarium")) {
+                    "ملف الارتفاع يحتاج encoding من نوع mapbox أو terrarium"
+                }
             }
             require(asset.optString("sourceId") in sourceIds) { "مصدر ملف الخريطة غير معروف" }
             val hash = asset.optString("sha256").lowercase(java.util.Locale.ROOT)

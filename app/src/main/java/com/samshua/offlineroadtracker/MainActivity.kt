@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +54,7 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.PropertyFactory.textColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
@@ -263,6 +266,9 @@ private fun RoadTrackerApp(
     var placeImportRunning by remember { mutableStateOf(false) }
     val offlineMapPackageManager = remember(context) { OfflineMapPackageManager(context) }
     var installedMapPackages by remember { mutableStateOf(offlineMapPackageManager.listInstalled()) }
+    var activeOfflineMapPackageId by remember {
+        mutableStateOf(appPreferences.getString("active_offline_map_package", null))
+    }
     var mapPackageStatus by remember { mutableStateOf("لم يتم استيراد حزم خرائط PMTiles بعد") }
     var mapPackageImportRunning by remember { mutableStateOf(false) }
     val mapPackagePicker = rememberLauncherForActivityResult(
@@ -330,8 +336,26 @@ private fun RoadTrackerApp(
             }.getOrDefault(emptyList())
         )
     }
-    LaunchedEffect(mapInstance, mapAppearance) {
+    LaunchedEffect(mapInstance, mapAppearance, activeOfflineMapPackageId) {
         val map = mapInstance ?: return@LaunchedEffect
+        val selectedPackageId = activeOfflineMapPackageId
+        if (selectedPackageId != null) {
+            val offlineStyleJson = withContext(Dispatchers.IO) {
+                offlineMapPackageManager.buildOfflineStyleJson(selectedPackageId)
+            }
+            if (offlineStyleJson == null) {
+                activeOfflineMapPackageId = null
+                appPreferences.edit().remove("active_offline_map_package").apply()
+                mapPackageStatus = "تعذر قراءة الحزمة المحلية؛ لم يتم عرض طبقة غير مكتملة"
+                return@LaunchedEffect
+            }
+            mapPackageStatus = "جارٍ تحميل طبقة الخرائط المحلية..."
+            map.setStyle(Style.Builder().fromJson(offlineStyleJson)) {
+                mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
+            }
+            return@LaunchedEffect
+        }
+
         val locationManager = context.getSystemService(LocationManager::class.java)
         var lastAppliedStyle: String? = null
         while (true) {
@@ -376,8 +400,8 @@ private fun RoadTrackerApp(
         MapView(context).apply {
             onCreate(null)
             getMapAsync { map ->
-                // Temporary online style for validating the native map renderer.
-                map.setStyle("https://tiles.openfreemap.org/styles/liberty") { mapInstance = map }
+                val emptyStyle = """{"version":8,"sources":{},"layers":[{"id":"offline-empty-background","type":"background","paint":{"background-color":"#E9E6DF"}}]}"""
+                map.setStyle(Style.Builder().fromJson(emptyStyle)) { mapInstance = map }
                 map.addOnMapClickListener { coordinate ->
                     selectedMapCoordinate = coordinate
                     true
@@ -1343,15 +1367,55 @@ private fun RoadTrackerApp(
                     )
                 }
                 Divider(Modifier.padding(vertical = 8.dp))
-                Text("طبقات الخرائط", style = MaterialTheme.typography.titleMedium,
+                Text("طبقات الخرائط المحلية", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
-                listOf("خريطة الطريق", "القمر الصناعي", "هجين", "التضاريس").forEach { layer ->
-                    ListItem(
-                        headlineContent = { Text(layer) },
-                        supportingContent = {
-                            Text("مصدر هذه الطبقة غير مفعّل بعد؛ لن تظهر كمتاحة دون إنترنت قبل تنزيل بياناتها والتحقق منها")
+                val mapTypeNames = mapOf(
+                    "road" to "خريطة الطرق",
+                    "satellite" to "القمر الصناعي",
+                    "hybrid" to "الخريطة الهجينة",
+                    "terrain" to "التضاريس"
+                )
+                listOf("road", "satellite", "hybrid", "terrain").forEach { type ->
+                    val packagesOfType = installedMapPackages.filter { it.layerType == type }
+                    if (packagesOfType.isEmpty()) {
+                        ListItem(
+                            headlineContent = { Text(mapTypeNames[type] ?: type) },
+                            supportingContent = { Text("لا توجد حزمة محلية مثبتة لهذا النوع") }
+                        )
+                    } else {
+                        packagesOfType.forEach { pack ->
+                            ListItem(
+                                headlineContent = { Text(mapTypeNames[type] ?: type) },
+                                supportingContent = { Text("${pack.region} • ${pack.version} • ${pack.assetCount} ملف") },
+                                trailingContent = {
+                                    TextButton(onClick = {
+                                        activeOfflineMapPackageId = pack.packageId
+                                        appPreferences.edit().putString("active_offline_map_package", pack.packageId).apply()
+                                    }) {
+                                        Text(if (activeOfflineMapPackageId == pack.packageId) "مفعّلة" else "عرض")
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                TextButton(onClick = {
+                                    val selected = packagesOfType.first()
+                                    activeOfflineMapPackageId = selected.packageId
+                                    appPreferences.edit().putString("active_offline_map_package", selected.packageId).apply()
+                                }) {
+                                    Text(if (activeOfflineMapPackageId == packagesOfType.first().packageId) "مفعّلة" else "عرض")
+                                }
+                            }
                         }
                     )
+                }
+                TextButton(onClick = {
+                    activeOfflineMapPackageId = null
+                    appPreferences.edit().remove("active_offline_map_package").apply()
+                    mapPackageStatus = "تم الرجوع إلى خريطة الإنترنت"
+                }, modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Text("العودة إلى خريطة الإنترنت")
                 }
                 Spacer(Modifier.height(20.dp))
             }
