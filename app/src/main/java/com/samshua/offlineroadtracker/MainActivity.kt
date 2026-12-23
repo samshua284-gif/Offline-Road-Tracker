@@ -98,6 +98,7 @@ private fun RoadTrackerApp(
     }
     var locationMessage by remember { mutableStateOf("الخريطة جاهزة") }
     var tripRecording by remember { mutableStateOf(false) }
+    var tripPanelExpanded by remember { mutableStateOf(true) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
@@ -281,7 +282,13 @@ private fun RoadTrackerApp(
                             Text("موقعي")
                         }
                     }
-                    Card {
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { tripPanelExpanded = !tripPanelExpanded }
+                    ) {
+                        Text(if (tripPanelExpanded) "إخفاء لوحة الرحلة" else "إظهار لوحة الرحلة")
+                    }
+                    if (tripPanelExpanded) Card {
                         Column(
                             Modifier.fillMaxWidth().padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
