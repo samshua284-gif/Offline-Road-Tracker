@@ -54,6 +54,8 @@ import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.PropertyFactory.textColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
+import org.maplibre.android.style.layers.PropertyFactory.textAllowOverlap
+import org.maplibre.android.style.layers.PropertyFactory.textIgnorePlacement
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
 import org.maplibre.android.annotations.Polyline
@@ -93,7 +95,10 @@ private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNigh
         layer.setProperties(
             textColor(labelColor),
             textHaloColor(haloColor),
-            textHaloWidth(1.25f)
+            textHaloWidth(1.25f),
+            // Let MapLibre's symbol collision engine prevent stacked/overlapping place labels.
+            textAllowOverlap(false),
+            textIgnorePlacement(false)
         )
     }
 }
