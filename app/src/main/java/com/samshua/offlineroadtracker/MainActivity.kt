@@ -261,6 +261,37 @@ private fun RoadTrackerApp(
     val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
     var placeImportStatus by remember { mutableStateOf("قاعدة الأماكن المحلية جاهزة للاستيراد") }
     var placeImportRunning by remember { mutableStateOf(false) }
+    val offlineMapPackageManager = remember(context) { OfflineMapPackageManager(context) }
+    var installedMapPackages by remember { mutableStateOf(offlineMapPackageManager.listInstalled()) }
+    var mapPackageStatus by remember { mutableStateOf("لم يتم استيراد حزم خرائط PMTiles بعد") }
+    var mapPackageImportRunning by remember { mutableStateOf(false) }
+    val mapPackagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !mapPackageImportRunning) {
+            mapPackageImportRunning = true
+            mapPackageStatus = "جارٍ فحص ملفات الحزمة وبصماتها..."
+            Thread {
+                val result = runCatching {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("تعذر فتح ملف الحزمة")
+                    stream.use { offlineMapPackageManager.importPackage(it) }
+                }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    mapPackageImportRunning = false
+                    result.fold(
+                        onSuccess = { installed ->
+                            installedMapPackages = offlineMapPackageManager.listInstalled()
+                            mapPackageStatus = "تم تثبيت ${installed.layerType} • ${installed.region} • ${installed.version} • ${installed.assetCount} ملف"
+                        },
+                        onFailure = { error ->
+                            mapPackageStatus = "رُفضت الحزمة ولم تُفعّل: ${error.message ?: "ملف غير صالح"}"
+                        }
+                    )
+                }
+            }.start()
+        }
+    }
     val placeDatasetPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -1289,6 +1320,27 @@ private fun RoadTrackerApp(
                             }
                         }
                     }
+                }
+                Divider(Modifier.padding(vertical = 8.dp))
+                Text("حزم الخرائط المحلية", style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 24.dp))
+                Text(
+                    "استيراد حزمة PMTiles موثقة للطرق أو الأقمار الصناعية أو الهجين أو التضاريس. يتم التحقق من المصدر والترخيص والبصمة قبل التفعيل.",
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Button(
+                    onClick = { mapPackagePicker.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
+                    enabled = !mapPackageImportRunning,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                ) { Text(if (mapPackageImportRunning) "جارٍ فحص الحزمة..." else "استيراد حزمة خرائط ZIP") }
+                Text(mapPackageStatus, modifier = Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.bodySmall)
+                installedMapPackages.forEach { pack ->
+                    ListItem(
+                        headlineContent = { Text("${pack.region} • ${pack.layerType} • ${pack.version}") },
+                        supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
+                    )
                 }
                 Divider(Modifier.padding(vertical = 8.dp))
                 Text("طبقات الخرائط", style = MaterialTheme.typography.titleMedium,
