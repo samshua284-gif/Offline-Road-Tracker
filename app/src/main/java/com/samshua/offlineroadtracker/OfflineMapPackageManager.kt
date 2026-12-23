@@ -294,6 +294,10 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("text-color", label.optString("textColor", "#34312B"))
                                         .put("text-halo-color", label.optString("haloColor", "#FFFFFF"))
                                         .put("text-halo-width", label.optDouble("haloWidth", 1.25)))
+                                label.optString("geometryType").takeIf { it.isNotBlank() }?.let { geometryType ->
+                                    labelLayer.put("filter", JSONArray().put("==")
+                                        .put(JSONArray().put("geometry-type")).put(geometryType))
+                                }
                                 layers.put(labelLayer)
                             }
                         }
@@ -449,6 +453,7 @@ internal class OfflineMapPackageManager(context: Context) {
                 val padding = label.optInt("textPadding", 2)
                 val haloWidth = label.optDouble("haloWidth", 1.25)
                 val placement = label.optString("placement", "point")
+                val geometryType = label.optString("geometryType")
                 val rotationAlignment = label.optString("rotationAlignment",
                     if (placement == "point") "viewport" else "map")
                 val maxAngle = label.optDouble("maxAngle", 45.0)
@@ -457,6 +462,7 @@ internal class OfflineMapPackageManager(context: Context) {
                 require(minZoom in 0.0..24.0 && maxZoom in 0.0..24.0 && minZoom <= maxZoom &&
                     textSize in 8.0..24.0 && priority in 0..10000 && padding in 0..16 &&
                     haloWidth in 0.0..4.0 && placement in setOf("point", "line", "line-center") &&
+                    (geometryType.isBlank() || geometryType in setOf("Point", "LineString", "Polygon")) &&
                     rotationAlignment in setOf("map", "viewport") && maxAngle in 0.0..180.0 &&
                     symbolSpacing in 1..2000 &&
                     (fallbackField.isBlank() || fallbackField.matches(Regex("[A-Za-z0-9_:.-]{1,100}")))) {

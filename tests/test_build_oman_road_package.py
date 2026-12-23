@@ -58,9 +58,14 @@ class OmanRoadPackageTests(unittest.TestCase):
         self.assertEqual({a["sourceLayer"] for a in manifest["assets"]},{"roads","waterways"})
         self.assertEqual({s["license"] for s in manifest["sources"]},{"ODbL-1.0","SIL Open Font License 1.1"})
         water=next(a for a in manifest["assets"] if a["sourceLayer"]=="waterways")
-        self.assertEqual(water["labelLayers"][0]["placement"],"line-center")
-        self.assertEqual(water["labelLayers"][0]["field"],"name_ar")
-        self.assertEqual(water["labelLayers"][0]["fallbackField"],"name_en")
+        labels = {label["geometryType"]: label for label in water["labelLayers"]}
+        self.assertEqual(set(labels), {"LineString", "Point", "Polygon"})
+        self.assertEqual(labels["LineString"]["placement"], "line-center")
+        self.assertEqual(labels["Point"]["placement"], "point")
+        self.assertEqual(labels["Polygon"]["placement"], "point")
+        for label in labels.values():
+            self.assertEqual(label["field"], "name_ar")
+            self.assertEqual(label["fallbackField"], "name_en")
         self.assertEqual(len(manifest["glyphs"]["files"]),len(GLYPH_RANGES))
 
     def test_writes_both_vector_assets_to_importer_compatible_zip(self):

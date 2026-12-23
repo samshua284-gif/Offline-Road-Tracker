@@ -117,20 +117,34 @@ def make_manifest(collections: dict[str, dict[str, Any]],
             "release": f"{collection['itemId']} ({timestamp})",
             "license": "ODbL-1.0", "attribution": ATTRIBUTION
         })
+        label_base = {
+            "sourceLayer": layer["id"],
+            "field": "name_ar", "fallbackField": "name_en",
+            "fontStack": FONT_STACK, "minZoom": expected["minZoom"], "maxZoom": 12,
+            "textSize": expected["textSize"], "priority": expected["priority"],
+            "rotationAlignment": "map", "maxAngle": 35,
+            "symbolSpacing": expected["symbolSpacing"], "textPadding": 2,
+            "textColor": "#28536B" if collection_id == "hotosm_omn_waterways" else "#3D3A35",
+            "haloColor": "#FFFFFF", "haloWidth": 1.3
+        }
+        if collection_id == "hotosm_omn_waterways":
+            label_layers = [
+                {**label_base, "id": f"{expected['labelId']}-lines",
+                 "geometryType": "LineString", "placement": "line-center"},
+                {**label_base, "id": f"{expected['labelId']}-points",
+                 "geometryType": "Point", "placement": "point"},
+                {**label_base, "id": f"{expected['labelId']}-polygons",
+                 "geometryType": "Polygon", "placement": "point"},
+            ]
+        else:
+            label_layers = [{
+                **label_base, "id": expected["labelId"], "placement": "line-center"
+            }]
         assets.append({
             "file": expected["file"], "role": "vector",
             "sourceId": expected["sourceId"], "sourceLayer": layer["id"],
             "sha256": sha256_bytes(data),
-            "labelLayers": [{
-                "id": expected["labelId"], "sourceLayer": layer["id"],
-                "field": "name_ar", "fallbackField": "name_en",
-                "fontStack": FONT_STACK, "minZoom": expected["minZoom"], "maxZoom": 12,
-                "textSize": expected["textSize"], "priority": expected["priority"],
-                "placement": "line-center", "rotationAlignment": "map", "maxAngle": 35,
-                "symbolSpacing": expected["symbolSpacing"], "textPadding": 2,
-                "textColor": "#28536B" if collection_id == "hotosm_omn_waterways" else "#3D3A35",
-                "haloColor": "#FFFFFF", "haloWidth": 1.3
-            }]
+            "labelLayers": label_layers
         })
         stats_layers = inspection.get("metadata", {}).get("tilestats", {}).get("layers", [])
         quality[collection_id] = {
