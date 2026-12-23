@@ -28,8 +28,34 @@ internal data class OfflinePlaceResult(
     val alternateNameRecords: List<OfflineAlternateName> = emptyList(),
     val nameLanguage: String = ""
 ) {
-    /** Use Arabic only when the dataset explicitly supplies a verified Arabic name. */
-    val displayName: String get() = nameArabic?.takeIf { it.isNotBlank() } ?: name
+    /**
+     * Select one source-backed display name for the device language.
+     * Official and local aliases may be displayed; historic and transliterated
+     * forms remain searchable but are never promoted to the primary label.
+     */
+    val displayName: String
+        get() {
+            val deviceLanguage = java.util.Locale.getDefault().language
+                .lowercase(java.util.Locale.ROOT)
+            fun preferredAlias(language: String): String? =
+                alternateNameRecords.asSequence()
+                    .filter { it.language.substringBefore('-').equals(language, ignoreCase = true) }
+                    .filter { it.type == "official" || it.type == "local" }
+                    .sortedBy { if (it.type == "official") 0 else 1 }
+                    .map { it.name }
+                    .firstOrNull { it.isNotBlank() }
+
+            if (deviceLanguage == "ar") {
+                return nameArabic?.takeIf { it.isNotBlank() }
+                    ?: preferredAlias("ar")
+                    ?: name
+            }
+            if (nameLanguage.substringBefore('-').equals(deviceLanguage, ignoreCase = true) ||
+                nameLanguage.isBlank()) {
+                return name
+            }
+            return preferredAlias(deviceLanguage) ?: name
+        }
 }
 
 /**
