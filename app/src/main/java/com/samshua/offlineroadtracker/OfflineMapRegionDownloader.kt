@@ -35,12 +35,18 @@ internal class OfflineMapRegionDownloader(context: Context) {
         onError: (String) -> Unit,
         onCreated: (Long) -> Unit
     ) {
-        if (layerType !in setOf("road", "satellite", "hybrid", "terrain")) {
-            onError("نوع طبقة الخرائط غير معروف")
+        // Only the verified OpenFreeMap road style is currently enabled for
+        // MapLibre offline packs. Satellite, hybrid and terrain require their
+        // own real data pipelines; never label an arbitrary style as one of them.
+        if (layerType != "road") {
+            onError("تنزيل هذه الطبقة غير مفعّل بعد؛ لم يُعتمد لها مصدر وبيانات Offline موثوقة.")
             return
         }
-        if (!styleUrl.startsWith("https://", ignoreCase = true)) {
-            onError("يجب استخدام مصدر خرائط آمن عبر HTTPS")
+        val styleUri = runCatching { java.net.URI(styleUrl) }.getOrNull()
+        if (styleUri?.scheme != "https" ||
+            styleUri.host != "tiles.openfreemap.org" ||
+            styleUri.path !in setOf("/styles/bright", "/styles/dark")) {
+            onError("مصدر تنزيل الطرق غير معتمد. استخدم نمط OpenFreeMap النهاري أو الليلي الرسمي.")
             return
         }
         if (minZoom < 0.0 || maxZoom < minZoom || !minZoom.isFinite() || !maxZoom.isFinite()) {
@@ -56,8 +62,11 @@ internal class OfflineMapRegionDownloader(context: Context) {
             1.0f
         )
         val metadata = JSONObject()
+            .put("schemaVersion", 2)
             .put("name", name)
-            .put("layerType", layerType)
+            .put("layerType", "road")
+            .put("sourceId", "openfreemap")
+            .put("sourceStyle", if (styleUri.path.endsWith("/dark")) "dark" else "bright")
             .put("createdAt", System.currentTimeMillis())
             .put("providerStyle", styleUrl)
             .toString()
