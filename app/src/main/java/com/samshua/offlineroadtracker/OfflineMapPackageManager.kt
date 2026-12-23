@@ -9,6 +9,7 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 
 internal data class InstalledOfflineMapPackage(
     val packageId: String, val version: String, val region: String,
@@ -29,6 +30,36 @@ internal class OfflineMapPackageManager(context: Context) {
 
     @Synchronized
     fun importPackage(input: InputStream): InstalledOfflineMapPackage {
+        if (!root.exists()) require(root.mkdirs()) { "تعذر إنشاء مجلد الحزم" }
+        require(root.isDirectory) { "مسار الحزم غير صالح" }
+        // GitHub Actions downloads artifacts as a ZIP containing the actual
+        // importable package ZIP. Accept that single-file wrapper as well as
+        // the package ZIP itself, without loading large map files into memory.
+        val uploaded = File(root, ".upload-" + UUID.randomUUID() + ".zip")
+        var nested: File? = null
+        try {
+            copyBounded(input, uploaded, MAX_PACKAGE + MAX_WRAPPER_OVERHEAD)
+            ZipFile(uploaded).use { archive ->
+                val entries = archive.entries()
+                if (entries.hasMoreElements()) {
+                    val first = entries.nextElement()
+                    if (first.name == "oman-road-package.zip" &&
+                        !first.isDirectory && !entries.hasMoreElements()) {
+                        val extracted = File(root, ".nested-" + UUID.randomUUID() + ".zip")
+                        archive.getInputStream(first).use { copyBounded(it, extracted, MAX_PACKAGE) }
+                        nested = extracted
+                    }
+                }
+            }
+            val packageFile = nested ?: uploaded
+            return FileInputStream(packageFile).use { importPackageArchive(it) }
+        } finally {
+            nested?.delete()
+            uploaded.delete()
+        }
+    }
+
+    private fun importPackageArchive(input: InputStream): InstalledOfflineMapPackage {
         if (!root.exists()) require(root.mkdirs()) { "تعذر إنشاء مجلد الحزم" }
         require(root.isDirectory) { "مسار الحزم غير صالح" }
         val staging = File(root, ".staging-" + UUID.randomUUID())
@@ -493,5 +524,6 @@ internal class OfflineMapPackageManager(context: Context) {
         private const val MAX_ASSET = 1024L * 1024 * 1024
         private const val MAX_GLYPH_FILE = 16L * 1024 * 1024
         private const val MAX_PACKAGE = 2L * 1024 * 1024 * 1024
+        private const val MAX_WRAPPER_OVERHEAD = 64L * 1024 * 1024
     }
 }
