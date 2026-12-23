@@ -204,6 +204,7 @@ private fun RoadTrackerApp(
     var routeVisible by remember { mutableStateOf(appPreferences.getBoolean("route_visible", true)) }
     var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
+    var selectedMapCoordinate by remember { mutableStateOf<LatLng?>(null) }
     var routePolyline by remember { mutableStateOf<Polyline?>(null) }
     var selectedTrip by remember { mutableStateOf<TripSummary?>(null) }
     var tripHistory by remember {
@@ -268,6 +269,10 @@ private fun RoadTrackerApp(
             getMapAsync { map ->
                 // Temporary online style for validating the native map renderer.
                 map.setStyle("https://tiles.openfreemap.org/styles/liberty") { mapInstance = map }
+                map.addOnMapClickListener { coordinate ->
+                    selectedMapCoordinate = coordinate
+                    true
+                }
                 map.cameraPosition = CameraPosition.Builder()
                     .target(LatLng(23.5880, 58.3829))
                     .zoom(6.0)
@@ -456,6 +461,29 @@ private fun RoadTrackerApp(
                             Icon(Icons.Default.MyLocation, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("موقعي")
+                        }
+                    }
+                    selectedMapCoordinate?.let { coordinate ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("إحداثيات الموقع المحدد", style = MaterialTheme.typography.titleSmall)
+                                Text(String.format(Locale.US, "%.6f, %.6f", coordinate.latitude, coordinate.longitude))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(onClick = { selectedMapCoordinate = null }) { Text("إغلاق") }
+                                    Button(onClick = {
+                                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        val coordinates = String.format(Locale.US, "%.6f, %.6f", coordinate.latitude, coordinate.longitude)
+                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Map coordinates", coordinates))
+                                        locationMessage = "تم نسخ الإحداثيات"
+                                    }) { Text("نسخ الإحداثيات") }
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.weight(1f))
