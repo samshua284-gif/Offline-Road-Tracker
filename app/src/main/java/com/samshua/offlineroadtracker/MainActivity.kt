@@ -158,6 +158,10 @@ private fun RoadTrackerApp(
         onDispose { downloadWorkLiveData.removeObserver(observer) }
     }
     var showLayers by remember { mutableStateOf(false) }
+    var offlineMapStatus by remember { mutableStateOf("لم يبدأ تنزيل خرائط دون اتصال") }
+    var offlineMapProgress by remember { mutableFloatStateOf(0f) }
+    var offlineMapRunning by remember { mutableStateOf(false) }
+    val offlineMapDownloader = remember(context) { OfflineMapRegionDownloader(context) }
     var showSettings by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     val appPreferences = remember {
@@ -745,6 +749,74 @@ private fun RoadTrackerApp(
                             }
                         }
                     }
+                }
+                Divider(Modifier.padding(vertical = 8.dp))
+                Text("خرائط دون اتصال", style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 24.dp))
+                Text(
+                    "قرّب الخريطة إلى مستوى 10 أو أكثر، ثم نزّل النطاق الظاهر فقط. يستخدم التنزيل نمط OpenFreeMap الحالي، وقد تختلف التغطية والتفاصيل حسب المنطقة.",
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Button(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    enabled = mapInstance != null && !offlineMapRunning,
+                    onClick = {
+                        val map = mapInstance
+                        if (map == null) {
+                            offlineMapStatus = "الخريطة غير جاهزة بعد"
+                        } else {
+                            val zoom = map.cameraPosition.zoom
+                            if (zoom < 10.0) {
+                                offlineMapStatus = "قرّب الخريطة إلى مستوى 10 أو أكثر قبل التنزيل"
+                            } else {
+                                val bounds = map.projection.visibleRegion.latLngBounds
+                                val styleUrl = if (mapAppearance == "night") {
+                                    "https://tiles.openfreemap.org/styles/dark"
+                                } else {
+                                    "https://tiles.openfreemap.org/styles/bright"
+                                }
+                                offlineMapStatus = "جارٍ تجهيز تنزيل النطاق الظاهر..."
+                                offlineMapProgress = 0f
+                                offlineMapRunning = true
+                                offlineMapDownloader.download(
+                                    name = "منطقة محفوظة",
+                                    styleUrl = styleUrl,
+                                    bounds = bounds,
+                                    minZoom = zoom,
+                                    maxZoom = (zoom + 1.0).coerceAtMost(14.0),
+                                    onProgress = { completed, required, complete ->
+                                        offlineMapProgress = if (required > 0L) {
+                                            (completed.toFloat() / required).coerceIn(0f, 1f)
+                                        } else 0f
+                                        offlineMapStatus = if (complete) {
+                                            offlineMapRunning = false
+                                            "اكتمل تنزيل موارد المنطقة"
+                                        } else {
+                                            "تم تنزيل $completed من $required مورد"
+                                        }
+                                    },
+                                    onError = { message ->
+                                        offlineMapStatus = "تعذر تنزيل المنطقة: $message"
+                                        offlineMapRunning = false
+                                    },
+                                    onCreated = {
+                                        offlineMapStatus = "بدأ تنزيل المنطقة"
+                                    }
+                                )
+                            }
+                        }
+                    }
+                ) { Text("تنزيل المنطقة الظاهرة") }
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(offlineMapStatus, style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(
+                        progress = { offlineMapProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 Divider(Modifier.padding(vertical = 8.dp))
                 Text("طبقات الخرائط", style = MaterialTheme.typography.titleMedium,
