@@ -1,19 +1,27 @@
 package com.samshua.offlineroadtracker
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -66,20 +74,56 @@ private fun RoadTrackerApp(
     var showLayers by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     var voiceEnabled by remember { mutableStateOf(true) }
+    var locationMessage by remember { mutableStateOf("الخريطة جاهزة") }
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val context = androidx.compose.ui.platform.LocalContext.current
     val mapView = remember {
         MapView(context).apply {
             onCreate(null)
             getMapAsync { map ->
                 // Temporary online style for validating the native map renderer.
-                // Offline country packages and licensed imagery sources are a later stage.
                 map.setStyle("https://tiles.openfreemap.org/styles/liberty")
                 map.cameraPosition = CameraPosition.Builder()
                     .target(LatLng(23.5880, 58.3829))
                     .zoom(6.0)
                     .build()
             }
+        }
+    }
+
+    fun centerOnCurrentLocation() {
+        try {
+            val manager = context.getSystemService(LocationManager::class.java)
+            val location = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            if (location == null) {
+                locationMessage = "لم يتوفر موقع حديث بعد. تأكد من تشغيل GPS وانتظر قليلاً."
+                return
+            }
+            mapView.getMapAsync { map ->
+                map.animateCamera(
+                    org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
+                        LatLng(location.latitude, location.longitude), 15.0
+                    )
+                )
+            }
+            locationMessage = "تم تحديد موقعك الحالي"
+        } catch (_: SecurityException) {
+            locationMessage = "يرجى السماح بالوصول إلى الموقع"
+        } catch (_: Exception) {
+            locationMessage = "تعذر تحديد الموقع حالياً"
+        }
+    }
+
+    val locationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        ) {
+            centerOnCurrentLocation()
+        } else {
+            locationMessage = "لم يتم منح إذن الموقع"
         }
     }
 
@@ -117,10 +161,7 @@ private fun RoadTrackerApp(
             }
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
-                AndroidView(
-                    factory = { mapView },
-                    modifier = Modifier.fillMaxSize()
-                )
+                AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
                 Column(
                     Modifier.fillMaxWidth().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -135,16 +176,30 @@ private fun RoadTrackerApp(
                             Icon(Icons.Default.Search, contentDescription = "بحث")
                         }
                     )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        FilledTonalButton(onClick = {
+                            val fine = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.ACCESS_FINE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val coarse = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.ACCESS_COARSE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (fine || coarse) centerOnCurrentLocation()
+                            else locationPermission.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }) {
+                            Icon(Icons.Default.MyLocation, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("موقعي")
+                        }
+                    }
                     Card {
                         Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                            Text(
-                                "معاينة الخريطة في عُمان",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                "هذه المعاينة تحتاج إلى الإنترنت حالياً. تنزيل الخرائط والعمل دون اتصال قيد التطوير.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                            Text(locationMessage, style = MaterialTheme.typography.bodySmall)
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -158,7 +213,7 @@ private fun RoadTrackerApp(
                                 }
                                 IconButton(
                                     enabled = voiceEnabled && voiceAvailable,
-                                    onClick = { onSpeak("أنت تعرض خريطة سلطنة عُمان.") }
+                                    onClick = { onSpeak("أنت تعرض الخريطة. تم تجهيز اختبار الصوت العربي.") }
                                 ) {
                                     Icon(Icons.Default.VolumeUp, contentDescription = "اختبار الإرشاد الصوتي")
                                 }
