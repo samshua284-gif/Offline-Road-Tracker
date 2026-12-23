@@ -61,11 +61,13 @@ class OmanRoadPackageTests(unittest.TestCase):
                 self.assertEqual(json.loads(z.read("manifest.json"))["packageId"],"oman-roads-osm")
                 self.assertEqual(z.read("assets/oman-roads.pmtiles"),data)
     def test_build_downloads_only_verified_road_release(self):
-        data=b"roads asset bytes"; c=self.collection(len(data))
+        data=fake_pmtiles(); c=self.collection(len(data))
         with tempfile.TemporaryDirectory() as tmp:
             result=build_package({"sources":[],"region":{"id":"OMN"}},Path(tmp)/"p.zip",
                 discover=lambda _:[c],downloader=lambda *_:data)
             self.assertEqual(result["sourceLayer"],"roads"); self.assertTrue(Path(tmp,"p.zip").is_file())
+            with zipfile.ZipFile(Path(tmp)/"p.zip") as archive:
+                self.assertEqual(archive.read("assets/oman-roads.pmtiles"),data)
     def test_rejects_invalid_pmtiles_section_ranges(self):
         h=bytearray(127); h[:7]=b"PMTiles"; h[7]=3
         with self.assertRaisesRegex(ValueError,"ranges"): validate_pmtiles_layout(bytes(h))
