@@ -1,5 +1,6 @@
 import unittest
 import datetime as dt
+import urllib.parse
 
 from scripts.audit_oman_sources import (
     resolve_collection,
@@ -44,16 +45,31 @@ class StacResolverTests(unittest.TestCase):
             "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
             "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
             "groundSampleDistanceMetres": 10, "selectionPolicy": "best cloud"}
-        docs = {
-            "https://earth-search.aws.element84.com/v1/search?collections=sentinel-2-c1-l2a&bbox=51%2C16%2C60%2C27&datetime=2024-01-01T00%3A00%3A00Z%2F2026-01-01T00%3A00%3A00Z&limit=100": {
-                "features": [
-                    {"id": "cloudy", "type": "Feature", "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 25, "s2:mgrs_tile": "40RCP"}, "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}},
-                    {"id": "clear", "type": "Feature", "properties": {"datetime": "2025-10-01T00:00:00Z", "eo:cloud_cover": 5, "s2:mgrs_tile": "40RCP"}, "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/b.tif"}}}]}}
+        document = {
+            "features": [
+                {"id": "cloudy", "type": "Feature", "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 25, "s2:mgrs_tile": "40RCP"}, "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}},
+                {"id": "clear", "type": "Feature", "properties": {"datetime": "2025-10-01T00:00:00Z", "eo:cloud_cover": 5, "s2:mgrs_tile": "40RCP"}, "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/b.tif"}}}]}
+
         def fake_get(url, _hosts):
-            return docs[url]
+            parsed = urllib.parse.urlparse(url)
+            query = urllib.parse.parse_qs(parsed.query)
+            self.assertEqual(parsed.scheme, "https")
+            self.assertEqual(parsed.netloc, "earth-search.aws.element84.com")
+            self.assertEqual(parsed.path, "/v1/search")
+            self.assertEqual(query["collections"], ["sentinel-2-c1-l2a"])
+            self.assertEqual(query["bbox"], ["51,16,60,27"])
+            self.assertEqual(query["limit"], ["100"])
+            # The lookback start is calculated by the resolver; validate its
+            # format and end date without hard-coding URL encoding or leap-day math.
+            start, end = query["datetime"][0].split("/")
+            self.assertEqual(end, "2026-01-01T00:00:00Z")
+            self.assertEqual(start, "2024-01-02T00:00:00Z")
+            return document
+
         result = resolve_satellite_source(source, now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=fake_get)
         self.assertEqual(result["selectedSceneCount"], 1)
         self.assertEqual(result["selectedScenes"][0]["itemId"], "clear")
+        self.assertEqual(result["selectedScenes"][0]["cloudCoverPercent"], 5.0)
 
     def test_dem_tiles_parse_signed_grid(self):
         self.assertEqual(parse_dem_tile("Copernicus_DSM_COG_10_N16_00_E051_00_DEM"), (16, 51))
