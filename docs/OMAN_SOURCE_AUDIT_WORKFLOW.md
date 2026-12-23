@@ -38,3 +38,12 @@ This audit does not yet create PMTiles or raster tiles. The next production stag
 7. Generate app-format ZIP packages with manifests, checksums, attribution, licences, and source versions; validate each package before distribution.
 
 The same source interfaces and processing stages can later be parameterized by country AOI and country-specific official sources for worldwide map coverage.
+
+
+## HOT Oman asset inspection
+
+The audit downloads the published HOT Oman GeoParquet and PMTiles assets (with a strict 64 MiB per-asset limit) from the allow-listed HOT S3 host. It verifies the advertised file sizes, calculates SHA-256 digests, and inspects the actual PMTiles v3 metadata and GeoParquet schema.
+
+The report records real vector tile layer IDs and property fields from PMTiles metadata, plus GeoParquet column names, geometry column, geometry types, row count, CRS and bounding metadata when supplied. These values are source-derived; package manifests and label-layer settings must use the exact inspected layer IDs and fields, never the illustrative examples above.
+
+This inspection does not yet create the final map package, simplify or clip geometries, create a national satellite mosaic, or generate DEM derivatives. The downloaded data are held only in the workflow runner and the report artifact contains metadata and checksums, not the full source datasets.

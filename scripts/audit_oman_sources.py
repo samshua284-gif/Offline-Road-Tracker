@@ -301,6 +301,11 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
     raw = registry_path.read_bytes()
     registry = json.loads(raw.decode("utf-8"))
     hot = resolve_hot_sources(registry, get_json)
+    try:
+        from .inspect_oman_assets import inspect_hot_collections
+    except ImportError:
+        from inspect_oman_assets import inspect_hot_collections
+    hot_asset_inspections = inspect_hot_collections(hot)
     geonames = []
     for source in registry["sources"]:
         if source.get("id", "").startswith("geonames-") and source.get("download"):
@@ -316,14 +321,15 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
         "generatedAt": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
         "region": registry["region"], "mapTypes": registry.get("mapTypes", []),
         "registrySha256": hashlib.sha256(raw).hexdigest(),
-        "hotCollections": hot, "satelliteSources": satellite,
+        "hotCollections": hot, "hotAssetInspections": hot_asset_inspections,
+        "satelliteSources": satellite,
         "terrainSources": terrain, "geonamesSources": geonames,
         "limitations": [
             "This is a source-resolution audit only; it does not download, mosaic, or package map data.",
             "Sentinel-2 scenes are selected inputs, not a cloud-free national mosaic; 10 m is not street-level imagery.",
             "Copernicus DEM GLO-30 Public has incomplete public tile availability; unlisted grid cells need a land-boundary intersection check.",
             "Copernicus DEM is a DSM, not a bare-earth DTM.",
-            "HOT PMTiles source-layer names and GeoParquet columns/geometries still require inspection before package generation.",
+            "HOT PMTiles metadata and GeoParquet schemas are inspected and checksummed; source data still needs transformation, coverage validation and package generation.",
             "No Arabic names are inferred or translated by this report.",
             "Official Oman map publication and redistribution requirements must be cleared with the national authority."
         ]
