@@ -124,7 +124,7 @@ internal class OfflineMapPackageManager(context: Context) {
         return runCatching {
             val manifest = JSONObject(File(directory, "manifest.json").readText(Charsets.UTF_8))
             val assets = manifest.getJSONArray("assets")
-            (0 until assets.length()).mapNotNull { index ->
+            val entries = (0 until assets.length()).mapNotNull { index ->
                 val item = assets.getJSONObject(index)
                 val name = item.getString("file")
                 if (!name.matches(Regex("[A-Za-z0-9._-]+\\.pmtiles"))) return@mapNotNull null
@@ -132,6 +132,10 @@ internal class OfflineMapPackageManager(context: Context) {
                 if (file.isFile && file.path.startsWith(directory.path + File.separator)) {
                     item.getString("role") to file
                 } else null
+            }
+            entries.groupBy { it.first }.flatMap { (role, group) ->
+                if (group.size == 1) listOf(role to group.first().second)
+                else group.map { entry -> "$role:" + entry.second.name to entry.second }
             }.toMap()
         }.getOrDefault(emptyMap())
     }
@@ -150,14 +154,14 @@ internal class OfflineMapPackageManager(context: Context) {
                 .sortedBy { if (it.optString("role") == "raster") 0 else 1 }
             val sources = JSONObject()
             val layers = JSONArray()
-            for (asset in orderedAssets) {
+            for ((assetIndex, asset) in orderedAssets.withIndex()) {
                 val role = asset.getString("role")
                 val fileName = asset.getString("file")
                 val file = File(directory, fileName).canonicalFile
                 require(file.isFile && file.path.startsWith(directory.path + File.separator)) {
                     "ملف الخريطة غير موجود داخل الحزمة"
                 }
-                val sourceId = "offline-" + role
+                val sourceId = if (role == "vector") "offline-vector-$assetIndex" else "offline-" + role
                 val source = JSONObject()
                     .put("type", role)
                     .put("url", "pmtiles://file://" + file.absolutePath)
@@ -178,7 +182,7 @@ internal class OfflineMapPackageManager(context: Context) {
                     )
                     "vector" -> {
                         layers.put(
-                            JSONObject().put("id", "offline-vector-lines").put("type", "line")
+                            JSONObject().put("id", "offline-vector-lines-$assetIndex").put("type", "line")
                                 .put("source", sourceId).put("source-layer", asset.getString("sourceLayer"))
                                 .put("paint", JSONObject()
                                     .put("line-color", "#D18B36")
@@ -194,7 +198,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .sortedBy { it.getInt("priority") }
                             for (label in orderedLabels) {
                                 val labelLayer = JSONObject()
-                                    .put("id", "offline-label-" + label.getString("id"))
+                                    .put("id", "offline-label-$assetIndex-" + label.getString("id"))
                                     .put("type", "symbol")
                                     .put("source", sourceId)
                                     .put("source-layer", label.getString("sourceLayer"))
@@ -271,7 +275,7 @@ internal class OfflineMapPackageManager(context: Context) {
         }
 
         val assets = manifest.optJSONArray("assets") ?: throw IllegalArgumentException("قائمة الملفات مفقودة")
-        require(assets.length() in 1..4) { "عدد ملفات الخرائط غير صالح" }
+        require(assets.length() in 1..8) { "عدد ملفات الخرائط غير صالح" }
         val roles = mutableSetOf<String>()
         val files = mutableSetOf<String>()
         for (i in 0 until assets.length()) {
@@ -281,8 +285,13 @@ internal class OfflineMapPackageManager(context: Context) {
             require(fileName.matches(Regex("[A-Za-z0-9._-]+\\.pmtiles")) && files.add(fileName)) {
                 "اسم ملف PMTiles غير صالح أو مكرر"
             }
-            require(role in setOf("vector", "raster", "raster-dem") && roles.add(role)) {
-                "دور ملف الخريطة غير صالح أو مكرر"
+            require(role in setOf("vector", "raster", "raster-dem")) {
+                "دور ملف الخريطة غير صالح"
+            }
+            if (role != "vector") {
+                require(roles.add(role)) { "دور ملف الخريطة غير صالح أو مكرر" }
+            } else {
+                roles.add(role)
             }
             if (role == "vector") {
                 require(asset.optString("sourceLayer").isNotBlank()) {
@@ -335,9 +344,9 @@ internal class OfflineMapPackageManager(context: Context) {
                 }
             }
         }
-        val labelLayerIds = mutableSetOf<String>()
         for (i in 0 until assets.length()) {
             val asset = assets.getJSONObject(i)
+            val labelLayerIds = mutableSetOf<String>()
             val labels = asset.optJSONObject("labels")
             val labelLayers = asset.optJSONArray("labelLayers")
             require(labels == null || labelLayers == null) {
