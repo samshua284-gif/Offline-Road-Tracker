@@ -1,9 +1,8 @@
 package com.samshua.offlineroadtracker
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationListener
 import org.json.JSONArray
 import org.json.JSONObject
 import android.location.LocationManager
@@ -97,7 +96,6 @@ private fun RoadTrackerApp(
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
-    var previousTripLocation by remember { mutableStateOf<Location?>(null) }
     var tripHistory by remember {
         mutableStateOf(
             runCatching {
@@ -151,62 +149,20 @@ private fun RoadTrackerApp(
         }
     }
 
-    DisposableEffect(tripRecording) {
-        if (!tripRecording) {
-            onDispose { }
-        } else {
-            val fineGranted = ContextCompat.checkSelfPermission(
-                context, Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-            val coarseGranted = ContextCompat.checkSelfPermission(
-                context, Manifest.permission.ACCESS_COARSE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!fineGranted && !coarseGranted) {
-                tripRecording = false
-                locationMessage = "امنح إذن الموقع أولاً من زر موقعي"
-                onDispose { }
-            } else {
-                val manager = context.getSystemService(LocationManager::class.java)
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        val previous = previousTripLocation
-                        if (location.hasAccuracy() && location.accuracy <= 50f) {
-                            if (previous != null) {
-                                val segment = previous.distanceTo(location)
-                                if (segment in 1f..500f) tripDistanceMeters += segment
-                            }
-                            previousTripLocation = location
-                            tripSpeedKmh = if (location.hasSpeed()) {
-                                location.speed * 3.6f
-                            } else 0f
-                        }
-                    }
-                }
-                try {
-                    manager.requestLocationUpdates(
-                        LocationManager.GPS_PROVIDER, 1000L, 0f, listener
-                    )
-                } catch (_: SecurityException) {
-                    tripRecording = false
-                    locationMessage = "تعذر بدء تسجيل GPS؛ تحقق من إذن الموقع"
-                } catch (_: Exception) {
-                    tripRecording = false
-                    locationMessage = "تعذر تشغيل GPS حالياً"
-                }
-                onDispose {
-                    try { manager.removeUpdates(listener) } catch (_: Exception) { }
-                }
+    LaunchedEffect(Unit) {
+        val live = context.getSharedPreferences("trip_live", android.content.Context.MODE_PRIVATE)
+        while (true) {
+            val active = live.getBoolean("active", false)
+            tripRecording = active
+            tripDistanceMeters = live.getFloat("distance_meters", tripDistanceMeters)
+            tripSpeedKmh = live.getFloat("speed_kmh", 0f)
+            val startedAt = live.getLong("started_at", 0L)
+            if (active && startedAt > 0L) {
+                tripSeconds = ((System.currentTimeMillis() - startedAt) / 1000L).toInt().coerceAtLeast(0)
             }
-        }
-    }
-
-    LaunchedEffect(tripRecording) {
-        while (tripRecording) {
             delay(1000L)
-            tripSeconds += 1
         }
     }
-
     val locationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
@@ -331,9 +287,10 @@ private fun RoadTrackerApp(
                                             tripSeconds = 0
                                             tripDistanceMeters = 0f
                                             tripSpeedKmh = 0f
-                                            previousTripLocation = null
-                                            tripRecording = true
-                                            locationMessage = "بدأ تسجيل الرحلة"
+                                            val startIntent = Intent(context, TripTrackingService::class.java)
+                                                .setAction(TripTrackingService.ACTION_START)
+                                            ContextCompat.startForegroundService(context, startIntent)
+                                            locationMessage = "بدأ تسجيل الرحلة في الخلفية"
                                         } else {
                                             locationMessage = "اضغط موقعي وامنح إذن الموقع قبل التسجيل"
                                         }
@@ -342,38 +299,26 @@ private fun RoadTrackerApp(
                                 OutlinedButton(
                                     enabled = tripRecording,
                                     onClick = {
-                                        tripRecording = false
+                                        context.startService(
+                                            Intent(context, TripTrackingService::class.java)
+                                                .setAction(TripTrackingService.ACTION_STOP)
+                                        )
                                         tripSpeedKmh = 0f
-                                        previousTripLocation = null
-                                        if (tripSeconds > 0) {
-                                            val average = (tripDistanceMeters / 1000f) /
-                                                (tripSeconds / 3600f)
-                                            val summary = TripSummary(
-                                                tripSeconds, tripDistanceMeters, average,
-                                                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-                                                    .format(java.util.Date())
-                                            )
-                                            val updated = (listOf(summary) + tripHistory).take(30)
-                                            tripHistory = updated
-                                            val array = JSONArray()
-                                            updated.forEach { item ->
-                                                array.put(JSONObject().apply {
-                                                    put("duration", item.durationSeconds)
-                                                    put("distance", item.distanceMeters.toDouble())
-                                                    put("averageSpeed", item.averageSpeedKmh.toDouble())
-                                                    put("savedAt", item.savedAt)
-                                                })
-                                            }
-                                            context.getSharedPreferences(
-                                                "trip_history", android.content.Context.MODE_PRIVATE
-                                            ).edit().putString("items", array.toString()).apply()
-                                        }
                                         locationMessage = "تم إيقاف التسجيل وحفظ ملخص الرحلة"
+                                        val historyPrefs = context.getSharedPreferences(
+                                            "trip_history", android.content.Context.MODE_PRIVATE
+                                        )
+                                        val saved = JSONArray(historyPrefs.getString("items", "[]") ?: "[]")
+                                        tripHistory = (0 until saved.length()).map { index ->
+                                            val item = saved.getJSONObject(index)
+                                            TripSummary(item.optInt("duration"), item.optDouble("distance").toFloat(),
+                                                item.optDouble("averageSpeed").toFloat(), item.optString("savedAt"))
+                                        }
                                     }
                                 ) { Text("إيقاف") }
                             }
                             Text(
-                                "يعمل التسجيل أثناء فتح التطبيق حالياً، ويتم حفظ ملخص آخر 30 رحلة محلياً على هذا الهاتف.",
+                                "يستمر تسجيل GPS عبر خدمة تعمل في الخلفية، وتُحفظ ملخصات آخر 30 رحلة محلياً.",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
