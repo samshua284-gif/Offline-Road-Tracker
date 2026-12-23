@@ -111,6 +111,9 @@ private fun RoadTrackerApp(
     var voiceEnabled by remember {
         mutableStateOf(appPreferences.getBoolean("voice_enabled", true))
     }
+    var travelMode by remember {
+        mutableStateOf(appPreferences.getString("travel_mode", "walking") ?: "walking")
+    }
     var distanceUnit by remember {
         mutableStateOf(appPreferences.getString("distance_unit", "km") ?: "km")
     }
@@ -515,6 +518,32 @@ private fun RoadTrackerApp(
                                     appPreferences.edit().putBoolean("voice_enabled", it).apply()
                                 }
                             )
+                        }
+                        Divider()
+                        Text("نمط التنقّل", style = MaterialTheme.typography.titleMedium)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(
+                                "walking" to "المشي",
+                                "driving" to "السيارات",
+                                "cycling" to "الدراجات"
+                            ).forEach { (mode, label) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        travelMode = mode
+                                        appPreferences.edit().putString("travel_mode", mode).apply()
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = travelMode == mode,
+                                        onClick = {
+                                            travelMode = mode
+                                            appPreferences.edit().putString("travel_mode", mode).apply()
+                                        }
+                                    )
+                                    Text(label)
+                                }
+                            }
                         }
                         Divider()
                         Text("وحدة المسافة", style = MaterialTheme.typography.titleMedium)
