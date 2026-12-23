@@ -181,12 +181,13 @@ internal class OfflineMapPackageManager(context: Context) {
                             .put("paint", JSONObject().put("raster-opacity", 1.0))
                     )
                     "vector" -> {
+                        val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
                         layers.put(
                             JSONObject().put("id", "offline-vector-lines-$assetIndex").put("type", "line")
                                 .put("source", sourceId).put("source-layer", asset.getString("sourceLayer"))
                                 .put("paint", JSONObject()
-                                    .put("line-color", "#D18B36")
-                                    .put("line-width", 2.0)
+                                    .put("line-color", if (isWaterwayLayer) "#3188B8" else "#D18B36")
+                                    .put("line-width", if (isWaterwayLayer) 2.4 else 2.0)
                                     .put("line-opacity", 0.95))
                         )
                         val labelConfigs = asset.optJSONArray("labelLayers")
