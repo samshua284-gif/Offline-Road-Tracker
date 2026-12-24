@@ -345,6 +345,29 @@ private fun RoadTrackerApp(
             placeImportStatus = ""
         }
     }
+    // Seed source-authentic Oman mountains and wadis from the verified APK asset.
+    // The package importer replaces only its declared GeoNames source, preserving
+    // other locally installed place datasets and saved user data.
+    LaunchedEffect(offlinePlaceDatabase) {
+        val assetName = "oman-geonames-natural-features.zip"
+        if (context.assets.list("").orEmpty().contains(assetName)) {
+            placeImportRunning = true
+            val imported = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.assets.open(assetName).use { offlinePlaceDatabase.importDataset(it) }
+                }
+            }
+            placeImportRunning = false
+            imported.fold(
+                onSuccess = { count ->
+                    if (count > 0) placeImportStatus = "تم تجهيز $count من أسماء الجبال والأودية للبحث دون إنترنت"
+                },
+                onFailure = { error ->
+                    placeImportStatus = "تعذر تحديث فهرس المعالم الطبيعية: ${error.message ?: "حزمة غير صالحة"}"
+                }
+            )
+        }
+    }
     val offlineMapPackageManager = remember(context) { OfflineMapPackageManager(context) }
     var installedMapPackages by remember { mutableStateOf(offlineMapPackageManager.listInstalled()) }
     var activeOfflineMapPackageId by remember {

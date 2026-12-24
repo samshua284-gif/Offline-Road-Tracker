@@ -14,6 +14,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Set up Python for verified offline place data
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Bundle verified Oman mountains and wadis search index
+        run: python scripts/build_oman_geonames_dataset.py --output app/src/main/assets/oman-geonames-natural-features.zip
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
