@@ -27,8 +27,13 @@ class OfflineAssetDownloadWorker(
         val sourceUrl = inputData.getString(KEY_SOURCE_URL) ?: return Result.failure()
         val relativePath = inputData.getString(KEY_RELATIVE_PATH) ?: return Result.failure()
         val expectedSha256 = inputData.getString(KEY_EXPECTED_SHA256)
+        val expectedLayerType = inputData.getString(KEY_EXPECTED_LAYER_TYPE)
 
         if (!sourceUrl.startsWith("https://", ignoreCase = true)) return Result.failure()
+        if (expectedLayerType != null &&
+            (expectedLayerType !in SUPPORTED_PACKAGE_LAYERS ||
+                !relativePath.endsWith(".zip", ignoreCase = true) ||
+                expectedSha256.isNullOrBlank())) return Result.failure()
         if (relativePath.isBlank() || relativePath.startsWith("/") ||
             relativePath.split('/').any { it.isBlank() || it == "." || it == ".." ||
                 !it.matches(Regex("[A-Za-z0-9._-]+")) }) {
@@ -81,6 +86,11 @@ class OfflineAssetDownloadWorker(
                     OfflineMapPackageManager(applicationContext).importPackage(it)
                 }
             } else null
+            if (expectedLayerType != null &&
+                installedPackage?.layerType != expectedLayerType) {
+                canonicalDestination.delete()
+                return Result.failure()
+            }
 
             // Publish a final 100% value only after any requested package installation succeeds.
             setProgress(
@@ -116,6 +126,7 @@ class OfflineAssetDownloadWorker(
         const val KEY_SOURCE_URL = "source_url"
         const val KEY_RELATIVE_PATH = "relative_path"
         const val KEY_EXPECTED_SHA256 = "expected_sha256"
+        const val KEY_EXPECTED_LAYER_TYPE = "expected_layer_type"
         const val KEY_RESULT_PATH = "result_path"
         const val KEY_RESULT_BYTES = "result_bytes"
         const val KEY_RESULT_SHA256 = "result_sha256"
@@ -128,6 +139,7 @@ class OfflineAssetDownloadWorker(
         const val TAG_OFFLINE_ASSET_DOWNLOAD = "offline-asset-download"
         private const val DOWNLOAD_DIRECTORY = "offline-data"
         private const val MAX_RETRIES = 4
+        private val SUPPORTED_PACKAGE_LAYERS = setOf("road", "satellite", "hybrid", "terrain")
         private const val PROGRESS_MIN_INTERVAL_MS = 250L
         private const val PROGRESS_MIN_BYTES = 256L * 1024L
 
@@ -135,13 +147,21 @@ class OfflineAssetDownloadWorker(
             context: Context,
             sourceUrl: String,
             relativePath: String,
-            expectedSha256: String? = null
+            expectedSha256: String? = null,
+            expectedLayerType: String? = null
         ) {
+            require(expectedLayerType == null ||
+                (expectedLayerType in SUPPORTED_PACKAGE_LAYERS &&
+                    relativePath.endsWith(".zip", ignoreCase = true) &&
+                    !expectedSha256.isNullOrBlank())) {
+                "Package downloads require a supported layer type and a pinned SHA-256"
+            }
             val input = Data.Builder()
                 .putString(KEY_SOURCE_URL, sourceUrl)
                 .putString(KEY_RELATIVE_PATH, relativePath)
                 .apply {
                     if (expectedSha256 != null) putString(KEY_EXPECTED_SHA256, expectedSha256)
+                    if (expectedLayerType != null) putString(KEY_EXPECTED_LAYER_TYPE, expectedLayerType)
                 }
                 .build()
 
