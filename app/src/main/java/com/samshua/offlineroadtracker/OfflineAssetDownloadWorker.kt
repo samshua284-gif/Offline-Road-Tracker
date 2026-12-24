@@ -72,7 +72,16 @@ class OfflineAssetDownloadWorker(
                     }
                 }
             )
-            // Publish a final 100% value even when the server did not provide Content-Length.
+            // A downloaded map-package ZIP is validated and installed in this same
+            // work request. The package manager stages, verifies and atomically activates
+            // it; the previously installed layer remains available if validation fails.
+            val installedPackage = if (relativePath.endsWith(".zip", ignoreCase = true)) {
+                FileInputStream(canonicalDestination).use {
+                    OfflineMapPackageManager(applicationContext).importPackage(it)
+                }
+            } else null
+
+            // Publish a final 100% value only after any requested package installation succeeds.
             setProgress(
                 Data.Builder()
                     .putLong(KEY_PROGRESS_BYTES, downloaded.bytesDownloaded)
@@ -84,6 +93,13 @@ class OfflineAssetDownloadWorker(
                     .putString(KEY_RESULT_PATH, relativePath)
                     .putLong(KEY_RESULT_BYTES, downloaded.bytesDownloaded)
                     .putString(KEY_RESULT_SHA256, downloaded.sha256)
+                    .apply {
+                        installedPackage?.let { installed ->
+                            putString(KEY_RESULT_PACKAGE_ID, installed.packageId)
+                            putString(KEY_RESULT_LAYER_TYPE, installed.layerType)
+                            putString(KEY_RESULT_REGION, installed.region)
+                        }
+                    }
                     .build()
             )
         } catch (_: IllegalArgumentException) {
@@ -102,6 +118,9 @@ class OfflineAssetDownloadWorker(
         const val KEY_RESULT_PATH = "result_path"
         const val KEY_RESULT_BYTES = "result_bytes"
         const val KEY_RESULT_SHA256 = "result_sha256"
+        const val KEY_RESULT_PACKAGE_ID = "result_package_id"
+        const val KEY_RESULT_LAYER_TYPE = "result_layer_type"
+        const val KEY_RESULT_REGION = "result_region"
         const val KEY_PROGRESS_BYTES = "progress_bytes"
         const val KEY_PROGRESS_TOTAL_BYTES = "progress_total_bytes"
 
