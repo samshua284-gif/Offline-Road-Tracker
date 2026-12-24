@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.net.URL
 
 /**
  * Downloads verified offline assets into app-private storage.
@@ -29,7 +30,7 @@ class OfflineAssetDownloadWorker(
         val expectedSha256 = inputData.getString(KEY_EXPECTED_SHA256)
         val expectedLayerType = inputData.getString(KEY_EXPECTED_LAYER_TYPE)
 
-        if (!sourceUrl.startsWith("https://", ignoreCase = true)) return Result.failure()
+        if (!isSafeHttpsSourceUrl(sourceUrl)) return Result.failure()
         if (expectedLayerType != null &&
             (expectedLayerType !in SUPPORTED_PACKAGE_LAYERS ||
                 !relativePath.endsWith(".zip", ignoreCase = true) ||
@@ -138,6 +139,14 @@ class OfflineAssetDownloadWorker(
         private const val PROGRESS_MIN_INTERVAL_MS = 250L
         private const val PROGRESS_MIN_BYTES = 256L * 1024L
 
+        private fun isSafeHttpsSourceUrl(value: String): Boolean =
+            runCatching {
+                URL(value).let { url ->
+                    url.protocol.equals("https", ignoreCase = true) &&
+                        !url.host.isNullOrBlank() && url.userInfo == null
+                }
+            }.getOrDefault(false)
+
         fun enqueue(
             context: Context,
             sourceUrl: String,
@@ -145,6 +154,9 @@ class OfflineAssetDownloadWorker(
             expectedSha256: String? = null,
             expectedLayerType: String? = null
         ) {
+            require(isSafeHttpsSourceUrl(sourceUrl)) {
+                "Offline asset downloads require a valid HTTPS URL without embedded credentials"
+            }
             require(expectedLayerType == null ||
                 (expectedLayerType in SUPPORTED_PACKAGE_LAYERS &&
                     relativePath.endsWith(".zip", ignoreCase = true) &&
