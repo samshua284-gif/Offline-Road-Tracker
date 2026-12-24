@@ -81,6 +81,28 @@ class OmanPlacesDatasetTests(unittest.TestCase):
                 self.assertEqual(json.loads(archive.read("manifest.json"))["featureCount"], 1)
                 self.assertEqual(len(archive.read("places.tsv").decode("utf-8").splitlines()[1].split("\t")), 12)
 
+    def test_package_writer_verifies_stored_tsv_hash_and_preserves_previous_package(self):
+        rows = records_to_rows([feature("way/45", "Wadi Integrity", LineString([(55,20),(56,21)]))])
+        tsv = make_tsv(rows)
+        manifest = make_manifest(tsv, len(rows), "hot-waterways (2026-11-04)", "2026-11-04")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "places.zip"
+            path.write_bytes(b"previous-valid-package")
+            invalid = dict(manifest, sha256="0" * 64)
+            with self.assertRaisesRegex(ValueError, "TSV hash"):
+                write_package(path, invalid, tsv)
+            self.assertEqual(path.read_bytes(), b"previous-valid-package")
+            self.assertFalse(path.with_suffix(".zip.tmp").exists())
+
+    def test_package_writer_rejects_invalid_manifest_feature_count(self):
+        rows = records_to_rows([feature("way/46", "Wadi Count", LineString([(55,20),(56,21)]))])
+        tsv = make_tsv(rows)
+        manifest = make_manifest(tsv, len(rows), "hot-waterways (2026-11-04)", "2026-11-04")
+        manifest["featureCount"] = -1
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, "feature count"):
+                write_package(Path(tmp) / "places.zip", manifest, tsv)
+
 
 if __name__ == "__main__":
     unittest.main()

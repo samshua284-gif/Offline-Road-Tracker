@@ -189,8 +189,22 @@ def write_package(output: Path, manifest: dict[str, Any], tsv: bytes) -> None:
             archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
             archive.writestr("places.tsv", tsv)
         with zipfile.ZipFile(temporary, "r") as archive:
-            if archive.testzip() is not None or set(archive.namelist()) != {"manifest.json", "places.tsv"}:
-                raise ValueError("Generated Oman places package failed ZIP validation")
+            names = [entry.filename for entry in archive.infolist()]
+            if len(names) != len(set(names)) or set(names) != {"manifest.json", "places.tsv"}:
+                raise ValueError("Generated Oman places package has an invalid ZIP inventory")
+            if archive.testzip() is not None:
+                raise ValueError("Generated Oman places package failed ZIP CRC validation")
+            stored_manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+            stored_tsv = archive.read("places.tsv")
+            if stored_manifest != manifest:
+                raise ValueError("Generated Oman places manifest does not match the requested manifest")
+            if stored_manifest.get("packageSchemaVersion") != 1 or stored_manifest.get("dataFile") != "places.tsv":
+                raise ValueError("Generated Oman places manifest has an unsupported schema or data file")
+            expected_hash = stored_manifest.get("sha256")
+            if not isinstance(expected_hash, str) or hashlib.sha256(stored_tsv).hexdigest() != expected_hash:
+                raise ValueError("Generated Oman places TSV hash does not match its manifest")
+            if not isinstance(stored_manifest.get("featureCount"), int) or stored_manifest["featureCount"] < 0:
+                raise ValueError("Generated Oman places feature count is invalid")
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
