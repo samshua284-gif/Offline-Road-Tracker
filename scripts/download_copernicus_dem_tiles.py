@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import http.client
 import json
 import math
 import re
@@ -88,6 +89,8 @@ def fetch(url: str, destination: Path, max_bytes: int, retries: int = 3) -> tupl
                 with urllib.request.urlopen(request, timeout=90) as response, temporary.open("wb") as out:
                     if response.status != 200:
                         raise RuntimeError(f"HTTP {response.status} for {url}")
+                    content_length = response.headers.get("Content-Length")
+                    expected_size = int(content_length) if content_length is not None else None
                     while True:
                         chunk = response.read(1024 * 1024)
                         if not chunk:
@@ -97,6 +100,10 @@ def fetch(url: str, destination: Path, max_bytes: int, retries: int = 3) -> tupl
                             raise ValueError(f"source tile exceeds {max_bytes} byte limit")
                         digest.update(chunk)
                         out.write(chunk)
+                if expected_size is not None and size != expected_size:
+                    raise ConnectionError(
+                        f"incomplete download for {url}: expected {expected_size} bytes, received {size}"
+                    )
                 with temporary.open("rb") as source:
                     header = source.read(4)
                 if header not in (b"II*\x00", b"MM\x00*"):
@@ -106,7 +113,7 @@ def fetch(url: str, destination: Path, max_bytes: int, retries: int = 3) -> tupl
             except urllib.error.HTTPError as error:
                 if error.code not in retryable_http or attempt + 1 >= retries:
                     raise
-            except (urllib.error.URLError, TimeoutError, ConnectionError):
+            except (urllib.error.URLError, http.client.IncompleteRead, OSError, TimeoutError, ConnectionError):
                 if attempt + 1 >= retries:
                     raise
             finally:

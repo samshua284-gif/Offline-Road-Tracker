@@ -73,6 +73,31 @@ class CopernicusDemTileTests(unittest.TestCase):
             self.assertEqual(digest, hashlib.sha256(b"II*\x00").hexdigest())
             self.assertFalse(destination.with_suffix(".tif.part").exists())
 
+    def test_fetch_retries_silently_truncated_content_length(self):
+        class Response:
+            status = 200
+            def __init__(self, body, content_length):
+                self.chunks = [body, b""]
+                self.headers = {"Content-Length": str(content_length)}
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def read(self, _size):
+                return self.chunks.pop(0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "tile.tif"
+            with patch("scripts.download_copernicus_dem_tiles.urllib.request.urlopen",
+                       side_effect=[Response(b"II*\\x00", 8), Response(b"II*\\x00", 4)]) as opener, \\
+                 patch("scripts.download_copernicus_dem_tiles.time.sleep"):
+                size, digest = fetch("https://example.test/tile.tif", destination, 1024)
+            self.assertEqual(opener.call_count, 2)
+            self.assertEqual(size, 4)
+            self.assertEqual(destination.read_bytes(), b"II*\\x00")
+            self.assertEqual(digest, hashlib.sha256(b"II*\\x00").hexdigest())
+            self.assertFalse(destination.with_suffix(".tif.part").exists())
+
     def test_manifest_is_valid_json_with_real_trailing_newline(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "source-manifest.json"
