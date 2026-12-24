@@ -23,6 +23,7 @@ object AtomicFileDownloader {
         expectedSha256: String? = null,
         connectTimeoutMs: Int = 15_000,
         readTimeoutMs: Int = 60_000,
+        maxBytes: Long = Long.MAX_VALUE,
         onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): Result {
         require(isSafeHttpsUrl(sourceUrl)) {
@@ -31,6 +32,7 @@ object AtomicFileDownloader {
         require(connectTimeoutMs > 0 && readTimeoutMs > 0) {
             "Timeouts must be positive"
         }
+        require(maxBytes > 0L) { "Maximum download size must be positive" }
         expectedSha256?.let {
             require(it.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid SHA-256 digest" }
         }
@@ -86,12 +88,18 @@ object AtomicFileDownloader {
             val digest = MessageDigest.getInstance("SHA-256")
             var downloaded = 0L
             val declaredLength = finalConnection.contentLengthLong
+            require(declaredLength < 0L || declaredLength <= maxBytes) {
+                "Download exceeds the permitted file size"
+            }
             finalConnection.inputStream.use { input ->
                 FileOutputStream(temporary).use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
+                        require(downloaded <= maxBytes - count) {
+                            "Download exceeds the permitted file size"
+                        }
                         output.write(buffer, 0, count)
                         digest.update(buffer, 0, count)
                         downloaded += count

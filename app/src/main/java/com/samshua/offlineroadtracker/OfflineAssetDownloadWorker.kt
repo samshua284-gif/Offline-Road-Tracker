@@ -71,6 +71,7 @@ class OfflineAssetDownloadWorker(
                 sourceUrl = sourceUrl,
                 destination = canonicalDestination,
                 expectedSha256 = expectedSha256,
+                maxBytes = MAX_DOWNLOAD_BYTES,
                 onProgress = { downloadedBytes, totalBytes ->
                     val now = android.os.SystemClock.elapsedRealtime()
                     val timeElapsed = now - lastProgressTimeMs >= PROGRESS_MIN_INTERVAL_MS
@@ -107,6 +108,10 @@ class OfflineAssetDownloadWorker(
                 }
             } else null
 
+            // The verified package has been atomically installed in app-private storage.
+            // Remove the downloaded ZIP to avoid retaining a second multi-gigabyte copy.
+            val archiveCleaned = installedPackage != null && canonicalDestination.delete()
+
             // Publish a final 100% value only after any requested package installation succeeds.
             setProgress(
                 Data.Builder()
@@ -121,6 +126,7 @@ class OfflineAssetDownloadWorker(
                     .putLong(KEY_RESULT_STARTED_AT, workStartedAt)
                     .putLong(KEY_RESULT_BYTES, downloaded.bytesDownloaded)
                     .putString(KEY_RESULT_SHA256, downloaded.sha256)
+                    .putBoolean(KEY_RESULT_ARCHIVE_CLEANED, archiveCleaned)
                     .apply {
                         installedPackage?.let { installed ->
                             putString(KEY_RESULT_PACKAGE_ID, installed.packageId)
@@ -155,6 +161,7 @@ class OfflineAssetDownloadWorker(
         const val KEY_RESULT_PATH = "result_path"
         const val KEY_RESULT_BYTES = "result_bytes"
         const val KEY_RESULT_SHA256 = "result_sha256"
+        const val KEY_RESULT_ARCHIVE_CLEANED = "result_archive_cleaned"
         const val KEY_RESULT_PACKAGE_ID = "result_package_id"
         const val KEY_RESULT_LAYER_TYPE = "result_layer_type"
         const val KEY_RESULT_REGION = "result_region"
@@ -172,6 +179,8 @@ class OfflineAssetDownloadWorker(
         const val TAG_REQUESTED_AT_PREFIX = "offline-requested-at-"
         private const val DOWNLOAD_DIRECTORY = "offline-data"
         private const val MAX_RETRIES = 4
+        // Matches the package manager's 2 GiB package plus 64 MiB wrapper allowance.
+        private const val MAX_DOWNLOAD_BYTES = 2L * 1024 * 1024 * 1024 + 64L * 1024 * 1024
         private val SUPPORTED_PACKAGE_LAYERS = setOf("road", "satellite", "hybrid", "terrain")
         private const val PROGRESS_MIN_INTERVAL_MS = 250L
         private const val PROGRESS_MIN_BYTES = 256L * 1024L
