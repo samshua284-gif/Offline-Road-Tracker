@@ -93,6 +93,25 @@ class StacResolverTests(unittest.TestCase):
         self.assertEqual(by_tile["39QWA"]["itemId"], "clearer")
         self.assertEqual(by_tile["39QWA"]["cloudCoverPercent"], 4.0)
 
+    def test_satellite_reports_truncated_pagination_instead_of_claiming_complete_coverage(self):
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
+            "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,
+            "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
+            "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
+            "groundSampleDistanceMetres": 10, "selectionPolicy": "best cloud"}
+        item = {"id": "scene", "type": "Feature",
+            "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 5, "s2:mgrs_tile": "40RCP"},
+            "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}}
+        def fake_get(url, _hosts):
+            return {"features": [item], "links": [
+                {"rel": "next", "href": "https://earth-search.aws.element84.com/v1/search?token=next"}]}
+        result = resolve_satellite_source(source,
+            now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=fake_get, max_pages=1)
+        self.assertFalse(result["paginationComplete"])
+        self.assertTrue(result["nextPageAvailable"])
+        self.assertEqual(result["pagesScanned"], 1)
+        self.assertEqual(result["selectedSceneCount"], 1)
+
     def test_satellite_rejects_scene_without_tile_metadata(self):
         source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
             "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,

@@ -300,9 +300,11 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
         "bbox": source["bbox"], "targetResolutionMetres": source["groundSampleDistanceMetres"],
         "lookbackStart": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "itemsScanned": len(items), "pagesScanned": min(max_pages, page + 1),
+        "paginationComplete": not bool(next_links),
+        "nextPageAvailable": bool(next_links),
         "selectedSceneCount": len(selected), "selectedScenes": selected,
         "selectionPolicy": source["selectionPolicy"],
-        "note": "Selected scenes are inputs to a later cloud-masked mosaic. They are not yet a seamless national satellite map."
+        "note": "Selected scenes are inputs to a later cloud-masked mosaic. They are not yet a seamless national satellite map. If paginationComplete is false, the scene selection is a bounded sample and must not be treated as full regional coverage."
     }
 
 
@@ -402,6 +404,7 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
         "limitations": [
             "This is a source-resolution audit only; it does not download, mosaic, or package map data.",
             "Sentinel-2 scenes are selected inputs, not a cloud-free national mosaic; 10 m is not street-level imagery.",
+            "A Sentinel-2 search that reaches its configured page limit with a next-page link is truncated; its selected scenes are a bounded sample, not complete regional coverage.",
             "Copernicus DEM GLO-30 Public has incomplete public tile availability; unlisted grid cells need a land-boundary intersection check.",
             "Copernicus DEM is a DSM, not a bare-earth DTM.",
             "Published HOT PMTiles metadata and GeoParquet schemas are inspected and checksummed for every discovered Oman collection; source data still needs transformation, coverage validation and package generation.",
