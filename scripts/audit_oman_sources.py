@@ -338,14 +338,17 @@ def resolve_dem_source(source: dict[str, Any], bbox: list[float],
                 for lon in range(math.floor(west), math.ceil(east))}
     found = sorted(name for name in available if (coords := parse_dem_tile(name)) in required)
     present_coords = {parse_dem_tile(name) for name in found}
-    unlisted = sorted(f"{lat:+03d}/{lon:+04d}" for lat, lon in required if (lat, lon) not in present_coords)
+    bbox_unlisted = sorted(f"{lat:+03d}/{lon:+04d}" for lat, lon in required if (lat, lon) not in present_coords)
     return {
         "sourceId": source["id"], "resolutionMetres": source["resolutionMetres"],
         "tileListUrl": base, "candidateGridCellCount": len(required),
         "listedTileCount": len(found), "listedTiles": found,
-        "unlistedGridCells": unlisted, "license": source.get("license"),
+        "bboxUnlistedGridCells": bbox_unlisted,
+        "coverageAssessment": "requires_authoritative_boundary_intersection",
+        "unlistedCellsAreNotCoverageGaps": True,
+        "license": source.get("license"),
         "attribution": source.get("attribution"),
-        "note": "Unlisted cells in the rectangular bounding box may be sea or areas outside the country. Intersect with an authoritative Oman land boundary before treating them as coverage gaps."
+        "note": "Unlisted cells are calculated only against a search bounding box. They are not coverage gaps: intersect grid cells with an authoritative national land boundary before assessing missing land coverage."
     }
 
 
@@ -415,7 +418,7 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
             "This is a source-resolution audit only; it does not download, mosaic, or package map data.",
             "Sentinel-2 scenes are selected inputs, not a cloud-free national mosaic; 10 m is not street-level imagery.",
             "A Sentinel-2 search that reaches its configured page limit with a next-page link is truncated; its selected scenes are a bounded sample, not complete regional coverage.",
-            "Copernicus DEM GLO-30 Public has incomplete public tile availability; unlisted grid cells need a land-boundary intersection check.",
+            "Copernicus DEM tile availability is reported against a search bounding box only; unlisted cells are not land-coverage gaps until intersected with an authoritative national boundary.",
             "Copernicus DEM is a DSM, not a bare-earth DTM.",
             "Published HOT PMTiles metadata and GeoParquet schemas are inspected and checksummed for every discovered Oman collection; source data still needs transformation, coverage validation and package generation.",
             "No Arabic names are inferred or translated by this report.",

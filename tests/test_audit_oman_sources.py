@@ -224,6 +224,15 @@ class StacResolverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected or insecure source URL"):
             discover_hot_catalog_layers(registry, lambda url: docs[url])
 
+    
+    def test_dem_bbox_unlisted_cells_are_not_claimed_as_land_coverage_gaps(self):
+        source = {"id": "dem", "tileList": "https://copernicus-dem-30m.s3.amazonaws.com/tileList.txt", "resolutionMetres": 30}
+        listing = "Copernicus_DSM_COG_10_N16_00_E051_00_DEM"
+        result = resolve_dem_source(source, [51, 16, 53, 17], lambda _url, _hosts: listing)
+        self.assertEqual(result["bboxUnlistedGridCells"], ["+16/+052"])
+        self.assertEqual(result["coverageAssessment"], "requires_authoritative_boundary_intersection")
+        self.assertTrue(result["unlistedCellsAreNotCoverageGaps")
+
 
 if __name__ == "__main__":
     unittest.main()
