@@ -58,6 +58,13 @@ class OfflineAssetDownloadWorker(
 
             var lastProgressTimeMs = 0L
             var lastProgressBytes = 0L
+            setProgress(
+                Data.Builder()
+                    .putString(KEY_PROGRESS_STAGE, STAGE_DOWNLOADING)
+                    .putLong(KEY_PROGRESS_BYTES, 0L)
+                    .putLong(KEY_PROGRESS_TOTAL_BYTES, -1L)
+                    .build()
+            )
             val downloaded = AtomicFileDownloader.download(
                 sourceUrl = sourceUrl,
                 destination = canonicalDestination,
@@ -70,6 +77,7 @@ class OfflineAssetDownloadWorker(
                     if (timeElapsed || bytesAdvanced || downloadComplete) {
                         setProgressAsync(
                             Data.Builder()
+                                .putString(KEY_PROGRESS_STAGE, STAGE_DOWNLOADING)
                                 .putLong(KEY_PROGRESS_BYTES, downloadedBytes)
                                 .putLong(KEY_PROGRESS_TOTAL_BYTES, totalBytes)
                                 .build()
@@ -83,6 +91,13 @@ class OfflineAssetDownloadWorker(
             // work request. The package manager stages, verifies and atomically activates
             // it; the previously installed layer remains available if validation fails.
             val installedPackage = if (relativePath.endsWith(".zip", ignoreCase = true)) {
+                setProgress(
+                    Data.Builder()
+                        .putString(KEY_PROGRESS_STAGE, STAGE_INSTALLING)
+                        .putLong(KEY_PROGRESS_BYTES, downloaded.bytesDownloaded)
+                        .putLong(KEY_PROGRESS_TOTAL_BYTES, downloaded.bytesDownloaded)
+                        .build()
+                )
                 FileInputStream(canonicalDestination).use {
                     OfflineMapPackageManager(applicationContext).importPackage(it, expectedLayerType)
                 }
@@ -109,14 +124,21 @@ class OfflineAssetDownloadWorker(
                     }
                     .build()
             )
-        } catch (_: IllegalArgumentException) {
-            Result.failure()
-        } catch (_: SecurityException) {
-            Result.failure()
-        } catch (_: Exception) {
-            if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
+        } catch (error: IllegalArgumentException) {
+            failure(error)
+        } catch (error: SecurityException) {
+            failure(error)
+        } catch (error: Exception) {
+            if (runAttemptCount < MAX_RETRIES) Result.retry() else failure(error)
         }
     }
+
+    private fun failure(error: Throwable): Result =
+        Result.failure(
+            Data.Builder()
+                .putString(KEY_RESULT_ERROR, (error.message ?: error.javaClass.simpleName).take(500))
+                .build()
+        )
 
     companion object {
         const val KEY_SOURCE_URL = "source_url"
@@ -129,6 +151,10 @@ class OfflineAssetDownloadWorker(
         const val KEY_RESULT_PACKAGE_ID = "result_package_id"
         const val KEY_RESULT_LAYER_TYPE = "result_layer_type"
         const val KEY_RESULT_REGION = "result_region"
+        const val KEY_RESULT_ERROR = "result_error"
+        const val KEY_PROGRESS_STAGE = "progress_stage"
+        const val STAGE_DOWNLOADING = "downloading"
+        const val STAGE_INSTALLING = "installing"
         const val KEY_PROGRESS_BYTES = "progress_bytes"
         const val KEY_PROGRESS_TOTAL_BYTES = "progress_total_bytes"
 

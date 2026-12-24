@@ -384,6 +384,16 @@ private fun RoadTrackerApp(
             val layer = completedPackage.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_LAYER_TYPE) ?: "غير معروفة"
             val region = completedPackage.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_REGION) ?: ""
             mapPackageStatus = "اكتمل التنزيل والتحقق والتثبيت تلقائياً • $layer • $region"
+        } else {
+            val failedPackage = offlineDownloadWorkInfos.firstOrNull { workInfo ->
+                workInfo.state == WorkInfo.State.FAILED &&
+                    !workInfo.inputData.getString(OfflineAssetDownloadWorker.KEY_EXPECTED_LAYER_TYPE).isNullOrBlank()
+            }
+            if (failedPackage != null) {
+                val reason = failedPackage.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_ERROR)
+                    ?.takeIf { it.isNotBlank() } ?: "تعذر إكمال التنزيل أو التحقق من الحزمة"
+                mapPackageStatus = "فشل تنزيل أو تثبيت الحزمة: $reason"
+            }
         }
     }
     var packageDownloadUrl by remember { mutableStateOf("") }
@@ -1393,27 +1403,47 @@ private fun RoadTrackerApp(
                     offlineDownloadWorkInfos.forEach { workInfo ->
                         val downloaded = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_BYTES, 0L)
                         val total = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_TOTAL_BYTES, -1L)
+                        val layerType = workInfo.inputData.getString(OfflineAssetDownloadWorker.KEY_EXPECTED_LAYER_TYPE)
+                        val layerName = when (layerType) {
+                            "road" -> "الطرق"
+                            "satellite" -> "صور الأقمار الصناعية"
+                            "hybrid" -> "الخريطة الهجينة"
+                            "terrain" -> "التضاريس"
+                            else -> "بيانات الخرائط"
+                        }
+                        val stage = workInfo.progress.getString(OfflineAssetDownloadWorker.KEY_PROGRESS_STAGE)
                         val status = when (workInfo.state) {
-                            WorkInfo.State.ENQUEUED -> "في قائمة الانتظار"
-                            WorkInfo.State.RUNNING -> "جارٍ التنزيل"
-                            WorkInfo.State.SUCCEEDED -> "اكتمل التنزيل"
-                            WorkInfo.State.FAILED -> "فشل التنزيل"
-                            WorkInfo.State.BLOCKED -> "بانتظار مهمة أخرى"
-                            WorkInfo.State.CANCELLED -> "أُلغي التنزيل"
+                            WorkInfo.State.ENQUEUED -> "في قائمة الانتظار • $layerName"
+                            WorkInfo.State.RUNNING -> if (stage == OfflineAssetDownloadWorker.STAGE_INSTALLING)
+                                "جارٍ التحقق والتثبيت تلقائياً • $layerName" else "جارٍ التنزيل • $layerName"
+                            WorkInfo.State.SUCCEEDED -> "اكتمل التنزيل والتثبيت • $layerName"
+                            WorkInfo.State.FAILED -> "فشل التنزيل أو التثبيت • $layerName"
+                            WorkInfo.State.BLOCKED -> "بانتظار مهمة أخرى • $layerName"
+                            WorkInfo.State.CANCELLED -> "أُلغي التنزيل • $layerName"
                         }
                         Column(
                             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(status, style = MaterialTheme.typography.bodyMedium)
-                            if (workInfo.state == WorkInfo.State.RUNNING && total > 0L) {
+                            if (workInfo.state == WorkInfo.State.RUNNING &&
+                                stage == OfflineAssetDownloadWorker.STAGE_INSTALLING) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text("اكتمل نقل الملف؛ يجري فحص البصمات وتجهيز الطبقة محلياً",
+                                    style = MaterialTheme.typography.bodySmall)
+                            } else if (workInfo.state == WorkInfo.State.RUNNING && total > 0L) {
                                 val fraction = (downloaded.toFloat() / total).coerceIn(0f, 1f)
                                 LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                                Text("\${(fraction * 100).toInt()}% • \${downloaded / 1024} / \${total / 1024} KB",
+                                Text("${(fraction * 100).toInt()}% • ${downloaded / 1024} / ${total / 1024} KB",
                                     style = MaterialTheme.typography.bodySmall)
-                            } else if (workInfo.state == WorkInfo.State.RUNNING && downloaded > 0L) {
+                            } else if (workInfo.state == WorkInfo.State.RUNNING) {
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                Text("تم تنزيل \${downloaded / 1024} KB", style = MaterialTheme.typography.bodySmall)
+                                if (downloaded > 0L) Text("تم تنزيل ${downloaded / 1024} KB",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (workInfo.state == WorkInfo.State.FAILED) {
+                                workInfo.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_ERROR)
+                                    ?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             }
                         }
                     }
