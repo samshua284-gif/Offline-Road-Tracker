@@ -102,6 +102,31 @@ class OmanRoadPackageTests(unittest.TestCase):
             with zipfile.ZipFile(Path(tmp)/"p.zip") as archive:
                 self.assertIn("assets/oman-waterways.pmtiles",archive.namelist())
 
+    def test_package_writer_verifies_stored_asset_and_glyph_hashes(self):
+        collections = {}; data = {}
+        for key in EXPECTED_COLLECTIONS:
+            raw = fake_pmtiles(EXPECTED_COLLECTIONS[key]["layer"],
+                ["id", "highway" if key == "hotosm_omn_roads" else "waterway", "name", "name_ar", "name_en"])
+            c = fixture(key, len(raw)); collections[key] = c
+            data[key] = (c["assets"]["pmtiles"], raw, inspection(key))
+        glyph = {r: b"glyph-" + r.encode() for r in GLYPH_RANGES}
+        manifest = make_manifest(collections, data, glyph)
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "package.zip"
+            output.write_bytes(b"previous-valid-package")
+            broken = json.loads(json.dumps(manifest))
+            broken["assets"][0]["sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "asset hash mismatch"):
+                write_package(output, broken, data, glyph)
+            self.assertEqual(output.read_bytes(), b"previous-valid-package")
+            self.assertFalse(output.with_suffix(".zip.tmp").exists())
+
+            broken_glyph = json.loads(json.dumps(manifest))
+            broken_glyph["glyphs"]["files"][0]["sha256"] = "f" * 64
+            with self.assertRaisesRegex(ValueError, "glyph hash mismatch"):
+                write_package(output, broken_glyph, data, glyph)
+            self.assertEqual(output.read_bytes(), b"previous-valid-package")
+
     def test_rejects_invalid_pmtiles_section_ranges(self):
         h=bytearray(127); h[:7]=b"PMTiles"; h[7]=3
         with self.assertRaisesRegex(ValueError,"ranges"): validate_pmtiles_layout(bytes(h))

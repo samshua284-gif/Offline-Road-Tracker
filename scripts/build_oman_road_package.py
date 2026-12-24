@@ -193,13 +193,44 @@ def write_package(output: Path, manifest: dict[str, Any],
             for glyph_range, glyph_bytes in glyph_data.items():
                 archive.writestr(f"glyphs/{FONT_STACK}/{glyph_range}.pbf", glyph_bytes)
         with zipfile.ZipFile(temporary, "r") as archive:
+            names = [entry.filename for entry in archive.infolist()]
+            if len(names) != len(set(names)):
+                raise ValueError("Generated road/waterways package contains duplicate ZIP entries")
             if archive.testzip() is not None:
                 raise ValueError("Generated Oman road/waterways package ZIP failed CRC verification")
             expected_entries = {"manifest.json"} | {f"assets/{x['file']}" for x in EXPECTED_COLLECTIONS.values()} | {
                 f"glyphs/{FONT_STACK}/{r}.pbf" for r in glyph_data
             }
-            if set(archive.namelist()) != expected_entries:
+            if set(names) != expected_entries:
                 raise ValueError("Generated road/waterways package contains unexpected entries")
+
+            # Verify the bytes actually stored in the ZIP against the hashes
+            # published in its manifest before atomically replacing a prior package.
+            stored_manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+            if stored_manifest != manifest:
+                raise ValueError("Generated package manifest does not match the requested manifest")
+            listed_assets = {
+                item.get("file"): item.get("sha256")
+                for item in stored_manifest.get("assets", [])
+                if isinstance(item, dict)
+            }
+            if set(listed_assets) != {item["file"] for item in EXPECTED_COLLECTIONS.values()}:
+                raise ValueError("Generated package manifest has an incomplete asset inventory")
+            for file_name, digest in listed_assets.items():
+                if not isinstance(digest, str) or sha256_bytes(archive.read(f"assets/{file_name}")) != digest:
+                    raise ValueError(f"Generated package asset hash mismatch: {file_name}")
+
+            glyph_manifest = stored_manifest.get("glyphs", {}).get("files", [])
+            listed_glyphs = {
+                item.get("file"): item.get("sha256")
+                for item in glyph_manifest if isinstance(item, dict)
+            }
+            expected_glyphs = {f"glyphs/{FONT_STACK}/{r}.pbf" for r in glyph_data}
+            if set(listed_glyphs) != expected_glyphs:
+                raise ValueError("Generated package manifest has an incomplete glyph inventory")
+            for file_name, digest in listed_glyphs.items():
+                if not isinstance(digest, str) or sha256_bytes(archive.read(file_name)) != digest:
+                    raise ValueError(f"Generated package glyph hash mismatch: {file_name}")
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
