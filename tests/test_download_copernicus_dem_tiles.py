@@ -53,6 +53,7 @@ class CopernicusDemTileTests(unittest.TestCase):
             status = 200
             def __init__(self):
                 self.chunks = [b"II*\x00", b""]
+                self.headers = {"Content-Length": "4"}
             def __enter__(self):
                 return self
             def __exit__(self, *_):
