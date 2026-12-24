@@ -37,6 +37,10 @@ def parse_tile_name(value: str, expected_resolution: str) -> dict | None:
     lat_abs, lon_abs = int(match.group("lat")), int(match.group("lon"))
     south = -lat_abs if match.group("ns") == "S" else lat_abs
     west = -lon_abs if match.group("ew") == "W" else lon_abs
+    # A one-degree tile must remain inside the valid geographic domain.
+    # Reject malformed edge names rather than publishing out-of-range bounds.
+    if not (-90 <= south < south + 1 <= 90 and -180 <= west < west + 1 <= 180):
+        return None
     return {
         "name": match.group(0),
         "south": south,

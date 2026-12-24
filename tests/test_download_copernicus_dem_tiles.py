@@ -20,6 +20,16 @@ class CopernicusDemTileTests(unittest.TestCase):
     def test_rejects_wrong_resolution(self):
         self.assertIsNone(parse_tile_name("Copernicus_DSM_COG_30_N23_00_E058_00_DEM", "10"))
 
+    def test_rejects_tiles_outside_geographic_limits(self):
+        self.assertIsNone(parse_tile_name("Copernicus_DSM_COG_10_N90_00_E058_00_DEM", "10"))
+        self.assertIsNone(parse_tile_name("Copernicus_DSM_COG_10_N23_00_E180_00_DEM", "10"))
+
+    def test_accepts_valid_outermost_tiles(self):
+        north_west = parse_tile_name("Copernicus_DSM_COG_10_N89_00_W180_00_DEM", "10")
+        south_east = parse_tile_name("Copernicus_DSM_COG_10_S90_00_E179_00_DEM", "10")
+        self.assertEqual((north_west["south"], north_west["north"], north_west["west"], north_west["east"]), (89, 90, -180, -179))
+        self.assertEqual((south_east["south"], south_east["north"], south_east["west"], south_east["east"]), (-90, -89, 179, 180))
+
     def test_tile_list_is_deduplicated_and_sorted(self):
         text = "\n".join([
             "Copernicus_DSM_COG_10_N24_00_E058_00_DEM",
