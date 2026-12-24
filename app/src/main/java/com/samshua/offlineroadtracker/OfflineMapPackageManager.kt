@@ -185,6 +185,11 @@ internal class OfflineMapPackageManager(context: Context) {
                 .sortedBy { if (it.optString("role") == "raster") 0 else 1 }
             val sources = JSONObject()
             val layers = JSONArray()
+            val sourceRecords = manifest.getJSONArray("sources")
+            val sourceById = (0 until sourceRecords.length()).associate { index ->
+                val record = sourceRecords.getJSONObject(index)
+                record.getString("id") to record
+            }
             for ((assetIndex, asset) in orderedAssets.withIndex()) {
                 val role = asset.getString("role")
                 val fileName = asset.getString("file")
@@ -193,14 +198,12 @@ internal class OfflineMapPackageManager(context: Context) {
                     "ملف الخريطة غير موجود داخل الحزمة"
                 }
                 val sourceId = if (role == "vector") "offline-vector-$assetIndex" else "offline-" + role
+                val sourceRecord = sourceById[asset.getString("sourceId")]
+                    ?: throw IllegalArgumentException("مصدر ملف الخريطة غير موجود")
                 val source = JSONObject()
                     .put("type", role)
                     .put("url", "pmtiles://file://" + file.absolutePath)
-                    .put("attribution", manifest.optJSONArray("sources")?.let { sourceArray ->
-                        (0 until sourceArray.length()).mapNotNull { sourceIndex ->
-                            sourceArray.optJSONObject(sourceIndex)?.optString("attribution")
-                        }.filter { it.isNotBlank() }.distinct().joinToString(" • ")
-                    } ?: "")
+                    .put("attribution", sourceRecord.getString("attribution"))
                 if (role == "raster" || role == "raster-dem") source.put("tileSize", 256)
                 if (role == "raster-dem") source.put("encoding", asset.getString("encoding"))
                 sources.put(sourceId, source)
