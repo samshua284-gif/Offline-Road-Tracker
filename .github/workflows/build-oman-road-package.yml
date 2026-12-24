@@ -7,6 +7,7 @@ on:
       - "scripts/build_oman_road_package.py"
       - "scripts/audit_oman_sources.py"
       - "scripts/inspect_oman_assets.py"
+      - "data/sources/global-map-layers.json"
       - "tests/test_build_oman_road_package.py"
       - ".github/workflows/build-oman-road-package.yml"
   workflow_dispatch:
