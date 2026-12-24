@@ -383,7 +383,11 @@ private fun RoadTrackerApp(
                 workInfo.tags.any { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
             }
             .maxByOrNull { workInfo ->
-                maxOf(
+                workInfo.tags.firstNotNullOfOrNull { tag ->
+                    tag.removePrefix(OfflineAssetDownloadWorker.TAG_REQUESTED_AT_PREFIX)
+                        .takeIf { tag.startsWith(OfflineAssetDownloadWorker.TAG_REQUESTED_AT_PREFIX) }
+                        ?.toLongOrNull()
+                } ?: maxOf(
                     workInfo.outputData.getLong(OfflineAssetDownloadWorker.KEY_RESULT_STARTED_AT, 0L),
                     workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_STARTED_AT, 0L)
                 )

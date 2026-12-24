@@ -169,6 +169,7 @@ class OfflineAssetDownloadWorker(
 
         const val TAG_OFFLINE_ASSET_DOWNLOAD = "offline-asset-download"
         const val TAG_LAYER_PREFIX = "offline-layer-"
+        const val TAG_REQUESTED_AT_PREFIX = "offline-requested-at-"
         private const val DOWNLOAD_DIRECTORY = "offline-data"
         private const val MAX_RETRIES = 4
         private val SUPPORTED_PACKAGE_LAYERS = setOf("road", "satellite", "hybrid", "terrain")
@@ -208,9 +209,11 @@ class OfflineAssetDownloadWorker(
                 }
                 .build()
 
+            val requestedAt = System.currentTimeMillis()
             val request = OneTimeWorkRequestBuilder<OfflineAssetDownloadWorker>()
                 .setInputData(input)
                 .addTag(TAG_OFFLINE_ASSET_DOWNLOAD)
+                .addTag(TAG_REQUESTED_AT_PREFIX + requestedAt)
                 .apply { expectedLayerType?.let { addTag(TAG_LAYER_PREFIX + it) } }
                 .setConstraints(
                     Constraints.Builder()
