@@ -140,6 +140,14 @@ class CopernicusDemTileTests(unittest.TestCase):
             self.assertTrue(raw.endswith(b"\n"))
             self.assertEqual(json.loads(raw), {"schemaVersion": 1, "tiles": []})
 
+    def test_manifest_replacement_is_atomic_and_leaves_no_partial_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "source-manifest.json"
+            path.write_text('{"old": true}\\n', encoding="utf-8")
+            write_manifest(path, {"schemaVersion": 1, "tiles": [{"id": "new"}]})
+            self.assertEqual(json.loads(path.read_text("utf-8")), {"schemaVersion": 1, "tiles": [{"id": "new"}]})
+            self.assertFalse(path.with_name(path.name + ".part").exists())
+
     def test_build_rejects_unsafe_download_limits_before_network_access(self):
         for limits in ({"max_tiles": 0, "max_tile_bytes": 1024},
                        {"max_tiles": 1, "max_tile_bytes": 1023}):

@@ -136,7 +136,19 @@ def fetch(url: str, destination: Path, max_bytes: int, retries: int = 3) -> tupl
 
 
 def write_manifest(path: Path, manifest: dict) -> None:
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    """Publish a complete manifest atomically, preserving any previous valid file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".part")
+    payload = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    try:
+        with temporary.open("wb") as output:
+            output.write(payload)
+            output.flush()
+            import os
+            os.fsync(output.fileno())
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def build(args: argparse.Namespace) -> dict:
