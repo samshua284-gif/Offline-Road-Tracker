@@ -373,6 +373,7 @@ private fun RoadTrackerApp(
     var activeOfflineMapPackageId by remember {
         mutableStateOf(appPreferences.getString("active_offline_map_package", null))
     }
+    var mapPackageStatus by remember { mutableStateOf("لم يتم استيراد حزم خرائط PMTiles بعد") }
     LaunchedEffect(offlineDownloadWorkInfos) {
         val completedPackage = offlineDownloadWorkInfos.firstOrNull { workInfo ->
             workInfo.state == WorkInfo.State.SUCCEEDED &&
@@ -385,7 +386,6 @@ private fun RoadTrackerApp(
             mapPackageStatus = "اكتمل التنزيل والتحقق والتثبيت تلقائياً • $layer • $region"
         }
     }
-    var mapPackageStatus by remember { mutableStateOf("لم يتم استيراد حزم خرائط PMTiles بعد") }
     var packageDownloadUrl by remember { mutableStateOf("") }
     var packageDownloadSha256 by remember { mutableStateOf("") }
     var mapPackageImportRunning by remember { mutableStateOf(false) }
