@@ -387,7 +387,7 @@ private fun RoadTrackerApp(
         } else {
             val failedPackage = offlineDownloadWorkInfos.firstOrNull { workInfo ->
                 workInfo.state == WorkInfo.State.FAILED &&
-                    !workInfo.inputData.getString(OfflineAssetDownloadWorker.KEY_EXPECTED_LAYER_TYPE).isNullOrBlank()
+                    workInfo.tags.any { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
             }
             if (failedPackage != null) {
                 val reason = failedPackage.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_ERROR)
@@ -1403,7 +1403,8 @@ private fun RoadTrackerApp(
                     offlineDownloadWorkInfos.forEach { workInfo ->
                         val downloaded = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_BYTES, 0L)
                         val total = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_TOTAL_BYTES, -1L)
-                        val layerType = workInfo.inputData.getString(OfflineAssetDownloadWorker.KEY_EXPECTED_LAYER_TYPE)
+                        val layerType = workInfo.tags.firstOrNull { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
+                            ?.removePrefix(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX)
                         val layerName = when (layerType) {
                             "road" -> "الطرق"
                             "satellite" -> "صور الأقمار الصناعية"

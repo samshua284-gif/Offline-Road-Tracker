@@ -159,6 +159,7 @@ class OfflineAssetDownloadWorker(
         const val KEY_PROGRESS_TOTAL_BYTES = "progress_total_bytes"
 
         const val TAG_OFFLINE_ASSET_DOWNLOAD = "offline-asset-download"
+        const val TAG_LAYER_PREFIX = "offline-layer-"
         private const val DOWNLOAD_DIRECTORY = "offline-data"
         private const val MAX_RETRIES = 4
         private val SUPPORTED_PACKAGE_LAYERS = setOf("road", "satellite", "hybrid", "terrain")
@@ -201,6 +202,7 @@ class OfflineAssetDownloadWorker(
             val request = OneTimeWorkRequestBuilder<OfflineAssetDownloadWorker>()
                 .setInputData(input)
                 .addTag(TAG_OFFLINE_ASSET_DOWNLOAD)
+                .apply { expectedLayerType?.let { addTag(TAG_LAYER_PREFIX + it) } }
                 .setConstraints(
                     Constraints.Builder()
                         .setRequiredNetworkType(NetworkType.CONNECTED)
