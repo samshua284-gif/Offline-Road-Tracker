@@ -340,7 +340,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             "عدد السجلات لا يطابق featureCount في manifest"
         }
         validatePackageProvenance(dataPayload, sourceIds)
-        return importTsv(ByteArrayInputStream(dataPayload))
+        return importTsv(ByteArrayInputStream(dataPayload), sourceIds)
     }
 
     private fun readZipEntryLimited(zip: ZipInputStream, limit: Int): ByteArray {
@@ -409,17 +409,35 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
      * Column 11 retains legacy pipe-separated aliases; optional column 12 stores name/language/type/source/sourceId objects.
      * Arabic names are never generated from English; an optional Arabic field is accepted only
      * when it contains Arabic-script characters.
-     * The entire replacement is transactional: malformed or empty datasets leave
-     * the previously installed index untouched.
+     * Packaged imports replace only records owned by the package's declared sources;
+     * plain TSV imports retain the legacy full-index replacement behavior.
+     * Each import is transactional: malformed or empty datasets leave the previous
+     * records untouched.
      */
-    fun importTsv(input: InputStream): Int {
+    fun importTsv(input: InputStream, replaceSourceIds: Set<String>? = null): Int {
         val db = writableDatabase
         var imported = 0
         db.beginTransaction()
         try {
-            db.delete("places_fts", null, null)
-            db.delete("place_alternate_names", null, null)
-            db.delete("places", null, null)
+            if (replaceSourceIds.isNullOrEmpty()) {
+                db.delete("places_fts", null, null)
+                db.delete("place_alternate_names", null, null)
+                db.delete("places", null, null)
+            } else {
+                val placeholders = replaceSourceIds.joinToString(",") { "?" }
+                val args = replaceSourceIds.toTypedArray()
+                db.delete(
+                    "places_fts",
+                    "docid IN (SELECT id FROM places WHERE source_id IN ($placeholders))",
+                    args
+                )
+                db.delete(
+                    "place_alternate_names",
+                    "place_id IN (SELECT id FROM places WHERE source_id IN ($placeholders))",
+                    args
+                )
+                db.delete("places", "source_id IN ($placeholders)", args)
+            }
             input.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 lines.forEachIndexed { index, rawLine ->
                     // Accept UTF-8 files with or without a BOM and ignore blank/comment rows.
