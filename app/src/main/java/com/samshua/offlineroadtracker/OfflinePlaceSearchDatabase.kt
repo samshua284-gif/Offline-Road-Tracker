@@ -262,22 +262,41 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         return if (isZip) importDatasetPackage(probe) else importTsv(probe)
     }
 
-    private fun importDatasetPackage(input: InputStream): Int {
+    private fun importDatasetPackage(input: InputStream, wrapperDepth: Int = 0): Int {
         var manifestBytes: ByteArray? = null
         var dataBytes: ByteArray? = null
+        var nestedPackageBytes: ByteArray? = null
         ZipInputStream(input).use { zip ->
             val seen = mutableSetOf<String>()
             while (true) {
                 val entry = zip.nextEntry ?: break
-                require(!entry.isDirectory && entry.name in setOf("manifest.json", "places.tsv")) {
+                require(!entry.isDirectory && entry.name in setOf(
+                    "manifest.json", "places.tsv", "oman-places-index.zip"
+                )) {
                     "الحزمة تحتوي ملفاً غير مسموح: ${entry.name}"
                 }
                 require(seen.add(entry.name)) { "ملف مكرر داخل الحزمة: ${entry.name}" }
-                val limit = if (entry.name == "manifest.json") MAX_MANIFEST_BYTES else MAX_DATASET_BYTES
+                val limit = when (entry.name) {
+                    "manifest.json" -> MAX_MANIFEST_BYTES
+                    else -> MAX_DATASET_BYTES
+                }
                 val bytes = readZipEntryLimited(zip, limit)
-                if (entry.name == "manifest.json") manifestBytes = bytes else dataBytes = bytes
+                when (entry.name) {
+                    "manifest.json" -> manifestBytes = bytes
+                    "places.tsv" -> dataBytes = bytes
+                    "oman-places-index.zip" -> {
+                        require(wrapperDepth == 0) { "لا يُسمح بتداخل حزم البحث أكثر من مستوى واحد" }
+                        nestedPackageBytes = bytes
+                    }
+                }
                 zip.closeEntry()
             }
+        }
+        if (nestedPackageBytes != null) {
+            require(manifestBytes == null && dataBytes == null && wrapperDepth == 0) {
+                "غلاف حزمة البحث يجب أن يحتوي ملف ZIP داخلياً واحداً فقط"
+            }
+            return importDatasetPackage(ByteArrayInputStream(nestedPackageBytes), wrapperDepth + 1)
         }
         val manifestPayload = manifestBytes ?: throw IllegalArgumentException("ملف manifest.json مفقود")
         val dataPayload = dataBytes ?: throw IllegalArgumentException("ملف places.tsv مفقود")
