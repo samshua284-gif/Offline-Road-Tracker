@@ -1,29 +1,56 @@
 # Offline Road Tracker
 
-An Android GPS road recorder designed to work offline, with downloadable country maps and multiple map styles.
+An Android GPS trip recorder and offline-map application, built with Kotlin, Jetpack Compose, MapLibre Native, and GitHub Actions.
 
-## Current foundation
+## Implemented application features
 
-- Native Android app using Kotlin and Jetpack Compose.
-- Initial Arabic app shell.
-- Map-layer selector UI: Road, Satellite, Hybrid, and Terrain.
-- Android location permissions declared.
-- GitHub Actions workflow builds a debug APK on pushes to `main`.
+- Arabic-first Android interface with day/night map appearance and configurable travel, distance, speed, and voice settings.
+- GPS trip recording through a foreground service, including elapsed time, distance, current speed, route points, and a locally stored trip history.
+- Saved places with local persistence.
+- Offline place-search database with Arabic and alternate-name fields; search runs against the local database and does not require a network request.
+- Import and local installation of validated PMTiles v3 map packages. The importer checks package metadata, asset roles, file hashes, source attribution, vector/raster tile types, and local glyph files before activating a package. Package replacement uses a staging/backup flow to preserve an existing installation if activation fails.
+- A MapLibre offline-region downloader for the approved OpenFreeMap bright and dark road styles. The current region-download safety limits are 3,000 resources or 50 MB per download.
+- A background asset downloader with HTTPS-only transfers, redirect checks, optional SHA-256 verification, progress reporting, retries, and atomic destination replacement.
 
-## Planned implementation
+## Map data and package pipelines
 
-1. GPS trip recording, speed, distance, and elapsed time.
-2. Local trip storage and trip history.
-3. Offline map engine with downloadable country/region packages.
-4. Road, satellite, hybrid, and terrain layers from sources whose licenses explicitly permit offline downloads and use.
-5. Download manager with progress, pause/resume, storage estimates, and deletion.
-6. GPX/KML import and export.
+### Road
 
-## Offline map data and licensing
+The Oman road-package workflow resolves current HOT Oman road and waterways releases, verifies their PMTiles v3 structure and source metadata, downloads pinned Arabic-capable glyph files, and creates an importable package with release provenance, SHA-256 digests, license information, and attribution.
 
-Offline map packages will be provided only by sources that explicitly permit bulk/offline downloads and redistribution or local use as applicable. The public OpenStreetMap tile servers are not a bulk-download service. Satellite imagery availability depends on a provider and its offline-use license.
+The package contains source-backed road and waterway labels where the published source data includes the required name fields. OSM/HOT coverage is crowdsourced and may be incomplete; it is not an official government map.
 
-## Build
+### Terrain
+
+The Copernicus DEM ingestion script downloads source-authentic GLO-30 or GLO-90 COG tiles intersecting a requested bounding box, verifies TIFF content and SHA-256 digests, and writes a provenance manifest. This is a source-ingestion step, not yet a complete country terrain package or an installed terrain map.
+
+### Satellite and Hybrid
+
+The package format and importer define distinct requirements for Satellite (raster) and Hybrid (raster plus vector). A complete, licensed country-wide imagery production and download pipeline is still required before these layers can be described as ready for offline country use.
+
+## Four distinct map types
+
+The application and package format retain four separate map identities:
+
+| Layer | Required package content |
+|---|---|
+| Road | Vector |
+| Satellite | Raster imagery |
+| Hybrid | Raster imagery plus vector overlays |
+| Terrain | Raster DEM |
+
+Hybrid is a composition of the corresponding imagery and vector releases. It must not duplicate labels or combine unverified releases.
+
+## Data, licensing, and offline-use policy
+
+- Use only data sources whose applicable terms permit the intended download, local storage, and redistribution.
+- Preserve source release, license, attribution, and per-asset SHA-256 provenance.
+- Do not bulk-download public OpenStreetMap tile servers.
+- Do not present missing imagery or elevation as fabricated data, or claim higher native resolution than the source.
+- Keep alternate names searchable without drawing every alias as a duplicate map label.
+- Do not infer line or polygon geometry from a point-only place-name record.
+
+## Build the Android app
 
 Open the repository in Android Studio or run:
 
@@ -31,8 +58,20 @@ Open the repository in Android Studio or run:
 gradle assembleDebug
 ```
 
-The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions also uploads the APK as a workflow artifact.
+The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions builds the APK on pushes to `main` and uploads it as a workflow artifact.
 
-## Status
+## Relevant data workflows
 
-This is the initial project foundation. GPS recording and the offline map engine are not implemented yet.
+- `.github/workflows/build-oman-road-package.yml` — builds and uploads the verified Oman road PMTiles package.
+- `.github/workflows/download-copernicus-dem.yml` — runs the Copernicus DEM source-tile workflow.
+- `.github/workflows/audit-oman-sources.yml` — audits the Oman geographic data sources.
+
+## Remaining work
+
+- Complete country-wide offline package production and automatic download/verification/local installation for all four layers.
+- Complete a licensed Satellite imagery mosaic pipeline and the corresponding Hybrid composition.
+- Complete DEM country coverage, terrain derivatives, and installation as an offline Terrain package.
+- Expand verified offline geographic-name coverage, including mountains, wadis, and other watercourses, while retaining source geometry and one primary map label per feature.
+- Validate the full download, install, map rendering, search, and trip-recording workflow on physical Android devices.
+
+A successful CI build verifies compilation and the configured automated checks; it does not by itself establish physical-device or full offline-map coverage.
