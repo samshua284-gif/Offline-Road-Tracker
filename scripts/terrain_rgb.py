@@ -49,7 +49,10 @@ def decode_terrarium(red: int, green: int, blue: int) -> float:
 
 def _pack_channels(red: int, green: int, blue: int) -> int:
     channels = (red, green, blue)
-    if any(not isinstance(channel, int) or not 0 <= channel <= 255 for channel in channels):
+    if any(
+        not isinstance(channel, int) or isinstance(channel, bool) or not 0 <= channel <= 255
+        for channel in channels
+    ):
         raise ValueError("RGB channels must be integers from 0 through 255")
     return (red << 16) | (green << 8) | blue
 

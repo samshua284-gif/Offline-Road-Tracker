@@ -77,7 +77,8 @@ class TerrainRgbEncodingTests(unittest.TestCase):
                     encode_terrain_rgb_png(rows, encoding)
 
     def test_rejects_invalid_rgb_channels(self):
-        for pixel in ((-1, 0, 0), (0, 256, 0), (0, 0, 1.5)):
+        for pixel in ((-1, 0, 0), (0, 256, 0), (0, 0, 1.5),
+                      (True, 0, 0), (0, False, 0), (0, 0, True)):
             with self.subTest(pixel=pixel):
                 with self.assertRaises(ValueError):
                     decode_mapbox_terrain_rgb(*pixel)
