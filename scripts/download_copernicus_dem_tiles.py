@@ -82,7 +82,15 @@ def split_antimeridian_bbox(
     west, south, east, north = bbox
     if west < east:
         return (bbox,)
-    return ((west, south, 180.0, north), (-180.0, south, east, north))
+    # Exact ±180° endpoints create an empty half; omit it so callers receive
+    # only ordinary, non-zero-width boxes.
+    return tuple(
+        box for box in (
+            (west, south, 180.0, north),
+            (-180.0, south, east, north),
+        )
+        if box[0] < box[2]
+    )
 
 
 def fetch(url: str, destination: Path, max_bytes: int, retries: int = 3) -> tuple[int, str]:

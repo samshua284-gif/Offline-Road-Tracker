@@ -175,6 +175,16 @@ class CopernicusDemTileTests(unittest.TestCase):
         bbox = validate_bbox((58, 20, 60, 25))
         self.assertEqual(split_antimeridian_bbox(bbox), (bbox,))
 
+    def test_antimeridian_split_omits_zero_width_world_edge_halves(self):
+        self.assertEqual(
+            split_antimeridian_bbox(validate_bbox((170, -10, -180, 10))),
+            ((170, -10, 180.0, 10),),
+        )
+        self.assertEqual(
+            split_antimeridian_bbox(validate_bbox((180, -10, -170, 10))),
+            ((-180.0, -10, -170, 10),),
+        )
+
     def test_bbox_validation_rejects_equal_longitudes_or_invalid_latitudes(self):
         for values in ((10, 10, 10, 11), (-181, -10, 10, 10), (10, -91, 20, 10)):
             with self.subTest(values=values), self.assertRaises(ValueError):
