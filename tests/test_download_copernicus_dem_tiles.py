@@ -1,10 +1,14 @@
 import json
+import hashlib
 import tempfile
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+
 from pathlib import Path
 
 from scripts.download_copernicus_dem_tiles import (
-    intersects, parse_tile_list, parse_tile_name, validate_bbox, write_manifest,
+    fetch, intersects, parse_tile_list, parse_tile_name, validate_bbox, write_manifest,
 )
 
 
@@ -43,6 +47,31 @@ class CopernicusDemTileTests(unittest.TestCase):
         tile = parse_tile_name("Copernicus_DSM_COG_10_N23_00_E058_00_DEM", "10")
         self.assertTrue(intersects(tile, (58.5, 23.5, 58.7, 23.8)))
         self.assertFalse(intersects(tile, (59, 23, 60, 24)))
+
+    def test_fetch_retries_transient_http_failure_and_verifies_tiff(self):
+        class Response:
+            status = 200
+            def __init__(self):
+                self.chunks = [b"II*\x00", b""]
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def read(self, _size):
+                return self.chunks.pop(0)
+
+        transient = HTTPError("https://example.test/tile.tif", 503, "temporary", {}, None)
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "tile.tif"
+            with patch("scripts.download_copernicus_dem_tiles.urllib.request.urlopen",
+                       side_effect=[transient, Response()]) as opener, \
+                 patch("scripts.download_copernicus_dem_tiles.time.sleep"):
+                size, digest = fetch("https://example.test/tile.tif", destination, 1024)
+            self.assertEqual(opener.call_count, 2)
+            self.assertEqual(destination.read_bytes(), b"II*\x00")
+            self.assertEqual(size, 4)
+            self.assertEqual(digest, hashlib.sha256(b"II*\x00").hexdigest())
+            self.assertFalse(destination.with_suffix(".tif.part").exists())
 
     def test_manifest_is_valid_json_with_real_trailing_newline(self):
         with tempfile.TemporaryDirectory() as directory:
