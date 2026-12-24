@@ -47,7 +47,7 @@ class GlobalMapLayerCatalogTests(unittest.TestCase):
         hybrid = next(x for x in self.catalog["mapTypes"] if x["id"] == "hybrid")
         self.assertIn("satellite-raster", hybrid["styleProfile"]["drawOrder"])
         self.assertIn("road-lines", hybrid["styleProfile"]["drawOrder"])
-        self.assertIn("reuse the exact imagery and vector dataset releases", " ".join(hybrid["notes"]))
+        self.assertIn("reuse the exact imagery and vector dataset releases", hybrid["styleProfile"]["identity"])
 
     def test_each_asset_requires_traceable_provenance(self):
         required = set(self.catalog["packageRules"]["eachAssetMustInclude"])
