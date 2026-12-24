@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import struct
+import zlib
 import urllib.error
 import urllib.request
 from typing import Any, Callable
@@ -15,6 +16,7 @@ HOT_HOSTS = {"production-raw-data-api.s3.amazonaws.com"}
 USER_AGENT = "OfflineRoadTracker-DataAudit/1.2 (open-source dataset provenance audit)"
 MAX_ASSET_BYTES = 64 * 1024 * 1024
 PMTILES_HEADER_SIZE = 127
+MAX_PMTILES_METADATA_BYTES = 16 * 1024 * 1024
 
 
 def download_asset(url: str, allowed_hosts: set[str] = HOT_HOSTS,
@@ -37,16 +39,32 @@ def download_asset(url: str, allowed_hosts: set[str] = HOT_HOSTS,
 
 def _decompress_metadata(raw: bytes, compression: int) -> bytes:
     if compression == 1:
-        return raw
-    if compression == 2:
-        return gzip.decompress(raw)
-    if compression == 3:
+        result = raw
+    elif compression == 2:
+        decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            result = decoder.decompress(raw, MAX_PMTILES_METADATA_BYTES + 1)
+        except zlib.error as exc:
+            raise ValueError("PMTiles gzip metadata is invalid") from exc
+        if len(result) > MAX_PMTILES_METADATA_BYTES or decoder.unconsumed_tail:
+            raise ValueError("PMTiles metadata exceeds the 16 MiB decompressed safety limit")
+        try:
+            result += decoder.flush(MAX_PMTILES_METADATA_BYTES + 1 - len(result))
+        except zlib.error as exc:
+            raise ValueError("PMTiles gzip metadata is invalid") from exc
+        if not decoder.eof or decoder.unused_data:
+            raise ValueError("PMTiles gzip metadata stream is incomplete or has trailing data")
+    elif compression == 3:
         try:
             import brotli
         except ImportError as exc:
             raise RuntimeError("brotli is required to inspect this PMTiles metadata") from exc
-        return brotli.decompress(raw)
-    raise ValueError(f"Unsupported PMTiles internal compression value: {compression}")
+        result = brotli.decompress(raw)
+    else:
+        raise ValueError(f"Unsupported PMTiles internal compression value: {compression}")
+    if len(result) > MAX_PMTILES_METADATA_BYTES:
+        raise ValueError("PMTiles metadata exceeds the 16 MiB decompressed safety limit")
+    return result
 
 
 def inspect_pmtiles(raw: bytes) -> dict[str, Any]:

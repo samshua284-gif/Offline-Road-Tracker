@@ -12,6 +12,7 @@ from scripts.inspect_oman_assets import (
     inspect_geoparquet,
     inspect_hot_collections,
     inspect_pmtiles,
+    MAX_PMTILES_METADATA_BYTES,
 )
 
 
@@ -54,6 +55,31 @@ class HotAssetInspectionTests(unittest.TestCase):
         struct.pack_into("<Q", header, 32, 100)
         with self.assertRaisesRegex(ValueError, "exceeds downloaded asset"):
             inspect_pmtiles(bytes(header))
+
+    def test_pmtiles_rejects_gzip_metadata_decompression_bomb(self):
+        expanded = b" " * (MAX_PMTILES_METADATA_BYTES + 1)
+        compressed = gzip.compress(expanded)
+        header = bytearray(127)
+        header[:7] = b"PMTiles"
+        header[7] = 3
+        struct.pack_into("<Q", header, 24, 127)
+        struct.pack_into("<Q", header, 32, len(compressed))
+        header[97] = 2
+        header[99] = 1
+        with self.assertRaisesRegex(ValueError, "16 MiB"):
+            inspect_pmtiles(bytes(header) + compressed)
+
+    def test_pmtiles_rejects_truncated_gzip_metadata(self):
+        compressed = gzip.compress(b'{"vector_layers": []}')[:-4]
+        header = bytearray(127)
+        header[:7] = b"PMTiles"
+        header[7] = 3
+        struct.pack_into("<Q", header, 24, 127)
+        struct.pack_into("<Q", header, 32, len(compressed))
+        header[97] = 2
+        header[99] = 1
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            inspect_pmtiles(bytes(header) + compressed)
 
     def test_geoparquet_reports_schema_and_geometry_metadata(self):
         geo = {
