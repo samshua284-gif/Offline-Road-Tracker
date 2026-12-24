@@ -48,7 +48,7 @@ class TerrainRgbEncodingTests(unittest.TestCase):
 
     def test_terrain_png_preserves_rgb_samples_losslessly(self):
         png = encode_terrain_rgb_png([[0.0, 12.5], [-4.25, 8848.0]], "terrarium")
-        self.assertTrue(png.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         offset = 8
         image_data = b""
         while offset < len(png):
