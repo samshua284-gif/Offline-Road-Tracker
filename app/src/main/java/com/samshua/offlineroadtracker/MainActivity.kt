@@ -15,6 +15,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -121,8 +124,73 @@ class MainActivity : ComponentActivity() {
     private var arabicTts: TextToSpeech? = null
     private var ttsReady by mutableStateOf(false)
 
+    private fun installStartupCrashCapture() {
+        val reportFile = java.io.File(filesDir, "startup-crash-report.txt")
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            val trace = java.io.StringWriter()
+            error.printStackTrace(java.io.PrintWriter(trace))
+            runCatching {
+                reportFile.writeText(
+                    "Offline Road Tracker startup crash\\n" +
+                        "Android: ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\\n" +
+                        "Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\\n" +
+                        "Thread: ${thread.name}\\n\\n" + trace.toString(),
+                    Charsets.UTF_8
+                )
+            }
+            if (previousHandler != null) {
+                previousHandler.uncaughtException(thread, error)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+                kotlin.system.exitProcess(10)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installStartupCrashCapture()
+        val crashReportFile = java.io.File(filesDir, "startup-crash-report.txt")
+        val previousCrashReport = runCatching {
+            crashReportFile.takeIf { it.isFile }?.readText(Charsets.UTF_8)
+        }.getOrNull()
+        if (!previousCrashReport.isNullOrBlank()) {
+            setContent {
+                MaterialTheme {
+                    Surface(Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("تم رصد توقف في التشغيل السابق")
+                            Text("انسخ التقرير وأرسله لي لتحديد سبب الإغلاق بدقة:")
+                            SelectionContainer {
+                                Text(previousCrashReport)
+                            }
+                            Button(onClick = {
+                                val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                    as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(
+                                    android.content.ClipData.newPlainText(
+                                        "Startup crash report", previousCrashReport
+                                    )
+                                )
+                            }) {
+                                Text("نسخ تقرير الخطأ")
+                            }
+                            OutlinedButton(onClick = {
+                                crashReportFile.delete()
+                                recreate()
+                            }) {
+                                Text("إعادة محاولة تشغيل التطبيق")
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
         val mapRequestDispatcher = Dispatcher().apply {
             maxRequests = 4
