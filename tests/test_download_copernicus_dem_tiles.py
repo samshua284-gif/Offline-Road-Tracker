@@ -39,7 +39,7 @@ class CopernicusDemTileTests(unittest.TestCase):
             path = Path(directory) / "source-manifest.json"
             write_manifest(path, {"schemaVersion": 1, "tiles": []})
             raw = path.read_bytes()
-            self.assertTrue(raw.endswith(b"\\n"))
+            self.assertTrue(raw.endswith(b"\n"))
             self.assertEqual(json.loads(raw), {"schemaVersion": 1, "tiles": []})
 
     def test_bbox_validation_rejects_reversed_or_out_of_range(self):

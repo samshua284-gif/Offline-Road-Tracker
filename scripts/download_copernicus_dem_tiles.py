@@ -97,7 +97,7 @@ def fetch(url: str, destination: Path, max_bytes: int) -> tuple[int, str]:
 
 
 def write_manifest(path: Path, manifest: dict) -> None:
-    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def build(args: argparse.Namespace) -> dict:
