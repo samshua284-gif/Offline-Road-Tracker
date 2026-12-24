@@ -1323,13 +1323,17 @@ private fun RoadTrackerApp(
                                 offlineMapStatus = "جارٍ تجهيز تنزيل النطاق الظاهر..."
                                 offlineMapProgress = 0f
                                 offlineMapRunning = true
+                                // Use a valid integer zoom interval within the supported offline range.
+                                // Clamping the start level to 13 guarantees the end level is never below it.
+                                val offlineMinZoom = kotlin.math.floor(zoom).coerceIn(10.0, 13.0)
+                                val offlineMaxZoom = offlineMinZoom + 1.0
                                 offlineMapDownloader.download(
                                     name = "",
                                     layerType = "road",
                                     styleUrl = styleUrl,
                                     bounds = bounds,
-                                    minZoom = zoom,
-                                    maxZoom = (zoom + 1.0).coerceAtMost(14.0),
+                                    minZoom = offlineMinZoom,
+                                    maxZoom = offlineMaxZoom,
                                     onProgress = { completed, required, completedBytes, complete ->
                                         offlineMapProgress = if (required > 0L) {
                                             (completed.toFloat() / required).coerceIn(0f, 1f)
