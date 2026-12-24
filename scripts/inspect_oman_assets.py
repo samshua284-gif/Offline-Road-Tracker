@@ -88,13 +88,25 @@ def inspect_pmtiles(raw: bytes) -> dict[str, Any]:
     if not isinstance(layers, list):
         raise ValueError("PMTiles vector_layers metadata must be an array")
     vector_layers = []
-    for layer in layers:
-        if not isinstance(layer, dict) or not isinstance(layer.get("id"), str):
-            continue
+    seen_layer_ids = set()
+    for index, layer in enumerate(layers):
+        if not isinstance(layer, dict) or not isinstance(layer.get("id"), str) or not layer["id"].strip():
+            raise ValueError(f"PMTiles vector layer {index} has no valid id")
+        if layer["id"] in seen_layer_ids:
+            raise ValueError("PMTiles metadata contains duplicate vector layer id")
+        seen_layer_ids.add(layer["id"])
         fields = layer.get("fields", {})
+        if not isinstance(fields, dict) or any(not isinstance(key, str) for key in fields):
+            raise ValueError("PMTiles vector layer fields must be an object with string keys")
+        for zoom_key in ("minzoom", "maxzoom"):
+            zoom = layer.get(zoom_key)
+            if zoom is not None and (isinstance(zoom, bool) or not isinstance(zoom, (int, float)) or not 0 <= zoom <= 30):
+                raise ValueError(f"PMTiles vector layer has invalid {zoom_key}")
+        if layer.get("minzoom") is not None and layer.get("maxzoom") is not None and layer["minzoom"] > layer["maxzoom"]:
+            raise ValueError("PMTiles vector layer minzoom exceeds maxzoom")
         vector_layers.append({
             "id": layer["id"],
-            "fields": sorted(fields.keys()) if isinstance(fields, dict) else [],
+            "fields": sorted(fields.keys()),
             "minzoom": layer.get("minzoom"),
             "maxzoom": layer.get("maxzoom"),
             "description": layer.get("description"),

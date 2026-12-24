@@ -45,6 +45,28 @@ class HotAssetInspectionTests(unittest.TestCase):
         self.assertEqual(result["vectorLayers"][0]["id"], "waterway")
         self.assertEqual(result["vectorLayers"][0]["fields"], ["name", "name:ar"])
 
+    def test_pmtiles_rejects_duplicate_or_malformed_vector_layer_metadata(self):
+        cases = [
+            [{"id": "roads", "fields": {}}, {"id": "roads", "fields": {}}],
+            [{"id": "", "fields": {}}],
+            [{"id": "roads", "fields": []}],
+            [{"id": "roads", "fields": {}, "minzoom": 12, "maxzoom": 4}],
+            [{"id": "roads", "fields": {}, "minzoom": True}],
+            [{"id": "roads", "fields": {}, "maxzoom": 31}],
+        ]
+        for layers in cases:
+            with self.subTest(layers=layers):
+                metadata = gzip.compress(json.dumps({"vector_layers": layers}).encode())
+                header = bytearray(127)
+                header[:7] = b"PMTiles"
+                header[7] = 3
+                struct.pack_into("<Q", header, 24, 127)
+                struct.pack_into("<Q", header, 32, len(metadata))
+                header[97] = 2
+                header[99] = 1
+                with self.assertRaises(ValueError):
+                    inspect_pmtiles(bytes(header) + metadata)
+
     def test_pmtiles_rejects_bad_header_and_out_of_range_metadata(self):
         with self.assertRaisesRegex(ValueError, "version 3"):
             inspect_pmtiles(b"not pmtiles" + bytes(120))
