@@ -328,10 +328,22 @@ private fun RoadTrackerApp(
     var placeBeingEdited by remember { mutableStateOf<SavedPlace?>(null) }
     var showPlaceNameDialog by remember { mutableStateOf(false) }
     var searchStatus by remember { mutableStateOf("") }
+    LaunchedEffect(searchStatus) {
+        if (searchStatus.isNotBlank()) {
+            delay(3500)
+            searchStatus = ""
+        }
+    }
+    LaunchedEffect(placeImportStatus) {
+        if (!placeImportRunning && placeImportStatus.isNotBlank()) {
+            delay(4000)
+            placeImportStatus = ""
+        }
+    }
     var offlineSearchResults by remember { mutableStateOf<List<OfflinePlaceResult>>(emptyList()) }
     var searchMarker by remember { mutableStateOf<Marker?>(null) }
     val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
-    var placeImportStatus by remember { mutableStateOf("قاعدة الأماكن المحلية جاهزة للاستيراد") }
+    var placeImportStatus by remember { mutableStateOf("") }
     var placeImportRunning by remember { mutableStateOf(false) }
     val offlineMapPackageManager = remember(context) { OfflineMapPackageManager(context) }
     var installedMapPackages by remember { mutableStateOf(offlineMapPackageManager.listInstalled()) }
@@ -783,20 +795,22 @@ private fun RoadTrackerApp(
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            enabled = !placeImportRunning,
-                            onClick = { placeDatasetPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "text/*", "text/tab-separated-values", "application/octet-stream")) }
-                        ) { Text(if (placeImportRunning) "جارٍ الاستيراد..." else "استيراد بيانات الأماكن") }
-                        Text(
-                            placeImportStatus,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
+                    if (placeImportRunning || placeImportStatus.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                enabled = !placeImportRunning,
+                                onClick = { placeDatasetPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "text/*", "text/tab-separated-values", "application/octet-stream")) }
+                            ) { Text(if (placeImportRunning) "جارٍ الاستيراد..." else "استيراد بيانات الأماكن") }
+                            Text(
+                                placeImportStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start)) {
                         OutlinedButton(onClick = { savedPlaceFilter = ""; showSavedPlaces = true }) {
@@ -827,7 +841,7 @@ private fun RoadTrackerApp(
                             Icon(
                                 Icons.Default.MyLocation,
                                 contentDescription = "موقعي",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text("موقعي")
