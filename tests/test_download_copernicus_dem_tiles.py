@@ -8,7 +8,8 @@ from urllib.error import HTTPError
 from pathlib import Path
 
 from scripts.download_copernicus_dem_tiles import (
-    build, fetch, intersects, parse_tile_list, parse_tile_name, validate_bbox, write_manifest,
+    build, fetch, intersects, parse_tile_list, parse_tile_name, split_antimeridian_bbox,
+    validate_bbox, write_manifest,
 )
 
 
@@ -155,11 +156,52 @@ class CopernicusDemTileTests(unittest.TestCase):
                         build(args)
                 opener.assert_not_called()
 
-    def test_bbox_validation_rejects_reversed_or_out_of_range(self):
-        with self.assertRaises(ValueError):
-            validate_bbox((10, 10, 9, 11))
-        with self.assertRaises(ValueError):
-            validate_bbox((-181, -10, 10, 10))
+    def test_bbox_validation_accepts_antimeridian_crossing(self):
+        bbox = validate_bbox((170, -10, -170, 10))
+        self.assertEqual(
+            split_antimeridian_bbox(bbox),
+            ((170, -10, 180.0, 10), (-180.0, -10, -170, 10)),
+        )
+
+    def test_bbox_validation_keeps_ordinary_bbox_as_one_box(self):
+        bbox = validate_bbox((58, 20, 60, 25))
+        self.assertEqual(split_antimeridian_bbox(bbox), (bbox,))
+
+    def test_bbox_validation_rejects_equal_longitudes_or_invalid_latitudes(self):
+        for values in ((10, 10, 10, 11), (-181, -10, 10, 10), (10, -91, 20, 10)):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                validate_bbox(values)
+
+    def test_build_selects_tiles_on_both_sides_of_antimeridian_once(self):
+        class ListingResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def read(self, _size):
+                return (
+                    b"Copernicus_DSM_COG_10_N00_00_E179_00_DEM\\n"
+                    b"Copernicus_DSM_COG_10_N00_00_W180_00_DEM\\n"
+                )
+
+        with tempfile.TemporaryDirectory() as directory:
+            args = type("Args", (), {
+                "resolution": "glo30",
+                "bbox": (179.5, 0.1, -179.5, 0.9),
+                "output": directory,
+                "max_tiles": 8,
+                "max_tile_bytes": 1024 * 1024,
+            })()
+            with patch("scripts.download_copernicus_dem_tiles.urllib.request.urlopen", return_value=ListingResponse()):
+                with patch("scripts.download_copernicus_dem_tiles.fetch",
+                           return_value=(4, hashlib.sha256(b"tile").hexdigest())) as download:
+                    manifest = build(args)
+
+            self.assertEqual(download.call_count, 2)
+            self.assertEqual(manifest["tileCount"], 2)
+            self.assertEqual(manifest["requestedBboxesWsen"], [
+                [179.5, 0.1, 180.0, 0.9], [-180.0, 0.1, -179.5, 0.9]
+            ])
 
 
 if __name__ == "__main__":

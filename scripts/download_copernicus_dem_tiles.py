@@ -69,9 +69,20 @@ def parse_tile_list(text: str, resolution: str) -> list[dict]:
 
 def validate_bbox(values: Iterable[float]) -> tuple[float, float, float, float]:
     west, south, east, north = tuple(values)
-    if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
-        raise ValueError("bbox must be ordered W,S,E,N within geographic limits")
+    if not (-180 <= west <= 180 and -180 <= east <= 180 and west != east
+            and -90 <= south < north <= 90):
+        raise ValueError("bbox must be valid W,S,E,N coordinates; west may exceed east only across the antimeridian")
     return west, south, east, north
+
+
+def split_antimeridian_bbox(
+    bbox: tuple[float, float, float, float],
+) -> tuple[tuple[float, float, float, float], ...]:
+    """Split an antimeridian-crossing bbox into ordinary west-to-east boxes."""
+    west, south, east, north = bbox
+    if west < east:
+        return (bbox,)
+    return ((west, south, 180.0, north), (-180.0, south, east, north))
 
 
 def fetch(url: str, destination: Path, max_bytes: int, retries: int = 3) -> tuple[int, str]:
@@ -141,7 +152,11 @@ def build(args: argparse.Namespace) -> dict:
     if len(listing) > 32 * 1024 * 1024:
         raise ValueError("Copernicus tile index exceeds the 32 MiB safety limit")
     available = parse_tile_list(listing.decode("utf-8-sig"), resolution)
-    selected = [tile for tile in available if intersects(tile, bbox)]
+    requested_boxes = split_antimeridian_bbox(bbox)
+    selected = [
+        tile for tile in available
+        if any(intersects(tile, box) for box in requested_boxes)
+    ]
     if not selected:
         raise ValueError("No published Copernicus DEM tiles intersect the requested bbox")
     if len(selected) > args.max_tiles:
@@ -163,6 +178,7 @@ def build(args: argparse.Namespace) -> dict:
         "datasetRelease": "Copernicus DEM 2021 public AWS distribution",
         "layerType": "terrain-source-ingest",
         "requestedBboxWsen": list(bbox),
+        "requestedBboxesWsen": [list(box) for box in requested_boxes],
         "coverageAssessment": "source_tiles_intersecting_bbox_only",
         "countryBoundaryApplied": False,
         "nativeResolutionMetres": 30 if args.resolution == "glo30" else 90,
