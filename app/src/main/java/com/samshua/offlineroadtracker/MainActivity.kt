@@ -730,7 +730,8 @@ private fun RoadTrackerApp(
                     OutlinedTextField(
                         value = searchText,
                         onValueChange = { searchText = it },
-                        modifier = Modifier.fillMaxWidth(),
+                        // Keep the search field clear of the map's top-right compass control.
+                        modifier = Modifier.fillMaxWidth(0.76f).align(Alignment.CenterHorizontally),
                         singleLine = true,
                         placeholder = { Text("بحث محلي: اسم مكان أو إحداثيات 23.5880, 58.3829") },
                         trailingIcon = {
