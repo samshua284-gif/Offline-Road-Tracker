@@ -1,0 +1,53 @@
+name: Download Copernicus DEM source tiles
+
+on:
+  workflow_dispatch:
+    inputs:
+      resolution:
+        description: DEM source resolution
+        required: true
+        type: choice
+        options: [glo30, glo90]
+        default: glo30
+      west:
+        description: Western longitude
+        required: true
+        type: string
+      south:
+        description: Southern latitude
+        required: true
+        type: string
+      east:
+        description: Eastern longitude
+        required: true
+        type: string
+      north:
+        description: Northern latitude
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  download-dem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download original Copernicus COG tiles
+        run: |
+          python scripts/download_copernicus_dem_tiles.py \\
+            --resolution "${{ inputs.resolution }}" \\
+            --bbox "${{ inputs.west }}" "${{ inputs.south }}" "${{ inputs.east }}" "${{ inputs.north }}" \\
+            --output artifacts/copernicus-dem
+      - name: Upload source COGs and provenance manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: Copernicus-DEM-${{ inputs.resolution }}-source-tiles
+          path: artifacts/copernicus-dem/
+          if-no-files-found: error
+          retention-days: 14

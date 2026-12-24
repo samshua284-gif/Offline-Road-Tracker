@@ -1,0 +1,42 @@
+import unittest
+
+from scripts.download_copernicus_dem_tiles import (
+    intersects, parse_tile_list, parse_tile_name, validate_bbox,
+)
+
+
+class CopernicusDemTileTests(unittest.TestCase):
+    def test_parses_northern_eastern_tile(self):
+        tile = parse_tile_name("Copernicus_DSM_COG_10_N23_00_E058_00_DEM", "10")
+        self.assertEqual((tile["south"], tile["north"], tile["west"], tile["east"]), (23, 24, 58, 59))
+
+    def test_parses_southern_western_tile(self):
+        tile = parse_tile_name("Copernicus_DSM_COG_30_S24_00_W058_00_DEM", "30")
+        self.assertEqual((tile["south"], tile["north"], tile["west"], tile["east"]), (-24, -23, -58, -57))
+
+    def test_rejects_wrong_resolution(self):
+        self.assertIsNone(parse_tile_name("Copernicus_DSM_COG_30_N23_00_E058_00_DEM", "10"))
+
+    def test_tile_list_is_deduplicated_and_sorted(self):
+        text = "\\n".join([
+            "Copernicus_DSM_COG_10_N24_00_E058_00_DEM",
+            "Copernicus_DSM_COG_10_N23_00_E058_00_DEM",
+            "Copernicus_DSM_COG_10_N24_00_E058_00_DEM",
+        ])
+        tiles = parse_tile_list(text, "10")
+        self.assertEqual([item["south"] for item in tiles], [23, 24])
+
+    def test_bbox_intersection_uses_actual_tile_bounds(self):
+        tile = parse_tile_name("Copernicus_DSM_COG_10_N23_00_E058_00_DEM", "10")
+        self.assertTrue(intersects(tile, (58.5, 23.5, 58.7, 23.8)))
+        self.assertFalse(intersects(tile, (59, 23, 60, 24)))
+
+    def test_bbox_validation_rejects_reversed_or_out_of_range(self):
+        with self.assertRaises(ValueError):
+            validate_bbox((10, 10, 9, 11))
+        with self.assertRaises(ValueError):
+            validate_bbox((-181, -10, 10, 10))
+
+
+if __name__ == "__main__":
+    unittest.main()
