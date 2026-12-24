@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "scripts/build_oman_places_dataset.py"
+      - "scripts/country_boundary.py"
       - "scripts/audit_oman_sources.py"
       - "scripts/inspect_oman_assets.py"
       - "tests/test_build_oman_places_dataset.py"
