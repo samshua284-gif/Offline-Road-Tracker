@@ -43,8 +43,9 @@ internal class OfflineMapPackageManager(context: Context) {
                 val entries = archive.entries()
                 if (entries.hasMoreElements()) {
                     val first = entries.nextElement()
-                    if (first.name == "oman-road-package.zip" &&
-                        !first.isDirectory && !entries.hasMoreElements()) {
+                    if (!first.isDirectory &&
+                        first.name.substringAfterLast('/').endsWith(".zip", ignoreCase = true) &&
+                        !entries.hasMoreElements()) {
                         val extracted = File(root, ".nested-" + UUID.randomUUID() + ".zip")
                         archive.getInputStream(first).use { copyBounded(it, extracted, MAX_PACKAGE) }
                         nested = extracted
