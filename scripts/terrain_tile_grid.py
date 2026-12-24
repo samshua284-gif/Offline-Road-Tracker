@@ -1,11 +1,12 @@
 """Web-Mercator tile math for deterministic raster-DEM pyramid generation.
 
-This module only calculates tile coordinates and bounds. It does not fetch,
+This module calculates tile coordinates and bounds only. It does not fetch,
 clip, resample, or publish elevation data.
 """
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 
 WEB_MERCATOR_MAX_LAT = 85.0511287798066
 
@@ -42,10 +43,10 @@ def lon_lat_to_tile(lon: float, lat: float, zoom: int) -> tuple[int, int]:
 
     count = 1 << zoom
     x_float, y_float = _tile_xy_float(lon, lat, zoom)
-    # The outer east/south world edges belong to the final tile.
-    x = min(count - 1, max(0, int(math.floor(x_float))))
-    y = min(count - 1, max(0, int(math.floor(y_float))))
-    return x, y
+    return (
+        min(count - 1, max(0, int(math.floor(x_float)))),
+        min(count - 1, max(0, int(math.floor(y_float)))),
+    )
 
 
 def tile_bounds(x: int, y: int, zoom: int) -> tuple[float, float, float, float]:
@@ -99,12 +100,33 @@ def bbox_to_tile_range(
     )
 
 
+def iter_xyz_tiles_for_bbox(
+    west: float,
+    south: float,
+    east: float,
+    north: float,
+    zoom: int,
+    *,
+    max_tiles: int = 100_000,
+) -> Iterator[tuple[int, int, int]]:
+    """Yield bounded (z, x, y) tile coordinates in deterministic row-major order."""
+    if not isinstance(max_tiles, int) or isinstance(max_tiles, bool) or max_tiles < 1:
+        raise ValueError("max_tiles must be a positive integer")
+    min_x, min_y, max_x, max_y = bbox_to_tile_range(west, south, east, north, zoom)
+    tile_count = (max_x - min_x + 1) * (max_y - min_y + 1)
+    if tile_count > max_tiles:
+        raise ValueError(f"tile request contains {tile_count} tiles; limit is {max_tiles}")
+    for y in range(min_y, max_y + 1):
+        for x in range(min_x, max_x + 1):
+            yield zoom, x, y
+
+
 def tile_pixel_center_lon_lat(
     x: int, y: int, zoom: int, column: int, row: int, tile_size: int = 256
 ) -> tuple[float, float]:
     """Return the EPSG:4326 center coordinate of a pixel in an XYZ tile."""
     zoom = _validate_zoom(zoom)
-    tile_bounds(x, y, zoom)  # validates tile coordinates
+    tile_bounds(x, y, zoom)
     if not isinstance(tile_size, int) or isinstance(tile_size, bool) or tile_size < 1:
         raise ValueError("tile_size must be a positive integer")
     if (not isinstance(column, int) or isinstance(column, bool)
