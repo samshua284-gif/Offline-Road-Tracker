@@ -52,3 +52,53 @@ def _pack_channels(red: int, green: int, blue: int) -> int:
     if any(not isinstance(channel, int) or not 0 <= channel <= 255 for channel in channels):
         raise ValueError("RGB channels must be integers from 0 through 255")
     return (red << 16) | (green << 8) | blue
+
+def encode_terrain_rgb_png(rows, encoding: str = "terrarium") -> bytes:
+    """Encode a rectangular elevation grid as a lossless 8-bit RGB PNG tile.
+
+    Rows are consumed once. PNG filter type 0 is used deliberately so each
+    encoded RGB sample is preserved byte-for-byte by PNG decoding.
+    """
+    import struct
+    import zlib
+
+    encoders = {
+        "terrarium": encode_terrarium,
+        "mapbox": encode_mapbox_terrain_rgb,
+    }
+    try:
+        encoder = encoders[encoding]
+    except KeyError as error:
+        raise ValueError("encoding must be 'terrarium' or 'mapbox'") from error
+
+    packed_rows = []
+    width = None
+    for row in rows:
+        values = list(row)
+        if not values:
+            raise ValueError("elevation rows must not be empty")
+        if width is None:
+            width = len(values)
+        elif len(values) != width:
+            raise ValueError("elevation grid must be rectangular")
+        scanline = bytearray([0])
+        for value in values:
+            scanline.extend(encoder(value))
+        packed_rows.append(bytes(scanline))
+    if not packed_rows or width is None:
+        raise ValueError("elevation grid must contain at least one row")
+    height = len(packed_rows)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    raw = b"".join(packed_rows)
+    return (
+        b"\\x89PNG\\r\\n\\x1a\\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(raw, level=9))
+        + chunk(b"IEND", b"")
+    )
+

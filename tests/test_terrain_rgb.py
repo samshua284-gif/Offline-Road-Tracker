@@ -1,4 +1,6 @@
 import math
+import struct
+import zlib
 import unittest
 
 from scripts.terrain_rgb import (
@@ -6,6 +8,7 @@ from scripts.terrain_rgb import (
     decode_terrarium,
     encode_mapbox_terrain_rgb,
     encode_terrarium,
+    encode_terrain_rgb_png,
 )
 
 
@@ -41,6 +44,37 @@ class TerrainRgbEncodingTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     encode_terrarium(value)
+
+
+    def test_terrain_png_preserves_rgb_samples_losslessly(self):
+        png = encode_terrain_rgb_png([[0.0, 12.5], [-4.25, 8848.0]], "terrarium")
+        self.assertTrue(png.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+        offset = 8
+        image_data = b""
+        while offset < len(png):
+            length = struct.unpack(">I", png[offset:offset + 4])[0]
+            kind = png[offset + 4:offset + 8]
+            payload = png[offset + 8:offset + 8 + length]
+            crc = struct.unpack(">I", png[offset + 8 + length:offset + 12 + length])[0]
+            self.assertEqual(crc, zlib.crc32(kind + payload) & 0xFFFFFFFF)
+            if kind == b"IHDR":
+                self.assertEqual(struct.unpack(">IIBBBBB", payload), (2, 2, 8, 2, 0, 0, 0))
+            if kind == b"IDAT":
+                image_data += payload
+            offset += 12 + length
+            if kind == b"IEND":
+                break
+        raw = zlib.decompress(image_data)
+        expected = bytes([0, *encode_terrarium(0.0), *encode_terrarium(12.5),
+                          0, *encode_terrarium(-4.25), *encode_terrarium(8848.0)])
+        self.assertEqual(raw, expected)
+
+    def test_terrain_png_rejects_invalid_grids_and_encoding(self):
+        for rows, encoding in (([], "terrarium"), ([[1], [2, 3]], "terrarium"),
+                               ([[1]], "unknown"), ([[]], "terrarium")):
+            with self.subTest(rows=rows, encoding=encoding):
+                with self.assertRaises(ValueError):
+                    encode_terrain_rgb_png(rows, encoding)
 
     def test_rejects_invalid_rgb_channels(self):
         for pixel in ((-1, 0, 0), (0, 256, 0), (0, 0, 1.5)):
