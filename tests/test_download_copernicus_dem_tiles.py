@@ -139,6 +139,22 @@ class CopernicusDemTileTests(unittest.TestCase):
             self.assertTrue(raw.endswith(b"\n"))
             self.assertEqual(json.loads(raw), {"schemaVersion": 1, "tiles": []})
 
+    def test_build_rejects_unsafe_download_limits_before_network_access(self):
+        for limits in ({"max_tiles": 0, "max_tile_bytes": 1024},
+                       {"max_tiles": 1, "max_tile_bytes": 1023}):
+            with self.subTest(limits=limits):
+                args = type("Args", (), {
+                    "resolution": "glo30",
+                    "bbox": (58.2, 23.2, 58.8, 23.8),
+                    "output": "unused",
+                    "max_tiles": limits["max_tiles"],
+                    "max_tile_bytes": limits["max_tile_bytes"],
+                })()
+                with patch("scripts.download_copernicus_dem_tiles.urllib.request.urlopen") as opener:
+                    with self.assertRaises(ValueError):
+                        build(args)
+                opener.assert_not_called()
+
     def test_bbox_validation_rejects_reversed_or_out_of_range(self):
         with self.assertRaises(ValueError):
             validate_bbox((10, 10, 9, 11))

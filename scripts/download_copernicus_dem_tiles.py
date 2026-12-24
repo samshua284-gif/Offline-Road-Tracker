@@ -132,6 +132,10 @@ def build(args: argparse.Namespace) -> dict:
     resolution = "10" if args.resolution == "glo30" else "30"
     base, _ = BASES[args.resolution]
     bbox = validate_bbox(args.bbox)
+    if args.max_tiles < 1:
+        raise ValueError("max_tiles must be at least one")
+    if args.max_tile_bytes < 1024:
+        raise ValueError("max_tile_bytes must be at least 1024")
     with urllib.request.urlopen(base + "/tileList.txt", timeout=60) as response:
         listing = response.read(32 * 1024 * 1024 + 1)
     if len(listing) > 32 * 1024 * 1024:
