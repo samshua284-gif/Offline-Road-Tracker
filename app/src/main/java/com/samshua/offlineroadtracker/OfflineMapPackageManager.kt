@@ -83,7 +83,11 @@ internal class OfflineMapPackageManager(context: Context) {
                         total += copyBounded(zip, File(staging, entry.name.substringAfter('/')), MAX_ASSET)
                         require(total <= MAX_PACKAGE) { "الحزمة تتجاوز الحجم الإجمالي المسموح" }
                     } else if (entry.name.matches(Regex("glyphs/[A-Za-z0-9._ -]{1,100}/[0-9]{1,6}-[0-9]{1,6}\\.pbf"))) {
-                        val glyphFile = File(staging, entry.name)
+                        val glyphRoot = File(staging, "glyphs").canonicalFile
+                        val glyphFile = File(staging, entry.name).canonicalFile
+                        require(glyphFile.path.startsWith(glyphRoot.path + File.separator)) {
+                            "مسار ملف الخطوط خارج مجلد Glyphs"
+                        }
                         require(glyphFile.parentFile?.mkdirs() == true || glyphFile.parentFile?.isDirectory == true) {
                             "تعذر إنشاء مجلد ملفات الخطوط"
                         }
