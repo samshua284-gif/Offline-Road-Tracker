@@ -837,14 +837,15 @@ private fun RoadTrackerApp(
                                     Manifest.permission.ACCESS_COARSE_LOCATION
                                 )
                             )
-                        }) {
+                        },
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
                             Icon(
                                 Icons.Default.MyLocation,
                                 contentDescription = "موقعي",
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(22.dp)
                             )
-                            Spacer(Modifier.width(4.dp))
-                            Text("موقعي")
                         }
                     }
                     selectedMapCoordinate?.let { coordinate ->
