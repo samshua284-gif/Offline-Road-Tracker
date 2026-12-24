@@ -8,7 +8,7 @@ from urllib.error import HTTPError
 from pathlib import Path
 
 from scripts.download_copernicus_dem_tiles import (
-    fetch, intersects, parse_tile_list, parse_tile_name, validate_bbox, write_manifest,
+    build, fetch, intersects, parse_tile_list, parse_tile_name, validate_bbox, write_manifest,
 )
 
 
@@ -98,6 +98,39 @@ class CopernicusDemTileTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(), b"II*\x00")
             self.assertEqual(digest, hashlib.sha256(b"II*\x00").hexdigest())
             self.assertFalse(destination.with_suffix(".tif.part").exists())
+
+    def test_build_records_source_only_coverage_and_dsm_provenance(self):
+        class ListingResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def read(self, _size):
+                return b"Copernicus_DSM_COG_10_N23_00_E058_00_DEM\\n"
+
+        with tempfile.TemporaryDirectory() as directory:
+            args = type("Args", (), {
+                "resolution": "glo30",
+                "bbox": (58.2, 23.2, 58.8, 23.8),
+                "output": directory,
+                "max_tiles": 8,
+                "max_tile_bytes": 1024 * 1024,
+            })()
+            with patch("scripts.download_copernicus_dem_tiles.urllib.request.urlopen",
+                       return_value=ListingResponse()), \\
+                 patch("scripts.download_copernicus_dem_tiles.fetch",
+                       return_value=(4, hashlib.sha256(b"tile").hexdigest())) as download:
+                manifest = build(args)
+
+            self.assertEqual(download.call_count, 1)
+            self.assertEqual(manifest["tileCount"], 1)
+            self.assertEqual(manifest["nativeResolutionMetres"], 30)
+            self.assertEqual(manifest["elevationModelType"], "DSM")
+            self.assertEqual(manifest["verticalUnits"], "metres")
+            self.assertFalse(manifest["countryBoundaryApplied"])
+            self.assertEqual(manifest["coverageAssessment"], "source_tiles_intersecting_bbox_only")
+            saved = json.loads((Path(directory) / "source-manifest.json").read_text("utf-8"))
+            self.assertEqual(saved, manifest)
 
     def test_manifest_is_valid_json_with_real_trailing_newline(self):
         with tempfile.TemporaryDirectory() as directory:
