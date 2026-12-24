@@ -16,6 +16,21 @@ def _validate_zoom(zoom: int) -> int:
     return zoom
 
 
+def _snap_tile_edge(value: float) -> float:
+    """Remove inverse-projection noise when a coordinate lies on a tile edge."""
+    nearest = round(value)
+    return float(nearest) if math.isclose(value, nearest, rel_tol=0.0, abs_tol=1e-10) else value
+
+
+def _tile_xy_float(lon: float, lat: float, zoom: int) -> tuple[float, float]:
+    count = 1 << zoom
+    clipped_lat = min(WEB_MERCATOR_MAX_LAT, max(-WEB_MERCATOR_MAX_LAT, lat))
+    radians = math.radians(clipped_lat)
+    x = (lon + 180.0) / 360.0 * count
+    y = (1.0 - math.asinh(math.tan(radians)) / math.pi) * 0.5 * count
+    return _snap_tile_edge(x), _snap_tile_edge(y)
+
+
 def lon_lat_to_tile(lon: float, lat: float, zoom: int) -> tuple[int, int]:
     """Return the XYZ tile containing a longitude/latitude coordinate."""
     zoom = _validate_zoom(zoom)
@@ -26,11 +41,9 @@ def lon_lat_to_tile(lon: float, lat: float, zoom: int) -> tuple[int, int]:
         raise ValueError("coordinate is outside geographic limits")
 
     count = 1 << zoom
-    # Longitude +180 belongs to the final tile, not the next world copy.
-    x = min(count - 1, max(0, int(math.floor((lon + 180.0) / 360.0 * count))))
-    clipped_lat = min(WEB_MERCATOR_MAX_LAT, max(-WEB_MERCATOR_MAX_LAT, lat))
-    radians = math.radians(clipped_lat)
-    y_float = (1.0 - math.asinh(math.tan(radians)) / math.pi) * 0.5 * count
+    x_float, y_float = _tile_xy_float(lon, lat, zoom)
+    # The outer east/south world edges belong to the final tile.
+    x = min(count - 1, max(0, int(math.floor(x_float))))
     y = min(count - 1, max(0, int(math.floor(y_float))))
     return x, y
 
@@ -70,13 +83,20 @@ def bbox_to_tile_range(
     if not (-180.0 <= west < east <= 180.0 and -90.0 <= south < north <= 90.0):
         raise ValueError("bbox must be ordered W,S,E,N within geographic limits")
 
-    min_x, min_y = lon_lat_to_tile(west, north, zoom)
-    max_x, max_y = lon_lat_to_tile(
-        math.nextafter(east, -math.inf),
-        math.nextafter(south, math.inf),
-        zoom,
+    count = 1 << zoom
+    min_x_float, min_y_float = _tile_xy_float(west, north, zoom)
+    east_x_float, _ = _tile_xy_float(east, north, zoom)
+    _, south_y_float = _tile_xy_float(west, south, zoom)
+    min_x = int(math.floor(min_x_float))
+    min_y = int(math.floor(min_y_float))
+    max_x = int(math.floor(math.nextafter(east_x_float, -math.inf)))
+    max_y = int(math.floor(math.nextafter(south_y_float, -math.inf)))
+    return (
+        min(count - 1, max(0, min_x)),
+        min(count - 1, max(0, min_y)),
+        min(count - 1, max(0, max_x)),
+        min(count - 1, max(0, max_y)),
     )
-    return min_x, min_y, max_x, max_y
 
 
 def tile_pixel_center_lon_lat(
