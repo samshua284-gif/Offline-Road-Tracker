@@ -16,12 +16,39 @@
       "id": "road",
       "displayName": "Road",
       "purpose": "Readable cartographic basemap for navigation and place discovery.",
-      "requiredRoles": ["vector"],
-      "preferredSources": ["osm-global", "overture-transportation", "overture-base", "overture-buildings", "overture-places", "geonames"],
+      "requiredRoles": [
+        "vector"
+      ],
+      "preferredSources": [
+        "osm-global",
+        "overture-transportation",
+        "overture-base",
+        "overture-buildings",
+        "overture-places",
+        "geonames"
+      ],
       "styleProfile": {
         "background": "light-neutral",
-        "roadHierarchy": ["motorway", "trunk", "primary", "secondary", "tertiary", "residential", "service", "track", "path"],
-        "keepSeparateLayers": ["roads", "water", "landuse", "buildings", "places", "boundaries", "labels"],
+        "roadHierarchy": [
+          "motorway",
+          "trunk",
+          "primary",
+          "secondary",
+          "tertiary",
+          "residential",
+          "service",
+          "track",
+          "path"
+        ],
+        "keepSeparateLayers": [
+          "roads",
+          "water",
+          "landuse",
+          "buildings",
+          "places",
+          "boundaries",
+          "labels"
+        ],
         "labels": "source-backed multilingual labels with collision avoidance; aliases remain searchable but are not all drawn",
         "geometry": "retain original point, line and polygon geometry",
         "zoom": "render each feature only at source-supported zoom/detail; do not invent detail beyond source resolution"
@@ -37,12 +64,24 @@
       "id": "satellite",
       "displayName": "Satellite",
       "purpose": "True-colour earth observation imagery without cartographic labels or road overlays.",
-      "requiredRoles": ["raster"],
-      "preferredSources": ["sentinel-2-l2a", "landsat-collection-2"],
+      "requiredRoles": [
+        "raster"
+      ],
+      "preferredSources": [
+        "sentinel-2-l2a",
+        "landsat-collection-2"
+      ],
       "styleProfile": {
         "rendering": "natural-colour RGB surface reflectance, radiometrically normalized",
         "cloudHandling": "mask clouds, cirrus, haze and cloud shadows; mosaic best valid pixels by acquisition date",
-        "metadata": ["acquisitionDate", "sensor", "processingLevel", "cloudMask", "groundSampleDistance", "sourceSceneIds"],
+        "metadata": [
+          "acquisitionDate",
+          "sensor",
+          "processingLevel",
+          "cloudMask",
+          "groundSampleDistance",
+          "sourceSceneIds"
+        ],
         "noData": "transparent or explicit no-data; never paint missing imagery as fabricated terrain",
         "zoom": "do not upscale imagery and imply finer native resolution"
       },
@@ -56,10 +95,27 @@
       "id": "hybrid",
       "displayName": "Hybrid",
       "purpose": "Satellite imagery base with the same verified road, boundary, hydrography and place overlays as the Road layer.",
-      "requiredRoles": ["raster", "vector"],
-      "preferredSources": ["sentinel-2-l2a", "osm-global", "overture-transportation", "overture-places", "geonames"],
+      "requiredRoles": [
+        "raster",
+        "vector"
+      ],
+      "preferredSources": [
+        "sentinel-2-l2a",
+        "osm-global",
+        "overture-transportation",
+        "overture-places",
+        "geonames"
+      ],
       "styleProfile": {
-        "drawOrder": ["satellite-raster", "subdued-land-water-context", "boundaries", "road-casing", "road-lines", "hydrography", "place-labels"],
+        "drawOrder": [
+          "satellite-raster",
+          "subdued-land-water-context",
+          "boundaries",
+          "road-casing",
+          "road-lines",
+          "hydrography",
+          "place-labels"
+        ],
         "roads": "thin high-contrast casing and restrained inner line; preserve class hierarchy",
         "labels": "legible light/dark halo, collision avoidance, one primary label per feature",
         "identity": "reuse the exact imagery and vector dataset releases used by the corresponding Satellite and Road packages"
@@ -74,12 +130,27 @@
       "id": "terrain",
       "displayName": "Terrain",
       "purpose": "Physical relief from measured elevation data, with optional derived hillshade and contours.",
-      "requiredRoles": ["raster-dem"],
-      "preferredSources": ["copernicus-dem-glo30", "copernicus-dem-glo90", "srtm-1arcsec"],
+      "requiredRoles": [
+        "raster-dem"
+      ],
+      "preferredSources": [
+        "copernicus-dem-glo30",
+        "copernicus-dem-glo90",
+        "srtm-1arcsec"
+      ],
       "styleProfile": {
         "rendering": "DEM-derived hillshade and restrained hypsometric tint; elevation remains the underlying numeric data",
-        "derivatives": ["hillshade", "contours", "slope"],
-        "metadata": ["verticalDatum", "horizontalResolution", "elevationModelType", "sourceRelease"],
+        "derivatives": [
+          "hillshade",
+          "contours",
+          "slope"
+        ],
+        "metadata": [
+          "verticalDatum",
+          "horizontalResolution",
+          "elevationModelType",
+          "sourceRelease"
+        ],
         "noData": "preserve void masks; do not interpolate across large voids without recording method",
         "zoom": "do not claim a finer resolution than the source DEM"
       },
@@ -100,7 +171,15 @@
       "license": "ODbL-1.0",
       "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
       "attribution": "© OpenStreetMap contributors",
-      "themes": ["roads", "paths", "waterways", "landuse", "buildings", "places", "boundaries"],
+      "themes": [
+        "roads",
+        "paths",
+        "waterways",
+        "landuse",
+        "buildings",
+        "places",
+        "boundaries"
+      ],
       "caveat": "Crowdsourced and unevenly complete; OSM-derived databases and produced works must meet ODbL obligations."
     },
     {
@@ -111,7 +190,10 @@
       "license": "ODbL-1.0 for OSM-derived transportation data; inspect release provenance",
       "licenseUrl": "https://docs.overturemaps.org/attribution/",
       "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
-      "themes": ["roads", "transportation"],
+      "themes": [
+        "roads",
+        "transportation"
+      ],
       "caveat": "Transportation is evolving; inspect source lineage and per-release schema before accepting or merging."
     },
     {
@@ -122,7 +204,11 @@
       "license": "ODbL-1.0 where OSM-derived; verify source-level license",
       "licenseUrl": "https://docs.overturemaps.org/attribution/",
       "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
-      "themes": ["land", "water", "landuse"],
+      "themes": [
+        "land",
+        "water",
+        "landuse"
+      ],
       "caveat": "Do not assume all Overture themes share one license."
     },
     {
@@ -133,7 +219,10 @@
       "license": "Per-source; ODbL applies to OSM-derived database content",
       "licenseUrl": "https://docs.overturemaps.org/attribution/",
       "attribution": "Overture Maps Foundation and the source attribution required by each feature",
-      "themes": ["building footprints", "building attributes"],
+      "themes": [
+        "building footprints",
+        "building attributes"
+      ],
       "caveat": "Preserve feature-level source and license metadata; do not treat all buildings as equally authoritative."
     },
     {
@@ -144,7 +233,11 @@
       "license": "CDLA-Permissive-2.0, Apache-2.0 or CC0-1.0 according to contributing source",
       "licenseUrl": "https://docs.overturemaps.org/attribution/",
       "attribution": "Overture Maps Foundation, overturemaps.org, plus source-specific attribution",
-      "themes": ["POIs", "landmarks", "mountain peaks"],
+      "themes": [
+        "POIs",
+        "landmarks",
+        "mountain peaks"
+      ],
       "caveat": "Places theme has per-source licensing; retain source/license fields for each feature."
     },
     {
@@ -156,7 +249,12 @@
       "license": "CC-BY-4.0",
       "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
       "attribution": "GeoNames",
-      "themes": ["settlements", "mountains", "watercourses", "alternate names"],
+      "themes": [
+        "settlements",
+        "mountains",
+        "watercourses",
+        "alternate names"
+      ],
       "caveat": "Many records are points; never fabricate line or polygon geometry from a point record. Preserve language metadata and alternate names for search."
     },
     {
@@ -167,8 +265,16 @@
       "license": "Copernicus Sentinel Data - free, full and open",
       "licenseUrl": "https://cds.climate.copernicus.eu/licences/ec-sentinel",
       "attribution": "Contains modified Copernicus Sentinel data [year]",
-      "themes": ["satellite imagery"],
-      "nativeResolutionMetres": {"RGB": 10, "otherBands": [20, 60]},
+      "themes": [
+        "satellite imagery"
+      ],
+      "nativeResolutionMetres": {
+        "RGB": 10,
+        "otherBands": [
+          20,
+          60
+        ]
+      },
       "caveat": "Create cloud-masked composites from Level-2A scenes; keep acquisition IDs, dates, processing baseline and pixel provenance."
     },
     {
@@ -179,8 +285,14 @@
       "license": "Public domain for USGS Landsat data",
       "licenseUrl": "https://www.usgs.gov/faqs/are-there-any-restrictions-use-or-redistribution-landsat-data",
       "attribution": "USGS Landsat Collection 2; cite the exact product and scene",
-      "themes": ["satellite imagery", "historical imagery"],
-      "nativeResolutionMetres": {"multispectral": 30, "panchromatic": 15},
+      "themes": [
+        "satellite imagery",
+        "historical imagery"
+      ],
+      "nativeResolutionMetres": {
+        "multispectral": 30,
+        "panchromatic": 15
+      },
       "caveat": "Coarser than Sentinel-2 RGB; preserve product IDs, acquisition dates and processing level."
     },
     {
@@ -191,7 +303,11 @@
       "license": "Copernicus DEM GLO-30 Public terms",
       "licenseUrl": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
       "attribution": "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
-      "themes": ["elevation", "hillshade", "contours"],
+      "themes": [
+        "elevation",
+        "hillshade",
+        "contours"
+      ],
       "nativeResolutionMetres": 30,
       "elevationModelType": "DSM",
       "caveat": "Global public availability is not uniform; check tile availability. DSM includes vegetation and buildings."
@@ -204,7 +320,11 @@
       "license": "Copernicus DEM GLO-90 terms",
       "licenseUrl": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
       "attribution": "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
-      "themes": ["elevation", "hillshade", "contours"],
+      "themes": [
+        "elevation",
+        "hillshade",
+        "contours"
+      ],
       "nativeResolutionMetres": 90,
       "elevationModelType": "DSM",
       "caveat": "Fallback only where 30 m tiles are unavailable; disclose 90 m resolution."
@@ -217,18 +337,52 @@
       "license": "US Government public data; verify product-specific terms and attribution",
       "licenseUrl": "https://www.usgs.gov/data-management/data-licensing",
       "attribution": "NASA / USGS SRTM",
-      "themes": ["elevation", "hillshade", "contours"],
+      "themes": [
+        "elevation",
+        "hillshade",
+        "contours"
+      ],
       "nativeResolutionMetres": 30,
       "elevationModelType": "DSM",
       "caveat": "Use as a fallback after checking voids, coverage, vertical datum and exact product version."
     }
   ],
   "packageRules": {
-    "road": {"vector": 1},
-    "satellite": {"raster": 1},
-    "hybrid": {"raster": 1, "vector": 1},
-    "terrain": {"raster-dem": 1},
-    "eachAssetMustInclude": ["sourceId", "release", "downloadUrl", "license", "attribution", "sha256", "bounds", "minZoom", "maxZoom"],
-    "reject": ["unknown license", "missing attribution", "unverified source-layer", "unrecorded mixed-source data", "fabricated geometry", "unsupported native resolution"]
+    "road": {
+      "vector": 1
+    },
+    "satellite": {
+      "raster": 1
+    },
+    "hybrid": {
+      "raster": 1,
+      "vector": 1
+    },
+    "terrain": {
+      "raster-dem": 1
+    },
+    "eachAssetMustInclude": [
+      "file",
+      "role",
+      "sourceId",
+      "sha256"
+    ],
+    "reject": [
+      "unknown license",
+      "missing attribution",
+      "unverified source-layer",
+      "unrecorded mixed-source data",
+      "fabricated geometry",
+      "unsupported native resolution"
+    ],
+    "eachSourceMustInclude": [
+      "id",
+      "name",
+      "url",
+      "release",
+      "license",
+      "attribution"
+    ],
+    "assetSourceReference": "Every asset sourceId must resolve to exactly one source record; release, download URL, license and attribution are inherited from that source record."
   }
 }

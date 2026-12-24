@@ -50,8 +50,10 @@ class GlobalMapLayerCatalogTests(unittest.TestCase):
         self.assertIn("reuse the exact imagery and vector dataset releases", hybrid["styleProfile"]["identity"])
 
     def test_each_asset_requires_traceable_provenance(self):
-        required = set(self.catalog["packageRules"]["eachAssetMustInclude"])
-        self.assertTrue({"sourceId", "release", "license", "attribution", "sha256"} <= required)
+        rules = self.catalog["packageRules"]
+        self.assertEqual(set(rules["eachAssetMustInclude"]), {"file", "role", "sourceId", "sha256"})
+        self.assertEqual(set(rules["eachSourceMustInclude"]), {"id", "name", "url", "release", "license", "attribution"})
+        self.assertIn("exactly one source record", rules["assetSourceReference"])
         self.assertEqual(set(self.catalog["packageRules"]["road"]), {"vector"})
         self.assertEqual(set(self.catalog["packageRules"]["satellite"]), {"raster"})
         self.assertEqual(set(self.catalog["packageRules"]["hybrid"]), {"raster", "vector"})

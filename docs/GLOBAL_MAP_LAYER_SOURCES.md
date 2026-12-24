@@ -34,7 +34,7 @@ This catalog defines the four distinct offline map products used by the app. It 
 - Preserve vertical datum and source resolution. Derive hillshade/contours from numeric elevation; do not replace missing data with invented relief.
 
 ## Package and quality gates
-1. Every asset must have a pinned release/item ID, source URL, retrieval time, exact license, attribution, SHA-256, bounds and zoom range.
+1. Every asset must declare its file, role, sourceId and SHA-256. Its sourceId must resolve to exactly one source record carrying the pinned release/item ID, source URL, exact license and attribution; package builders must also preserve the PMTiles bounds and zoom metadata from the archive header.
 2. Do not merge datasets with incompatible licenses or erase feature-level lineage.
 3. Clip geographic features to verified country polygons, not bounding rectangles.
 4. Inspect PMTiles metadata and actual source-layer names before rendering; never assume a layer name based on a schema example.
