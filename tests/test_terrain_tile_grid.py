@@ -33,6 +33,24 @@ class TerrainTileGridTests(unittest.TestCase):
     def test_bbox_spanning_multiple_tiles(self):
         self.assertEqual(bbox_to_tile_range(-100, -10, 10, 10, 2), (0, 1, 2, 2))
 
+    def test_antimeridian_bbox_yields_tiles_on_both_world_edges(self):
+        from scripts.terrain_tile_grid import iter_xyz_tiles_for_bbox
+        tiles = list(iter_xyz_tiles_for_bbox(170, -10, -170, 10, 2))
+        self.assertTrue(any(x == 3 for _z, x, _y in tiles))
+        self.assertTrue(any(x == 0 for _z, x, _y in tiles))
+        self.assertEqual(tiles, sorted(set(tiles), key=lambda tile: (tile[2], tile[1])))
+
+    def test_antimeridian_tile_limit_applies_to_combined_ranges(self):
+        from scripts.terrain_tile_grid import iter_xyz_tiles_for_bbox
+        with self.assertRaises(ValueError):
+            list(iter_xyz_tiles_for_bbox(170, -10, -170, 10, 3, max_tiles=1))
+
+    def test_rejects_invalid_antimeridian_bbox(self):
+        from scripts.terrain_tile_grid import iter_xyz_tiles_for_bbox
+        for bbox in ((180, -10, 180, 10), (170, 10, -170, 10), (170, -91, -170, 10)):
+            with self.subTest(bbox=bbox), self.assertRaises(ValueError):
+                list(iter_xyz_tiles_for_bbox(*bbox, 3))
+
     def test_pixel_center_round_trips_to_containing_tile(self):
         lon, lat = tile_pixel_center_lon_lat(3, 4, 5, 127, 201)
         self.assertEqual(lon_lat_to_tile(lon, lat, 5), (3, 4))

@@ -112,13 +112,27 @@ def iter_xyz_tiles_for_bbox(
     """Yield bounded (z, x, y) tile coordinates in deterministic row-major order."""
     if not isinstance(max_tiles, int) or isinstance(max_tiles, bool) or max_tiles < 1:
         raise ValueError("max_tiles must be a positive integer")
-    min_x, min_y, max_x, max_y = bbox_to_tile_range(west, south, east, north, zoom)
-    tile_count = (max_x - min_x + 1) * (max_y - min_y + 1)
-    if tile_count > max_tiles:
-        raise ValueError(f"tile request contains {tile_count} tiles; limit is {max_tiles}")
-    for y in range(min_y, max_y + 1):
-        for x in range(min_x, max_x + 1):
-            yield zoom, x, y
+    west, south, east, north = (float(v) for v in (west, south, east, north))
+    if not all(math.isfinite(v) for v in (west, south, east, north)):
+        raise ValueError("bbox coordinates must be finite")
+    if not (-180.0 <= west <= 180.0 and -180.0 <= east <= 180.0 and west != east
+            and -90.0 <= south < north <= 90.0):
+        raise ValueError("bbox must be valid W,S,E,N coordinates within geographic limits")
+
+    # A west > east bbox crosses the antimeridian. Split it into two ordinary
+    # boxes and merge their XYZ coordinates so the safety limit applies globally.
+    boxes = ((west, south, east, north),) if west < east else (
+        (west, south, 180.0, north), (-180.0, south, east, north)
+    )
+    tiles = set()
+    for box in boxes:
+        min_x, min_y, max_x, max_y = bbox_to_tile_range(*box, zoom)
+        for y in range(min_y, max_y + 1):
+            for x in range(min_x, max_x + 1):
+                tiles.add((zoom, x, y))
+                if len(tiles) > max_tiles:
+                    raise ValueError(f"tile request contains more than {max_tiles} tiles; limit is {max_tiles}")
+    yield from sorted(tiles, key=lambda tile: (tile[2], tile[1]))
 
 
 def tile_pixel_center_lon_lat(
