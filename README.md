@@ -7,7 +7,7 @@ An Android GPS trip recorder and offline-map application, built with Kotlin, Jet
 - Arabic-first Android interface with day/night map appearance and configurable travel, distance, speed, and voice settings.
 - GPS trip recording through a foreground service, including elapsed time, distance, current speed, route points, and a locally stored trip history.
 - Saved places with local persistence.
-- Offline place-search database with Arabic and alternate-name fields; search runs against the local database and does not require a network request.
+- Offline place-search database with Arabic and alternate-name fields; search runs against the local database and does not require a network request. A separate GeoNames Oman package pipeline indexes named mountains, hills, peaks, ranges, streams, rivers, and wadis as source-authentic point features; aliases without language metadata remain searchable only.
 - Import and local installation of validated PMTiles v3 map packages. The importer checks package metadata, asset roles, file hashes, source attribution, vector/raster tile types, and local glyph files before activating a package. Package replacement uses a staging/backup flow to preserve an existing installation if activation fails.
 - A MapLibre offline-region downloader for the approved OpenFreeMap bright and dark road styles. The current region-download safety limits are 3,000 resources or 50 MB per download.
 - A background asset downloader with HTTPS-only transfers, redirect checks, optional SHA-256 verification, progress reporting, retries, and atomic destination replacement.
@@ -71,7 +71,7 @@ The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. GitHu
 - Complete country-wide offline package production and automatic download/verification/local installation for all four layers.
 - Complete a licensed Satellite imagery mosaic pipeline and the corresponding Hybrid composition.
 - Complete DEM country coverage, terrain derivatives, and installation as an offline Terrain package.
-- Expand verified offline geographic-name coverage, including mountains, wadis, and other watercourses, while retaining source geometry and one primary map label per feature.
+- Expand verified offline geographic-name coverage from GeoNames point features to authoritative local names and source-backed line/polygon geometry; GeoNames point records are not converted into fabricated lines or areas.
 - Validate the full download, install, map rendering, search, and trip-recording workflow on physical Android devices.
 
 A successful CI build verifies compilation and the configured automated checks; it does not by itself establish physical-device or full offline-map coverage.

@@ -1,0 +1,36 @@
+name: Build Oman GeoNames natural features index
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/build_oman_geonames_dataset.py"
+      - "scripts/build_oman_places_dataset.py"
+      - "tests/test_build_oman_geonames_dataset.py"
+      - ".github/workflows/build-oman-geonames-index.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-geonames-index:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run GeoNames package tests
+        run: python -m unittest tests.test_build_oman_geonames_dataset -v
+      - name: Build verified Oman natural-features search package
+        run: python scripts/build_oman_geonames_dataset.py --output dist/oman-geonames-natural-features.zip
+      - name: Upload GeoNames natural-features package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oman-GeoNames-Natural-Features
+          path: dist/oman-geonames-natural-features.zip
+          if-no-files-found: error
+          retention-days: 30
