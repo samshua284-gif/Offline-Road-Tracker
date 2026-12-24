@@ -22,8 +22,8 @@ SOURCE_URL = "https://download.geonames.org/export/dump/OM.zip"
 ALLOWED_HOST = "download.geonames.org"
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_TEXT_BYTES = 64 * 1024 * 1024
-MOUNTAIN_CODES = {"T.MT", "T.HLL", "T.PK", "T.RNG"}
-WATER_CODES = {"H.STM", "H.STMI", "H.RVN", "H.WAD"}
+MOUNTAIN_CODES = {"MT", "HLL", "PK", "RNG"}
+WATER_CODES = {"STM", "STMI", "RVN", "WAD"}
 HEADER = [
     "id", "name", "latitude", "longitude", "category", "country_code",
     "name_ar", "name_source", "source_id", "name_language",
@@ -109,7 +109,7 @@ def records_to_rows(text: str) -> list[list[str]]:
         if stable == 0:
             stable = 1
         aliases = _parse_alternates(alternate, primary, geoname_id)
-        category = ("mountain:" if feature_class == "T" else "waterway:") + feature_code
+        category = ("mountain:T." if feature_class == "T" else "waterway:H.") + feature_code
         rows.append([
             str(stable), primary, format(lat, ".8f"), format(lon, ".8f"),
             category, "OM", "", SOURCE_ID, geoname_id, "",

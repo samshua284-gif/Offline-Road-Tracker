@@ -19,10 +19,10 @@ def row(gid, name, feature_class, feature_code, country="OM", aliases=""):
 class GeoNamesOmanDatasetTests(unittest.TestCase):
     def test_selects_named_mountains_and_hydrography_without_fabricating_geometry(self):
         text = "\n".join([
-            row("100", "Jabal Example", "T", "T.MT", aliases="Jebel Example,جبل المثال"),
-            row("101", "Wadi Example", "H", "H.WAD", aliases="Wadi Alias"),
+            row("100", "Jabal Example", "T", "MT", aliases="Jebel Example,جبل المثال"),
+            row("101", "Wadi Example", "H", "WAD", aliases="Wadi Alias"),
             row("102", "Town Example", "P", "P.PPL"),
-            row("103", "Foreign Peak", "T", "T.PK", country="AE"),
+            row("103", "Foreign Peak", "T", "PK", country="AE"),
         ])
         rows = records_to_rows(text)
         self.assertEqual({item[1] for item in rows}, {"Jabal Example", "Wadi Example"})
@@ -52,7 +52,7 @@ class GeoNamesOmanDatasetTests(unittest.TestCase):
 
     def test_limits_aliases_and_preserves_unknown_language(self):
         aliases = ",".join(f"Alias {index}" for index in range(30))
-        records = records_to_rows(row("400", "Primary", "T", "T.HLL", aliases=aliases))
+        records = records_to_rows(row("400", "Primary", "T", "HLL", aliases=aliases))
         alias_records = json.loads(records[0][11])
         self.assertEqual(len(alias_records), 20)
         self.assertTrue(all(item["language"] == "" and item["type"] == "other" for item in alias_records))
