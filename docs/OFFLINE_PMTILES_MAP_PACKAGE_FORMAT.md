@@ -42,7 +42,7 @@ Values are illustrative placeholders, not an available dataset. The vector `sour
 - `hybrid`: one raster archive and one vector MVT archive; imagery is drawn below the vector line layer.
 - `terrain`: one raster-dem archive. The manifest must provide `encoding` as `mapbox` or `terrarium`; the local style renders a hillshade layer.
 
-Each asset declares a source ID and SHA-256. The importer checks PMTiles v3 header ranges, tile count, tile type, manifest provenance and the required role combination. Limits: 1 GiB per archive, 2 GiB per package, 1 MiB manifest, 50 source records.
+Each asset declares a source ID and SHA-256. The importer checks PMTiles v3 header ranges, tile count, tile type, manifest provenance and the required role combination. Terrain `raster-dem` archives must use PNG tile payloads so elevation RGB values are not degraded by lossy image compression. Limits: 1 GiB per archive, 2 GiB per package, 1 MiB manifest, 50 source records.
 
 ## Offline rendering
 

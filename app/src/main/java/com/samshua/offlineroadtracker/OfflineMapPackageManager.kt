@@ -569,8 +569,13 @@ internal class OfflineMapPackageManager(context: Context) {
             "ترويسة PMTiles تحتوي نطاقات غير صالحة"
         }
         val tileType = header[99].toInt() and 0xff
-        if (role == "vector") require(tileType == 1) { "ملف الطرق ليس MVT" }
-        else require(tileType in 2..5) { "نوع بلاطات الصور غير مدعوم" }
+        when (role) {
+            "vector" -> require(tileType == 1) { "ملف الطرق ليس MVT" }
+            "raster-dem" -> require(tileType == 2) {
+                "بلاطات الارتفاع يجب أن تكون PNG غير فاقدة للحفاظ على قيم الارتفاع"
+            }
+            else -> require(tileType in 2..5) { "نوع بلاطات الصور غير مدعوم" }
+        }
     }
 
     private fun summary(json: JSONObject): InstalledOfflineMapPackage {
