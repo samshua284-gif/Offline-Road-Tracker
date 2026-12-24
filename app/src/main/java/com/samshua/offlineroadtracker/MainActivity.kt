@@ -567,12 +567,26 @@ private fun RoadTrackerApp(
     }
 
     fun centerOnCurrentLocation() {
+        fun notifyLocation(message: String) {
+            locationMessage = message
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+        }
         try {
             val manager = context.getSystemService(LocationManager::class.java)
+            val locationEnabled = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                manager.isLocationEnabled
+            } else {
+                manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }
+            if (!locationEnabled) {
+                notifyLocation("خدمات الموقع مغلقة. فعّل الموقع من لوحة الإعدادات السريعة أو إعدادات الجهاز ثم أعد المحاولة.")
+                return
+            }
             val location = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                 ?: manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
             if (location == null) {
-                locationMessage = "لم يتوفر موقع حديث بعد. تأكد من تشغيل GPS وانتظر قليلاً."
+                notifyLocation("خدمات الموقع مفعّلة، لكن لم يتوفر موقع حديث بعد. انتظر قليلاً ثم أعد المحاولة.")
                 return
             }
             mapView.getMapAsync { map ->
@@ -582,11 +596,11 @@ private fun RoadTrackerApp(
                     )
                 )
             }
-            locationMessage = "تم تحديد موقعك الحالي"
+            notifyLocation("تم تحديد موقعك الحالي")
         } catch (_: SecurityException) {
-            locationMessage = "يرجى السماح بالوصول إلى الموقع"
+            notifyLocation("يرجى السماح للتطبيق بالوصول إلى الموقع")
         } catch (_: Exception) {
-            locationMessage = "تعذر تحديد الموقع حالياً"
+            notifyLocation("تعذر تحديد الموقع حالياً")
         }
     }
 
@@ -632,6 +646,9 @@ private fun RoadTrackerApp(
             centerOnCurrentLocation()
         } else {
             locationMessage = "لم يتم منح إذن الموقع"
+            android.widget.Toast.makeText(
+                context, locationMessage, android.widget.Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -806,8 +823,12 @@ private fun RoadTrackerApp(
                                 )
                             )
                         }) {
-                            Icon(Icons.Default.MyLocation, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                Icons.Default.MyLocation,
+                                contentDescription = "موقعي",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
                             Text("موقعي")
                         }
                     }
