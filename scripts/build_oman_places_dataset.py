@@ -186,11 +186,15 @@ def write_package(output: Path, manifest: dict[str, Any], tsv: bytes) -> None:
 
 
 def build_dataset(output: Path) -> dict[str, Any]:
-    discovered = discover_hot_catalog_layers({
-        "sources": [{"id": SOURCE_ID, "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/catalog.json",
-                    "collectionId": COLLECTION_ID}],
-        "region": {"id": "OMN"},
-    })
+    registry_path = ROOT / "data/sources/oman-geographic-sources.json"
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    configured = [
+        source for source in registry.get("sources", [])
+        if source.get("id") == SOURCE_ID and source.get("collectionId") == COLLECTION_ID
+    ]
+    if len(configured) != 1:
+        raise RuntimeError("Expected exactly one registry entry for the verified HOT waterways source")
+    discovered = discover_hot_catalog_layers(registry)
     matches = [item for item in discovered if item.get("collectionId") == COLLECTION_ID]
     if len(matches) != 1:
         raise RuntimeError(f"Expected exactly one HOT waterways collection; found {len(matches)}")
