@@ -106,7 +106,7 @@ class CopernicusDemTileTests(unittest.TestCase):
             def __exit__(self, *_):
                 return False
             def read(self, _size):
-                return b"Copernicus_DSM_COG_10_N23_00_E058_00_DEM\\n"
+                return b"Copernicus_DSM_COG_10_N23_00_E058_00_DEM\n"
 
         with tempfile.TemporaryDirectory() as directory:
             args = type("Args", (), {
@@ -116,11 +116,10 @@ class CopernicusDemTileTests(unittest.TestCase):
                 "max_tiles": 8,
                 "max_tile_bytes": 1024 * 1024,
             })()
-            with patch("scripts.download_copernicus_dem_tiles.urllib.request.urlopen",
-                       return_value=ListingResponse()), \\
-                 patch("scripts.download_copernicus_dem_tiles.fetch",
-                       return_value=(4, hashlib.sha256(b"tile").hexdigest())) as download:
-                manifest = build(args)
+            with patch("scripts.download_copernicus_dem_tiles.urllib.request.urlopen", return_value=ListingResponse()):
+                with patch("scripts.download_copernicus_dem_tiles.fetch",
+                           return_value=(4, hashlib.sha256(b"tile").hexdigest())) as download:
+                    manifest = build(args)
 
             self.assertEqual(download.call_count, 1)
             self.assertEqual(manifest["tileCount"], 1)
