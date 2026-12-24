@@ -83,14 +83,9 @@ class OfflineAssetDownloadWorker(
             // it; the previously installed layer remains available if validation fails.
             val installedPackage = if (relativePath.endsWith(".zip", ignoreCase = true)) {
                 FileInputStream(canonicalDestination).use {
-                    OfflineMapPackageManager(applicationContext).importPackage(it)
+                    OfflineMapPackageManager(applicationContext).importPackage(it, expectedLayerType)
                 }
             } else null
-            if (expectedLayerType != null &&
-                installedPackage?.layerType != expectedLayerType) {
-                canonicalDestination.delete()
-                return Result.failure()
-            }
 
             // Publish a final 100% value only after any requested package installation succeeds.
             setProgress(
