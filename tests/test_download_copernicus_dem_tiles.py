@@ -89,13 +89,13 @@ class CopernicusDemTileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "tile.tif"
             with patch("scripts.download_copernicus_dem_tiles.urllib.request.urlopen",
-                       side_effect=[Response(b"II*\\x00", 8), Response(b"II*\\x00", 4)]) as opener, \\
-                 patch("scripts.download_copernicus_dem_tiles.time.sleep"):
-                size, digest = fetch("https://example.test/tile.tif", destination, 1024)
+                       side_effect=[Response(b"II*\x00", 8), Response(b"II*\x00", 4)]) as opener:
+                with patch("scripts.download_copernicus_dem_tiles.time.sleep"):
+                    size, digest = fetch("https://example.test/tile.tif", destination, 1024)
             self.assertEqual(opener.call_count, 2)
             self.assertEqual(size, 4)
-            self.assertEqual(destination.read_bytes(), b"II*\\x00")
-            self.assertEqual(digest, hashlib.sha256(b"II*\\x00").hexdigest())
+            self.assertEqual(destination.read_bytes(), b"II*\x00")
+            self.assertEqual(digest, hashlib.sha256(b"II*\x00").hexdigest())
             self.assertFalse(destination.with_suffix(".tif.part").exists())
 
     def test_manifest_is_valid_json_with_real_trailing_newline(self):
