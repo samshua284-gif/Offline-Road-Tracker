@@ -1539,10 +1539,30 @@ private fun RoadTrackerApp(
                 listOf("road", "satellite", "hybrid", "terrain").forEach { type ->
                     val packagesOfType = installedMapPackages.filter { it.layerType == type }
                     if (packagesOfType.isEmpty()) {
-                        ListItem(
-                            headlineContent = { Text(mapTypeNames[type] ?: type) },
-                            supportingContent = { Text("لا توجد حزمة محلية مثبتة لهذا النوع") }
-                        )
+                        val savedRoadRegions = if (type == "road") {
+                            savedOfflineRegions.filter { it.layerType == "road" }
+                        } else emptyList()
+                        if (savedRoadRegions.isNotEmpty()) {
+                            savedRoadRegions.forEach { region ->
+                                ListItem(
+                                    headlineContent = { Text("خريطة الطرق • " + region.name.ifBlank { "منطقة محفوظة" }) },
+                                    supportingContent = {
+                                        Text(
+                                            if (region.isComplete) {
+                                                "متاحة دون اتصال • " + (region.completedBytes / (1024 * 1024)) + " MB"
+                                            } else {
+                                                "تنزيل غير مكتمل • " + region.completedResources + " من " + region.requiredResources + " مورد"
+                                            }
+                                        )
+                                    }
+                                )
+                            }
+                        } else {
+                            ListItem(
+                                headlineContent = { Text(mapTypeNames[type] ?: type) },
+                                supportingContent = { Text("لا توجد حزمة محلية مثبتة لهذا النوع") }
+                            )
+                        }
                     } else {
                         packagesOfType.forEach { pack ->
                             ListItem(
