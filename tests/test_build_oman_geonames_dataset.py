@@ -34,8 +34,8 @@ class GeoNamesOmanDatasetTests(unittest.TestCase):
 
     def test_keeps_duplicate_names_as_distinct_source_features(self):
         rows = records_to_rows("\n".join([
-            row("200", "Same Name", "T", "T.PK"),
-            row("201", "Same Name", "T", "T.PK"),
+            row("200", "Same Name", "T", "PK"),
+            row("201", "Same Name", "T", "PK"),
         ]))
         self.assertEqual(len(rows), 2)
         self.assertNotEqual(rows[0][0], rows[1][0])
@@ -43,10 +43,10 @@ class GeoNamesOmanDatasetTests(unittest.TestCase):
     def test_rejects_duplicate_source_ids_and_invalid_coordinates(self):
         with self.assertRaisesRegex(ValueError, "Duplicate GeoNames"):
             records_to_rows("\n".join([
-                row("300", "One", "T", "T.PK"),
-                row("300", "Two", "T", "T.PK"),
+                row("300", "One", "T", "PK"),
+                row("300", "Two", "T", "PK"),
             ]))
-        invalid = row("301", "Bad", "H", "H.WAD").replace("22.0", "nan")
+        invalid = row("301", "Bad", "H", "WAD").replace("22.0", "nan")
         with self.assertRaisesRegex(ValueError, "coordinates"):
             records_to_rows(invalid)
 
@@ -58,7 +58,7 @@ class GeoNamesOmanDatasetTests(unittest.TestCase):
         self.assertTrue(all(item["language"] == "" and item["type"] == "other" for item in alias_records))
 
     def test_builds_verified_importer_compatible_package(self):
-        source_text = row("500", "Wadi Test", "H", "H.WAD", aliases="Alternate")
+        source_text = row("500", "Wadi Test", "H", "WAD", aliases="Alternate")
         archive_buffer = io.BytesIO()
         with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("OM.txt", source_text + "\n")
@@ -74,7 +74,7 @@ class GeoNamesOmanDatasetTests(unittest.TestCase):
     def test_rejects_unexpected_archive_inventory(self):
         archive_buffer = io.BytesIO()
         with zipfile.ZipFile(archive_buffer, "w") as archive:
-            archive.writestr("OM.txt", row("600", "Wadi", "H", "H.WAD"))
+            archive.writestr("OM.txt", row("600", "Wadi", "H", "WAD"))
             archive.writestr("../evil.txt", "bad")
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(ValueError, "inventory"):
