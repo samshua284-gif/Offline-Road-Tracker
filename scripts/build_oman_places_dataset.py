@@ -59,7 +59,7 @@ def _search_point(wkb: bytes):
     return lat, lon, kind
 
 
-def records_to_rows(records: list[dict[str, Any]]) -> list[list[str]]:
+def records_to_rows(records: list[dict[str, Any]], boundary=None) -> list[list[str]]:
     """Convert source rows to the existing 12-column local-place TSV schema."""
     from shapely import wkb as shapely_wkb
 
@@ -90,7 +90,18 @@ def records_to_rows(records: list[dict[str, Any]]) -> list[list[str]]:
             # not create unusable text-search records.
             continue
 
-        lat, lon, _geometry_type = _search_point(bytes(geometry_wkb))
+        search_geometry = bytes(geometry_wkb)
+        if boundary is not None:
+            from shapely import wkb as shapely_wkb
+            try:
+                from .country_boundary import clip_geometry_to_country
+            except ImportError:
+                from country_boundary import clip_geometry_to_country
+            clipped = clip_geometry_to_country(shapely_wkb.loads(search_geometry), boundary)
+            if clipped is None:
+                continue
+            search_geometry = shapely_wkb.dumps(clipped)
+        lat, lon, _geometry_type = _search_point(search_geometry)
         identity_text = f"{SOURCE_ID}\0{feature_id}\0{geometry_digest}".encode("utf-8")
         place_id = int.from_bytes(hashlib.sha256(identity_text).digest()[:8], "big") & 0x7fffffffffffffff
         if place_id == 0:
@@ -185,7 +196,10 @@ def write_package(output: Path, manifest: dict[str, Any], tsv: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def build_dataset(output: Path) -> dict[str, Any]:
+def build_dataset(
+    output: Path, boundary_geojson: Path | None = None,
+    boundary_manifest: Path | None = None,
+) -> dict[str, Any]:
     registry_path = ROOT / "data/sources/oman-geographic-sources.json"
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     configured = [
@@ -233,7 +247,20 @@ def build_dataset(output: Path) -> dict[str, Any]:
         raise RuntimeError("pyarrow is required to build the offline Oman places index") from exc
     table = pq.read_table(io.BytesIO(raw), columns=sorted(required | (columns & {"name", "name_en", "name_ar", "name_latin"})))
     records = table.to_pylist()
-    rows = records_to_rows(records)
+    if (boundary_geojson is None) != (boundary_manifest is None):
+        raise ValueError("Both --country-boundary and --boundary-manifest are required together")
+    boundary = None
+    if boundary_geojson is not None and boundary_manifest is not None:
+        try:
+            from .country_boundary import load_country_boundary
+        except ImportError:
+            from country_boundary import load_country_boundary
+        boundary = load_country_boundary(
+            boundary_geojson.read_bytes(),
+            json.loads(boundary_manifest.read_text(encoding="utf-8")),
+            expected_country_code="OM",
+        )
+    rows = records_to_rows(records, boundary=boundary)
     if not rows:
         raise ValueError("HOT waterways release contains no named searchable features")
     release = f"{collection['itemId']} ({collection['itemDatetime']})"
@@ -251,8 +278,10 @@ def build_dataset(output: Path) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "dist/oman-places-index.zip")
+    parser.add_argument("--country-boundary", type=Path, help="Verified Oman GeoJSON boundary polygon")
+    parser.add_argument("--boundary-manifest", type=Path, help="Single-source provenance manifest for the boundary")
     args = parser.parse_args()
-    print(json.dumps(build_dataset(args.output), ensure_ascii=False, indent=2))
+    print(json.dumps(build_dataset(args.output, args.country_boundary, args.boundary_manifest), ensure_ascii=False, indent=2))
     return 0
 
 

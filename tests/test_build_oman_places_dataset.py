@@ -27,6 +27,18 @@ class OmanPlacesDatasetTests(unittest.TestCase):
         self.assertEqual((float(by_name["Ain Example"][2]), float(by_name["Ain Example"][3])), (21.0, 56.0))
         self.assertEqual((float(by_name["Khawr Example"][2]), float(by_name["Khawr Example"][3])), (21.0, 56.0))
 
+    def test_clips_search_geometry_to_verified_country_polygon(self):
+        boundary = Polygon([(55, 19), (56, 19), (56, 21), (55, 21), (55, 19)])
+        rows = records_to_rows([
+            feature("way/in", "Inside Wadi", LineString([(55.2, 19.5), (55.8, 20.5)])),
+            feature("way/cross", "Crossing Wadi", LineString([(54.5, 20), (55.5, 20)])),
+            feature("way/out", "Outside Wadi", LineString([(57, 20), (58, 20)])),
+        ], boundary=boundary)
+        by_name = {row[1]: row for row in rows}
+        self.assertEqual(set(by_name), {"Inside Wadi", "Crossing Wadi"})
+        self.assertGreaterEqual(float(by_name["Crossing Wadi"][3]), 55.0)
+        self.assertLessEqual(float(by_name["Crossing Wadi"][3]), 56.0)
+
     def test_uses_stable_source_identity_not_name_for_deduplication(self):
         records = [
             feature("way/11", "Same Name", LineString([(55,20),(56,21)])),
