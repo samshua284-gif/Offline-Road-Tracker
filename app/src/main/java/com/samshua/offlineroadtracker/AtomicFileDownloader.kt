@@ -25,8 +25,8 @@ object AtomicFileDownloader {
         readTimeoutMs: Int = 60_000,
         onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): Result {
-        require(sourceUrl.startsWith("https://", ignoreCase = true)) {
-            "Only HTTPS downloads are allowed"
+        require(isSafeHttpsUrl(sourceUrl)) {
+            "A valid HTTPS URL without embedded credentials is required"
         }
         require(connectTimeoutMs > 0 && readTimeoutMs > 0) {
             "Timeouts must be positive"
@@ -69,8 +69,8 @@ object AtomicFileDownloader {
                     val nextUrl = URL(currentUrl, location)
                     connection.disconnect()
                     connection = null
-                    require(nextUrl.protocol.equals("https", ignoreCase = true)) {
-                        "Redirects must remain on HTTPS"
+                    require(isSafeHttpsUrl(nextUrl)) {
+                        "Redirects must use a valid HTTPS URL without embedded credentials"
                     }
                     currentUrl = nextUrl
                     redirectCount++
@@ -118,6 +118,13 @@ object AtomicFileDownloader {
             if (temporary.exists()) temporary.delete()
         }
     }
+
+    private fun isSafeHttpsUrl(value: String): Boolean =
+        runCatching { isSafeHttpsUrl(URL(value)) }.getOrDefault(false)
+
+    private fun isSafeHttpsUrl(url: URL): Boolean =
+        url.protocol.equals("https", ignoreCase = true) &&
+            !url.host.isNullOrBlank() && url.userInfo == null
 
     private const val MAX_REDIRECTS = 5
     private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
