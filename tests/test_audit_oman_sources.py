@@ -177,7 +177,7 @@ class StacResolverTests(unittest.TestCase):
         listing = "Copernicus_DSM_COG_10_N16_00_E051_00_DEM\nCopernicus_DSM_COG_10_N16_00_E052_00_DEM\n"
         result = resolve_dem_source(source, [51, 16, 53, 17], lambda _url, _hosts: listing)
         self.assertEqual(result["listedTileCount"], 2)
-        self.assertEqual(len(result["unlistedGridCells"]), 0)
+        self.assertEqual(result["bboxUnlistedGridCells"], [])
 
 
     def test_discovers_all_hot_country_collections_and_asset_metadata(self):
