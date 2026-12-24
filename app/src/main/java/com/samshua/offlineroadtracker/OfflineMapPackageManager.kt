@@ -29,7 +29,7 @@ internal class OfflineMapPackageManager(context: Context) {
     }
 
     @Synchronized
-    fun importPackage(input: InputStream): InstalledOfflineMapPackage {
+    fun importPackage(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage {
         if (!root.exists()) require(root.mkdirs()) { "تعذر إنشاء مجلد الحزم" }
         require(root.isDirectory) { "مسار الحزم غير صالح" }
         // GitHub Actions downloads artifacts as a ZIP containing the actual
@@ -53,14 +53,14 @@ internal class OfflineMapPackageManager(context: Context) {
                 }
             }
             val packageFile = nested ?: uploaded
-            return FileInputStream(packageFile).use { importPackageArchive(it) }
+            return FileInputStream(packageFile).use { importPackageArchive(it, expectedLayerType) }
         } finally {
             nested?.delete()
             uploaded.delete()
         }
     }
 
-    private fun importPackageArchive(input: InputStream): InstalledOfflineMapPackage {
+    private fun importPackageArchive(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage {
         if (!root.exists()) require(root.mkdirs()) { "تعذر إنشاء مجلد الحزم" }
         require(root.isDirectory) { "مسار الحزم غير صالح" }
         val staging = File(root, ".staging-" + UUID.randomUUID())
@@ -101,6 +101,9 @@ internal class OfflineMapPackageManager(context: Context) {
             }
             val manifest = JSONObject(String(manifestBytes ?: throw IllegalArgumentException("manifest.json مفقود"), Charsets.UTF_8))
             val installed = validate(manifest, staging)
+            require(expectedLayerType == null || installed.layerType == expectedLayerType) {
+                "نوع الطبقة داخل الحزمة لا يطابق نوع التنزيل المطلوب"
+            }
             val listedFiles = (0 until manifest.getJSONArray("assets").length()).map {
                 manifest.getJSONArray("assets").getJSONObject(it).getString("file")
             }.toSet()
