@@ -40,6 +40,15 @@ class TerrainTileGridTests(unittest.TestCase):
         self.assertTrue(any(x == 0 for _z, x, _y in tiles))
         self.assertEqual(tiles, sorted(set(tiles), key=lambda tile: (tile[2], tile[1])))
 
+    def test_antimeridian_bbox_handles_exact_world_edge_endpoints(self):
+        from scripts.terrain_tile_grid import iter_xyz_tiles_for_bbox
+        east_edge = list(iter_xyz_tiles_for_bbox(170, -10, -180, 10, 3))
+        west_edge = list(iter_xyz_tiles_for_bbox(180, -10, -170, 10, 3))
+        self.assertTrue(east_edge)
+        self.assertTrue(west_edge)
+        self.assertTrue(all(x == 7 for _z, x, _y in east_edge))
+        self.assertTrue(all(x == 0 for _z, x, _y in west_edge))
+
     def test_antimeridian_tile_limit_applies_to_combined_ranges(self):
         from scripts.terrain_tile_grid import iter_xyz_tiles_for_bbox
         with self.assertRaises(ValueError):

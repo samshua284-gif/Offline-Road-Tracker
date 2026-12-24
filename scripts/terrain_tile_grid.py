@@ -121,9 +121,18 @@ def iter_xyz_tiles_for_bbox(
 
     # A west > east bbox crosses the antimeridian. Split it into two ordinary
     # boxes and merge their XYZ coordinates so the safety limit applies globally.
-    boxes = ((west, south, east, north),) if west < east else (
-        (west, south, 180.0, north), (-180.0, south, east, north)
-    )
+    if west < east:
+        boxes = ((west, south, east, north),)
+    else:
+        # A bbox may start or end exactly on ±180°. Do not pass a zero-width
+        # half to bbox_to_tile_range; retain only the non-empty world-edge box.
+        boxes = tuple(
+            box for box in (
+                (west, south, 180.0, north),
+                (-180.0, south, east, north),
+            )
+            if box[0] < box[2]
+        )
     tiles = set()
     for box in boxes:
         min_x, min_y, max_x, max_y = bbox_to_tile_range(*box, zoom)
