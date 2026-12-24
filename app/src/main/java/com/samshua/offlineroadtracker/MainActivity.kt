@@ -848,29 +848,51 @@ private fun RoadTrackerApp(
                         }
                     }
                     selectedMapCoordinate?.let { coordinate ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.58f)
+                            ),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp, androidx.compose.ui.graphics.Color(0xFF8B5A2B)
+                            ),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        ) {
                             Column(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text("إحداثيات الموقع المحدد", style = MaterialTheme.typography.titleSmall)
-                                Text(String.format(Locale.US, "%.6f, %.6f", coordinate.latitude, coordinate.longitude))
+                                Text("إحداثيات الموقع المحدد", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    String.format(Locale.US, "%.6f, %.6f", coordinate.latitude, coordinate.longitude),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    TextButton(onClick = { selectedMapCoordinate = null }) { Text("إغلاق") }
-                                    OutlinedButton(onClick = {
-                                        placeBeingEdited = null
-                                        placeNameDraft = ""
-                                        showPlaceNameDialog = true
-                                    }) { Text("حفظ المكان") }
-                                    Button(onClick = {
-                                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                        val coordinates = String.format(Locale.US, "%.6f, %.6f", coordinate.latitude, coordinate.longitude)
-                                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Map coordinates", coordinates))
-                                        locationMessage = "تم نسخ الإحداثيات"
-                                    }) { Text("نسخ الإحداثيات") }
+                                    TextButton(
+                                        onClick = { selectedMapCoordinate = null },
+                                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp)
+                                    ) { Text("إغلاق", style = MaterialTheme.typography.labelSmall) }
+                                    OutlinedButton(
+                                        onClick = {
+                                            placeBeingEdited = null
+                                            placeNameDraft = ""
+                                            showPlaceNameDialog = true
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp)
+                                    ) { Text("حفظ المكان", style = MaterialTheme.typography.labelSmall) }
+                                    Button(
+                                        onClick = {
+                                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                            val coordinates = String.format(Locale.US, "%.6f, %.6f", coordinate.latitude, coordinate.longitude)
+                                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Map coordinates", coordinates))
+                                            locationMessage = "تم نسخ الإحداثيات"
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp)
+                                    ) { Text("نسخ الإحداثيات", style = MaterialTheme.typography.labelSmall) }
                                 }
                             }
                         }

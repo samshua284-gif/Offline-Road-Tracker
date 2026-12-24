@@ -364,7 +364,8 @@ def head_source(url: str) -> dict[str, Any]:
 def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[str, Any]] = fetch_json,
                  head: Callable[[str], dict[str, Any]] = head_source,
                  external_json: Callable[[str, set[str]], dict[str, Any]] = fetch_external_json,
-                 get_text: Callable[[str, set[str]], str] = fetch_text) -> dict[str, Any]:
+                 get_text: Callable[[str, set[str]], str] = fetch_text,
+                 satellite_max_pages: int = 50) -> dict[str, Any]:
     raw = registry_path.read_bytes()
     registry = json.loads(raw.decode("utf-8"))
     hot = resolve_hot_sources(registry, get_json)
