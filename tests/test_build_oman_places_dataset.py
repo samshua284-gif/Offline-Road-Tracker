@@ -94,6 +94,28 @@ class OmanPlacesDatasetTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"previous-valid-package")
             self.assertFalse(path.with_suffix(".zip.tmp").exists())
 
+    def test_package_writer_checks_actual_row_count_and_duplicate_ids(self):
+        rows = records_to_rows([feature("way/47", "Wadi Count", LineString([(55,20),(56,21)]))])
+        tsv = make_tsv(rows)
+        manifest = make_manifest(tsv, len(rows) + 1, "hot-waterways", "2026-11-04")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "places.zip"
+            with self.assertRaisesRegex(ValueError, "row count"):
+                write_package(path, manifest, tsv)
+            duplicate_tsv = make_tsv(rows + [rows[0]])
+            duplicate_manifest = make_manifest(duplicate_tsv, 2, "hot-waterways", "2026-11-04")
+            with self.assertRaisesRegex(ValueError, "duplicate place ID"):
+                write_package(path, duplicate_manifest, duplicate_tsv)
+
+    def test_package_writer_rejects_invalid_search_coordinates(self):
+        rows = records_to_rows([feature("way/48", "Wadi Coordinates", LineString([(55,20),(56,21)]))])
+        rows[0][2] = "nan"
+        tsv = make_tsv(rows)
+        manifest = make_manifest(tsv, 1, "hot-waterways", "2026-11-04")
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, "invalid coordinates"):
+                write_package(Path(tmp) / "places.zip", manifest, tsv)
+
     def test_package_writer_rejects_invalid_manifest_feature_count(self):
         rows = records_to_rows([feature("way/46", "Wadi Count", LineString([(55,20),(56,21)]))])
         tsv = make_tsv(rows)

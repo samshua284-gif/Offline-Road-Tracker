@@ -181,6 +181,51 @@ def make_manifest(tsv: bytes, feature_count: int, release: str, release_date: st
     }
 
 
+def _validate_places_tsv(tsv: bytes, expected_count: int) -> None:
+    """Validate the actual packaged search rows, not only their checksum."""
+    expected_header = [
+        "id", "name", "latitude", "longitude", "category", "country_code",
+        "name_ar", "name_source", "source_id", "name_language",
+        "alternate_names", "alternate_name_records",
+    ]
+    try:
+        text = tsv.decode("utf-8")
+        reader = csv.reader(io.StringIO(text, newline=""), delimiter="\\t")
+        header = next(reader, None)
+        if header != expected_header:
+            raise ValueError("Unexpected places TSV header")
+        seen_ids: set[str] = set()
+        count = 0
+        for row in reader:
+            if len(row) != len(expected_header):
+                raise ValueError("Places TSV row has an invalid column count")
+            place_id, name, latitude, longitude = row[:4]
+            if not place_id or place_id in seen_ids:
+                raise ValueError("Places TSV contains a missing or duplicate place ID")
+            seen_ids.add(place_id)
+            if not name.strip() or row[5] != "OM":
+                raise ValueError("Places TSV contains an empty name or invalid country code")
+            lat, lon = float(latitude), float(longitude)
+            import math
+            if not math.isfinite(lat) or not math.isfinite(lon) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError("Places TSV contains invalid coordinates")
+            aliases = json.loads(row[11])
+            if not isinstance(aliases, list):
+                raise ValueError("Places TSV alternate-name records must be a JSON array")
+            for alias in aliases:
+                if not isinstance(alias, dict) or not isinstance(alias.get("name"), str) or not alias["name"].strip():
+                    raise ValueError("Places TSV contains an invalid alternate-name record")
+            count += 1
+    except (UnicodeDecodeError, csv.Error, StopIteration, json.JSONDecodeError, TypeError) as exc:
+        raise ValueError("Generated Oman places TSV is malformed") from exc
+    except (ValueError, OverflowError) as exc:
+        if str(exc).startswith(("Unexpected", "Places TSV", "Generated Oman")):
+            raise
+        raise ValueError("Places TSV contains invalid numeric coordinates") from exc
+    if count != expected_count:
+        raise ValueError("Places TSV row count does not match manifest featureCount")
+
+
 def write_package(output: Path, manifest: dict[str, Any], tsv: bytes) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(output.suffix + ".tmp")
@@ -203,8 +248,10 @@ def write_package(output: Path, manifest: dict[str, Any], tsv: bytes) -> None:
             expected_hash = stored_manifest.get("sha256")
             if not isinstance(expected_hash, str) or hashlib.sha256(stored_tsv).hexdigest() != expected_hash:
                 raise ValueError("Generated Oman places TSV hash does not match its manifest")
-            if not isinstance(stored_manifest.get("featureCount"), int) or stored_manifest["featureCount"] < 0:
+            feature_count = stored_manifest.get("featureCount")
+            if isinstance(feature_count, bool) or not isinstance(feature_count, int) or feature_count < 0:
                 raise ValueError("Generated Oman places feature count is invalid")
+            _validate_places_tsv(stored_tsv, feature_count)
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
