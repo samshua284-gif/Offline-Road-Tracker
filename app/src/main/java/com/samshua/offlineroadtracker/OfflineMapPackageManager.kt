@@ -526,11 +526,22 @@ internal class OfflineMapPackageManager(context: Context) {
             }
         }
 
+        val vectorAssetCount = (0 until assets.length()).count {
+            assets.getJSONObject(it).optString("role") == "vector"
+        }
         when (type) {
-            "road" -> require(roles == setOf("vector")) { "حزمة الطرق تتطلب ملف MVT متجهاً" }
-            "satellite" -> require(roles == setOf("raster")) { "حزمة الأقمار الصناعية تتطلب ملفاً نقطياً" }
-            "hybrid" -> require(roles.containsAll(setOf("vector", "raster"))) { "حزمة Hybrid تتطلب صوراً وبيانات طرق متجهة" }
-            "terrain" -> require(roles == setOf("raster-dem")) { "حزمة Terrain تتطلب بيانات ارتفاع raster-dem" }
+            "road" -> require(roles == setOf("vector") && vectorAssetCount == 1 && assets.length() == 1) {
+                "حزمة الطرق تتطلب ملف MVT متجهاً واحداً"
+            }
+            "satellite" -> require(roles == setOf("raster") && assets.length() == 1) {
+                "حزمة الأقمار الصناعية تتطلب ملف صور نقطية واحداً"
+            }
+            "hybrid" -> require(roles == setOf("vector", "raster") && vectorAssetCount == 1 && assets.length() == 2) {
+                "حزمة Hybrid تتطلب ملف صور وملف MVT متجهاً واحداً لكل منهما"
+            }
+            "terrain" -> require(roles == setOf("raster-dem") && assets.length() == 1) {
+                "حزمة Terrain تتطلب ملف ارتفاعات raster-dem واحداً"
+            }
         }
         return InstalledOfflineMapPackage(id, version, region, type, assets.length(), attributions.distinct())
     }
