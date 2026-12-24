@@ -373,7 +373,21 @@ private fun RoadTrackerApp(
     var activeOfflineMapPackageId by remember {
         mutableStateOf(appPreferences.getString("active_offline_map_package", null))
     }
+    LaunchedEffect(offlineDownloadWorkInfos) {
+        val completedPackage = offlineDownloadWorkInfos.firstOrNull { workInfo ->
+            workInfo.state == WorkInfo.State.SUCCEEDED &&
+                !workInfo.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_PACKAGE_ID).isNullOrBlank()
+        }
+        if (completedPackage != null) {
+            installedMapPackages = withContext(Dispatchers.IO) { offlineMapPackageManager.listInstalled() }
+            val layer = completedPackage.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_LAYER_TYPE) ?: "غير معروفة"
+            val region = completedPackage.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_REGION) ?: ""
+            mapPackageStatus = "اكتمل التنزيل والتحقق والتثبيت تلقائياً • $layer • $region"
+        }
+    }
     var mapPackageStatus by remember { mutableStateOf("لم يتم استيراد حزم خرائط PMTiles بعد") }
+    var packageDownloadUrl by remember { mutableStateOf("") }
+    var packageDownloadSha256 by remember { mutableStateOf("") }
     var mapPackageImportRunning by remember { mutableStateOf(false) }
     val mapPackagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -1536,6 +1550,52 @@ private fun RoadTrackerApp(
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
+                Text("تنزيل وتثبيت حزمة موثقة", style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+                Text("أدخل رابط HTTPS لحزمة ZIP وبصمة SHA-256 المنشورة من مصدرها. سيجري التحقق ثم تثبيت الطبقة تلقائياً.",
+                    modifier = Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = packageDownloadUrl,
+                    onValueChange = { packageDownloadUrl = it.trim() },
+                    label = { Text("رابط الحزمة HTTPS") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                )
+                OutlinedTextField(
+                    value = packageDownloadSha256,
+                    onValueChange = { packageDownloadSha256 = it.trim().lowercase(Locale.US) },
+                    label = { Text("SHA-256 (64 خانة)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                )
+                listOf("road", "satellite", "hybrid", "terrain").forEach { layerType ->
+                    val layerLabel = when (layerType) {
+                        "road" -> "تنزيل الطرق"
+                        "satellite" -> "تنزيل صور الأقمار الصناعية"
+                        "hybrid" -> "تنزيل الخريطة الهجينة"
+                        else -> "تنزيل التضاريس"
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                OfflineAssetDownloadWorker.enqueue(
+                                    context = context,
+                                    sourceUrl = packageDownloadUrl,
+                                    relativePath = "packages/$layerType.zip",
+                                    expectedSha256 = packageDownloadSha256,
+                                    expectedLayerType = layerType
+                                )
+                            }.onSuccess {
+                                mapPackageStatus = "تمت جدولة $layerLabel؛ سيبدأ التحقق والتثبيت بعد التنزيل"
+                            }.onFailure { error ->
+                                mapPackageStatus = "تعذر بدء التنزيل: ${error.message ?: "تحقق من الرابط والبصمة"}"
+                            }
+                        },
+                        enabled = !mapPackageImportRunning && packageDownloadUrl.isNotBlank() &&
+                            packageDownloadSha256.matches(Regex("[a-fA-F0-9]{64}")),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                    ) { Text(layerLabel) }
+                }
                 Button(
                     onClick = { mapPackagePicker.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
                     enabled = !mapPackageImportRunning,

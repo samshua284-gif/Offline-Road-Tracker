@@ -34,7 +34,7 @@ class OfflineAssetDownloadWorker(
         if (expectedLayerType != null &&
             (expectedLayerType !in SUPPORTED_PACKAGE_LAYERS ||
                 !relativePath.endsWith(".zip", ignoreCase = true) ||
-                expectedSha256.isNullOrBlank())) return Result.failure()
+                expectedSha256?.matches(Regex("[a-fA-F0-9]{64}")) != true)) return Result.failure()
         if (relativePath.isBlank() || relativePath.startsWith("/") ||
             relativePath.split('/').any { it.isBlank() || it == "." || it == ".." ||
                 !it.matches(Regex("[A-Za-z0-9._-]+")) }) {
@@ -160,7 +160,7 @@ class OfflineAssetDownloadWorker(
             require(expectedLayerType == null ||
                 (expectedLayerType in SUPPORTED_PACKAGE_LAYERS &&
                     relativePath.endsWith(".zip", ignoreCase = true) &&
-                    !expectedSha256.isNullOrBlank())) {
+                    expectedSha256?.matches(Regex("[a-fA-F0-9]{64}")) == true)) {
                 "Package downloads require a supported layer type and a pinned SHA-256"
             }
             val input = Data.Builder()
