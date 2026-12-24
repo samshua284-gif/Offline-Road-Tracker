@@ -180,8 +180,8 @@ class CopernicusDemTileTests(unittest.TestCase):
                 return False
             def read(self, _size):
                 return (
-                    b"Copernicus_DSM_COG_10_N00_00_E179_00_DEM\\n"
-                    b"Copernicus_DSM_COG_10_N00_00_W180_00_DEM\\n"
+                    b"Copernicus_DSM_COG_10_N00_00_E179_00_DEM\n"
+                    b"Copernicus_DSM_COG_10_N00_00_W180_00_DEM\n"
                 )
 
         with tempfile.TemporaryDirectory() as directory:
