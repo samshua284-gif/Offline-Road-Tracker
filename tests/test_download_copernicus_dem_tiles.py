@@ -18,7 +18,7 @@ class CopernicusDemTileTests(unittest.TestCase):
         self.assertIsNone(parse_tile_name("Copernicus_DSM_COG_30_N23_00_E058_00_DEM", "10"))
 
     def test_tile_list_is_deduplicated_and_sorted(self):
-        text = "\\n".join([
+        text = "\n".join([
             "Copernicus_DSM_COG_10_N24_00_E058_00_DEM",
             "Copernicus_DSM_COG_10_N23_00_E058_00_DEM",
             "Copernicus_DSM_COG_10_N24_00_E058_00_DEM",

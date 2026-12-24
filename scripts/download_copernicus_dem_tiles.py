@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Iterable
 
 TILE_RE = re.compile(
-    r"Copernicus_DSM_COG_(?P<resolution>10|30)_(?P<ns>[NS])(?P<lat>\\d{2})_00_"
-    r"(?P<ew>[EW])(?P<lon>\\d{3})_00_DEM"
+    r"Copernicus_DSM_COG_(?P<resolution>10|30)_(?P<ns>[NS])(?P<lat>\d{2})_00_"
+    r"(?P<ew>[EW])(?P<lon>\d{3})_00_DEM"
 )
 BASES = {
     "glo30": ("https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com", "10"),
@@ -88,7 +88,7 @@ def fetch(url: str, destination: Path, max_bytes: int) -> tuple[int, str]:
                 out.write(chunk)
         with temporary.open("rb") as source:
             header = source.read(4)
-        if header not in (b"II*\\x00", b"MM\\x00*"):
+        if header not in (b"II*\x00", b"MM\x00*"):
             raise ValueError(f"download is not a TIFF/COG: {url}")
         temporary.replace(destination)
         return size, digest.hexdigest()
