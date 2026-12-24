@@ -112,6 +112,47 @@ class StacResolverTests(unittest.TestCase):
         self.assertEqual(result["pagesScanned"], 1)
         self.assertEqual(result["selectedSceneCount"], 1)
 
+    def test_satellite_follows_next_pages_until_search_is_complete(self):
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
+            "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,
+            "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
+            "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
+            "groundSampleDistanceMetres": 10, "selectionPolicy": "best cloud"}
+        def item(identifier, tile):
+            return {"id": identifier, "type": "Feature",
+                "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 5, "s2:mgrs_tile": tile},
+                "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}}
+        first = {"features": [item("scene-a", "40RCP")], "links": [
+            {"rel": "next", "href": "https://earth-search.aws.element84.com/v1/search?page=2"}]}
+        second = {"features": [item("scene-b", "40RDP")], "links": []}
+        seen = []
+        def fake_get(url, _hosts):
+            seen.append(url)
+            return first if "page=2" not in url else second
+        result = resolve_satellite_source(source,
+            now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=fake_get, max_pages=50)
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(result["paginationComplete"])
+        self.assertFalse(result["nextPageAvailable"])
+        self.assertEqual(result["pagesScanned"], 2)
+        self.assertEqual(result["selectedSceneCount"], 2)
+
+    def test_satellite_rejects_repeated_next_page_url(self):
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
+            "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,
+            "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
+            "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
+            "groundSampleDistanceMetres": 10, "selectionPolicy": "best cloud"}
+        item = {"id": "scene", "type": "Feature",
+            "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 5, "s2:mgrs_tile": "40RCP"},
+            "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}}
+        def fake_get(url, _hosts):
+            return {"features": [item], "links": [
+                {"rel": "next", "href": "https://earth-search.aws.element84.com/v1/search?page=2"}]}
+        with self.assertRaisesRegex(RuntimeError, "pagination loop"):
+            resolve_satellite_source(source,
+                now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=fake_get, max_pages=50)
+
     def test_satellite_rejects_scene_without_tile_metadata(self):
         source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
             "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,

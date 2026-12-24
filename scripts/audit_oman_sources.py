@@ -205,7 +205,7 @@ def resolve_hot_sources(registry: dict[str, Any], get_json: Callable[[str], dict
 
 def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = None,
                              get_json: Callable[[str, set[str]], dict[str, Any]] = fetch_external_json,
-                             max_pages: int = 10) -> dict[str, Any]:
+                             max_pages: int = 50) -> dict[str, Any]:
     host = urlparse(str(source["stacApi"])).hostname
     allowed_hosts = {str(host)}
     current = now or dt.datetime.now(dt.timezone.utc)
@@ -218,6 +218,7 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
     }
     url = str(source["stacApi"])
     items: list[dict[str, Any]] = []
+    visited_page_urls: set[str] = set()
     for page in range(max_pages):
         if page == 0:
             params = urllib.parse.urlencode({
@@ -229,6 +230,10 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
             page_url = url + "?" + params
         else:
             page_url = url
+        page_url = require_https(page_url, allowed_hosts)
+        if page_url in visited_page_urls:
+            raise RuntimeError(f"Sentinel-2 STAC pagination loop detected at page {page + 1}")
+        visited_page_urls.add(page_url)
         document = get_json(page_url, allowed_hosts)
         features = document.get("features")
         if not isinstance(features, list):
@@ -239,6 +244,8 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
             break
         next_link = next_links[0]
         url = require_https(str(next_link["href"]), allowed_hosts)
+        if url in visited_page_urls:
+            raise RuntimeError(f"Sentinel-2 STAC pagination loop detected at page {page + 1}")
     if not items:
         raise RuntimeError("No Sentinel-2 L2A scenes found for Oman in the configured lookback period")
 
@@ -318,7 +325,8 @@ def parse_dem_tile(name: str) -> tuple[int, int] | None:
 
 
 def resolve_dem_source(source: dict[str, Any], bbox: list[float],
-                       get_text: Callable[[str, set[str]], str] = fetch_text) -> dict[str, Any]:
+                       get_text: Callable[[str, set[str]], str] = fetch_text,
+                 satellite_max_pages: int = 50) -> dict[str, Any]:
     base = str(source["tileList"])
     host = urlparse(base).hostname
     if not host or not host.endswith(".s3.amazonaws.com"):
@@ -388,7 +396,8 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
             geonames.append({"sourceId": source["id"], "license": source.get("license"),
                              "attribution": source.get("attribution"), "asset": head(str(source["download"]))})
     satellite_sources = [s for s in registry["sources"] if s.get("stacApi")]
-    satellite = [resolve_satellite_source(s, get_json=external_json) for s in satellite_sources]
+    satellite = [resolve_satellite_source(s, get_json=external_json, max_pages=satellite_max_pages)
+                 for s in satellite_sources]
     terrain_sources = [s for s in registry["sources"] if s.get("tileList")]
     terrain = [resolve_dem_source(s, registry["region"].get("bbox", [51.8, 16.6, 60.0, 26.5]), get_text)
                for s in terrain_sources]
@@ -417,9 +426,13 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", default="oman-source-audit.json")
+    parser.add_argument("--satellite-max-pages", type=int, default=50,
+                        help="Maximum Sentinel-2 STAC pages to inspect (default: 50; hard limit: 100)")
     args = parser.parse_args()
+    if not 1 <= args.satellite_max_pages <= 100:
+        parser.error("--satellite-max-pages must be between 1 and 100")
     try:
-        report = build_report()
+        report = build_report(satellite_max_pages=args.satellite_max_pages)
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
