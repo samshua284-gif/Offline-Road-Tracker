@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.UUID
+import java.net.URL
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipFile
 
@@ -400,7 +401,9 @@ internal class OfflineMapPackageManager(context: Context) {
             listOf("name", "url", "release", "license", "attribution").forEach { key ->
                 require(source.optString(key).isNotBlank()) { "بيانات المصدر $sourceId ناقصة: $key" }
             }
-            require(source.optString("url").startsWith("https://", true)) { "رابط المصدر يجب أن يستخدم HTTPS" }
+            require(isSafeHttpsSourceUrl(source.optString("url"))) {
+                "رابط المصدر يجب أن يستخدم HTTPS صالحاً دون بيانات اعتماد مضمّنة"
+            }
             attributions += source.optString("attribution")
         }
 
@@ -553,6 +556,14 @@ internal class OfflineMapPackageManager(context: Context) {
         }
         return InstalledOfflineMapPackage(id, version, region, type, assets.length(), attributions.distinct())
     }
+
+    private fun isSafeHttpsSourceUrl(value: String): Boolean =
+        runCatching {
+            URL(value).let { url ->
+                url.protocol.equals("https", ignoreCase = true) &&
+                    !url.host.isNullOrBlank() && url.userInfo == null
+            }
+        }.getOrDefault(false)
 
     private fun validateHeader(file: File, role: String) {
         val header = ByteArray(HEADER_SIZE)
