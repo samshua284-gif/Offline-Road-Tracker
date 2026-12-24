@@ -190,7 +190,7 @@ def _validate_places_tsv(tsv: bytes, expected_count: int) -> None:
     ]
     try:
         text = tsv.decode("utf-8")
-        reader = csv.reader(io.StringIO(text, newline=""), delimiter="\\t")
+        reader = csv.reader(io.StringIO(text, newline=""), delimiter="\t")
         header = next(reader, None)
         if header != expected_header:
             raise ValueError("Unexpected places TSV header")
