@@ -231,7 +231,7 @@ class StacResolverTests(unittest.TestCase):
         result = resolve_dem_source(source, [51, 16, 53, 17], lambda _url, _hosts: listing)
         self.assertEqual(result["bboxUnlistedGridCells"], ["+16/+052"])
         self.assertEqual(result["coverageAssessment"], "requires_authoritative_boundary_intersection")
-        self.assertTrue(result["unlistedCellsAreNotCoverageGaps")
+        self.assertTrue(result["unlistedCellsAreNotCoverageGaps"])
 
 
 if __name__ == "__main__":
