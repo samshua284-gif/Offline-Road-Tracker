@@ -40,9 +40,9 @@ jobs:
           python-version: '3.12'
       - name: Download original Copernicus COG tiles
         run: |
-          python scripts/download_copernicus_dem_tiles.py \\
-            --resolution "${{ inputs.resolution }}" \\
-            --bbox "${{ inputs.west }}" "${{ inputs.south }}" "${{ inputs.east }}" "${{ inputs.north }}" \\
+          python scripts/download_copernicus_dem_tiles.py \
+            --resolution "${{ inputs.resolution }}" \
+            --bbox "${{ inputs.west }}" "${{ inputs.south }}" "${{ inputs.east }}" "${{ inputs.north }}" \
             --output artifacts/copernicus-dem
       - name: Upload source COGs and provenance manifest
         uses: actions/upload-artifact@v4
