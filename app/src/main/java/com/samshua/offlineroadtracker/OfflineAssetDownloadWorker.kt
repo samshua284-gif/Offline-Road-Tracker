@@ -229,7 +229,8 @@ class OfflineAssetDownloadWorker(
 
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "offline-asset-${relativePath.replace('/', '-')}",
-                ExistingWorkPolicy.KEEP,
+                // Serialize repeated requests for the same destination instead of silently dropping the newest request.
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request
             )
         }

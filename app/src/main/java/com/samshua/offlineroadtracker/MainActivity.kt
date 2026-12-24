@@ -1427,10 +1427,34 @@ private fun RoadTrackerApp(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                 )
-                if (offlineDownloadWorkInfos.isEmpty()) {
+                val visibleDownloadWorkInfos = offlineDownloadWorkInfos
+                    .filter { workInfo ->
+                        workInfo.tags.any { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) } ||
+                            workInfo.state == WorkInfo.State.ENQUEUED ||
+                            workInfo.state == WorkInfo.State.RUNNING ||
+                            workInfo.state == WorkInfo.State.BLOCKED
+                    }
+                    .groupBy { workInfo ->
+                        workInfo.tags.firstOrNull { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
+                            ?: "other-" + workInfo.id
+                    }
+                    .values
+                    .mapNotNull { group ->
+                        group.maxByOrNull { workInfo ->
+                            workInfo.tags.firstNotNullOfOrNull { tag ->
+                                tag.removePrefix(OfflineAssetDownloadWorker.TAG_REQUESTED_AT_PREFIX)
+                                    .takeIf { tag.startsWith(OfflineAssetDownloadWorker.TAG_REQUESTED_AT_PREFIX) }
+                                    ?.toLongOrNull()
+                            } ?: maxOf(
+                                workInfo.outputData.getLong(OfflineAssetDownloadWorker.KEY_RESULT_STARTED_AT, 0L),
+                                workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_STARTED_AT, 0L)
+                            )
+                        }
+                    }
+                if (visibleDownloadWorkInfos.isEmpty()) {
                     Text("لا توجد تنزيلات قيد التشغيل حالياً", modifier = Modifier.padding(horizontal = 24.dp))
                 } else {
-                    offlineDownloadWorkInfos.forEach { workInfo ->
+                    visibleDownloadWorkInfos.forEach { workInfo ->
                         val downloaded = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_BYTES, 0L)
                         val total = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_TOTAL_BYTES, -1L)
                         val layerType = workInfo.tags.firstOrNull { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
