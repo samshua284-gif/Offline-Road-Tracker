@@ -41,6 +41,7 @@ class OfflineAssetDownloadWorker(
             return Result.failure()
         }
 
+        val workStartedAt = System.currentTimeMillis()
         return try {
             val root = File(applicationContext.filesDir, DOWNLOAD_DIRECTORY)
             if (!root.exists() && !root.mkdirs()) {
@@ -61,6 +62,7 @@ class OfflineAssetDownloadWorker(
             setProgress(
                 Data.Builder()
                     .putString(KEY_PROGRESS_STAGE, STAGE_DOWNLOADING)
+                    .putLong(KEY_PROGRESS_STARTED_AT, workStartedAt)
                     .putLong(KEY_PROGRESS_BYTES, 0L)
                     .putLong(KEY_PROGRESS_TOTAL_BYTES, -1L)
                     .build()
@@ -78,6 +80,7 @@ class OfflineAssetDownloadWorker(
                         setProgressAsync(
                             Data.Builder()
                                 .putString(KEY_PROGRESS_STAGE, STAGE_DOWNLOADING)
+                                .putLong(KEY_PROGRESS_STARTED_AT, workStartedAt)
                                 .putLong(KEY_PROGRESS_BYTES, downloadedBytes)
                                 .putLong(KEY_PROGRESS_TOTAL_BYTES, totalBytes)
                                 .build()
@@ -94,6 +97,7 @@ class OfflineAssetDownloadWorker(
                 setProgress(
                     Data.Builder()
                         .putString(KEY_PROGRESS_STAGE, STAGE_INSTALLING)
+                        .putLong(KEY_PROGRESS_STARTED_AT, workStartedAt)
                         .putLong(KEY_PROGRESS_BYTES, downloaded.bytesDownloaded)
                         .putLong(KEY_PROGRESS_TOTAL_BYTES, downloaded.bytesDownloaded)
                         .build()
@@ -106,6 +110,7 @@ class OfflineAssetDownloadWorker(
             // Publish a final 100% value only after any requested package installation succeeds.
             setProgress(
                 Data.Builder()
+                    .putLong(KEY_PROGRESS_STARTED_AT, workStartedAt)
                     .putLong(KEY_PROGRESS_BYTES, downloaded.bytesDownloaded)
                     .putLong(KEY_PROGRESS_TOTAL_BYTES, downloaded.bytesDownloaded)
                     .build()
@@ -113,6 +118,7 @@ class OfflineAssetDownloadWorker(
             Result.success(
                 Data.Builder()
                     .putString(KEY_RESULT_PATH, relativePath)
+                    .putLong(KEY_RESULT_STARTED_AT, workStartedAt)
                     .putLong(KEY_RESULT_BYTES, downloaded.bytesDownloaded)
                     .putString(KEY_RESULT_SHA256, downloaded.sha256)
                     .apply {
@@ -125,17 +131,18 @@ class OfflineAssetDownloadWorker(
                     .build()
             )
         } catch (error: IllegalArgumentException) {
-            failure(error)
+            failure(error, workStartedAt)
         } catch (error: SecurityException) {
-            failure(error)
+            failure(error, workStartedAt)
         } catch (error: Exception) {
-            if (runAttemptCount < MAX_RETRIES) Result.retry() else failure(error)
+            if (runAttemptCount < MAX_RETRIES) Result.retry() else failure(error, workStartedAt)
         }
     }
 
-    private fun failure(error: Throwable): Result =
+    private fun failure(error: Throwable, workStartedAt: Long): Result =
         Result.failure(
             Data.Builder()
+                .putLong(KEY_RESULT_STARTED_AT, workStartedAt)
                 .putString(KEY_RESULT_ERROR, (error.message ?: error.javaClass.simpleName).take(500))
                 .build()
         )
@@ -152,6 +159,8 @@ class OfflineAssetDownloadWorker(
         const val KEY_RESULT_LAYER_TYPE = "result_layer_type"
         const val KEY_RESULT_REGION = "result_region"
         const val KEY_RESULT_ERROR = "result_error"
+        const val KEY_RESULT_STARTED_AT = "result_started_at"
+        const val KEY_PROGRESS_STARTED_AT = "progress_started_at"
         const val KEY_PROGRESS_STAGE = "progress_stage"
         const val STAGE_DOWNLOADING = "downloading"
         const val STAGE_INSTALLING = "installing"

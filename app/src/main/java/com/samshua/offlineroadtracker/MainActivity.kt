@@ -375,25 +375,51 @@ private fun RoadTrackerApp(
     }
     var mapPackageStatus by remember { mutableStateOf("لم يتم استيراد حزم خرائط PMTiles بعد") }
     LaunchedEffect(offlineDownloadWorkInfos) {
-        val completedPackage = offlineDownloadWorkInfos.firstOrNull { workInfo ->
-            workInfo.state == WorkInfo.State.SUCCEEDED &&
-                !workInfo.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_PACKAGE_ID).isNullOrBlank()
-        }
-        if (completedPackage != null) {
-            installedMapPackages = withContext(Dispatchers.IO) { offlineMapPackageManager.listInstalled() }
-            val layer = completedPackage.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_LAYER_TYPE) ?: "غير معروفة"
-            val region = completedPackage.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_REGION) ?: ""
-            mapPackageStatus = "اكتمل التنزيل والتحقق والتثبيت تلقائياً • $layer • $region"
-        } else {
-            val failedPackage = offlineDownloadWorkInfos.firstOrNull { workInfo ->
-                workInfo.state == WorkInfo.State.FAILED &&
-                    workInfo.tags.any { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
+        // WorkManager returns every historical item for a tag. Select the newest
+        // package attempt by its persisted start time so an older success cannot
+        // hide a newer failure (or an active download).
+        val latestPackageWork = offlineDownloadWorkInfos
+            .filter { workInfo ->
+                workInfo.tags.any { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
             }
-            if (failedPackage != null) {
-                val reason = failedPackage.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_ERROR)
+            .maxByOrNull { workInfo ->
+                maxOf(
+                    workInfo.outputData.getLong(OfflineAssetDownloadWorker.KEY_RESULT_STARTED_AT, 0L),
+                    workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_STARTED_AT, 0L)
+                )
+            }
+        when (latestPackageWork?.state) {
+            WorkInfo.State.SUCCEEDED -> {
+                if (!latestPackageWork.outputData
+                        .getString(OfflineAssetDownloadWorker.KEY_RESULT_PACKAGE_ID).isNullOrBlank()) {
+                    installedMapPackages = withContext(Dispatchers.IO) {
+                        offlineMapPackageManager.listInstalled()
+                    }
+                    val layer = latestPackageWork.outputData
+                        .getString(OfflineAssetDownloadWorker.KEY_RESULT_LAYER_TYPE) ?: "غير معروفة"
+                    val region = latestPackageWork.outputData
+                        .getString(OfflineAssetDownloadWorker.KEY_RESULT_REGION) ?: ""
+                    mapPackageStatus = "اكتمل التنزيل والتحقق والتثبيت تلقائياً • $layer • $region"
+                }
+            }
+            WorkInfo.State.FAILED -> {
+                val reason = latestPackageWork.outputData
+                    .getString(OfflineAssetDownloadWorker.KEY_RESULT_ERROR)
                     ?.takeIf { it.isNotBlank() } ?: "تعذر إكمال التنزيل أو التحقق من الحزمة"
                 mapPackageStatus = "فشل تنزيل أو تثبيت الحزمة: $reason"
             }
+            WorkInfo.State.RUNNING, WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> {
+                val layer = latestPackageWork.tags
+                    .firstOrNull { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
+                    ?.removePrefix(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) ?: ""
+                val stage = latestPackageWork.progress
+                    .getString(OfflineAssetDownloadWorker.KEY_PROGRESS_STAGE)
+                val stageLabel = if (stage == OfflineAssetDownloadWorker.STAGE_INSTALLING) {
+                    "جارٍ التحقق والتثبيت"
+                } else "جارٍ التنزيل"
+                mapPackageStatus = "$stageLabel • $layer"
+            }
+            else -> Unit
         }
     }
     var packageDownloadUrl by remember { mutableStateOf("") }
