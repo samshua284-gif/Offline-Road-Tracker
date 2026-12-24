@@ -192,6 +192,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
+        // MapLibre must be initialized before HttpRequestUtil triggers its HTTP class initialization.
+        MapLibre.getInstance(this)
         val mapRequestDispatcher = Dispatcher().apply {
             maxRequests = 4
             maxRequestsPerHost = 4
@@ -207,7 +209,6 @@ class MainActivity : ComponentActivity() {
                 }
                 .build()
         )
-        MapLibre.getInstance(this)
         arabicTts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val result = arabicTts?.setLanguage(Locale("ar"))
