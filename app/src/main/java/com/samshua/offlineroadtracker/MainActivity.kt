@@ -1282,6 +1282,31 @@ private fun RoadTrackerApp(
                             Text("ميل/س")
                         }
                         Divider()
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text("الرحلات المحفوظة", style = MaterialTheme.typography.titleMedium)
+                                if (tripHistory.isEmpty()) {
+                                    Text("لا توجد رحلات محفوظة بعد", style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    tripHistory.forEachIndexed { index, item ->
+                                        ListItem(
+                                            modifier = Modifier.clickable { selectedTrip = item },
+                                            headlineContent = { Text("رحلة ${index + 1} • ${item.savedAt}") },
+                                            supportingContent = {
+                                                Text(String.format(
+                                                    Locale.US, "%.2f كم • %02d:%02d:%02d • متوسط %.1f كم/س",
+                                                    item.distanceMeters / 1000f,
+                                                    item.durationSeconds / 3600,
+                                                    (item.durationSeconds % 3600) / 60,
+                                                    item.durationSeconds % 60,
+                                                    item.averageSpeedKmh
+                                                ))
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Text("مسجل الطريق", style = MaterialTheme.typography.titleMedium)
                         Text("الإصدار 1.0.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
