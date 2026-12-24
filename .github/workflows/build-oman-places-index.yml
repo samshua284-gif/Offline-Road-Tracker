@@ -1,0 +1,39 @@
+name: Build Oman offline places search index
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/build_oman_places_dataset.py"
+      - "scripts/audit_oman_sources.py"
+      - "scripts/inspect_oman_assets.py"
+      - "tests/test_build_oman_places_dataset.py"
+      - ".github/workflows/build-oman-places-index.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-places-index:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install GeoParquet reader and geometry support
+        run: python -m pip install --upgrade pyarrow shapely
+      - name: Run places index tests
+        run: python -m unittest tests.test_build_oman_places_dataset -v
+      - name: Build verified Oman offline places search package
+        run: python scripts/build_oman_places_dataset.py --output dist/oman-places-index.zip
+      - name: Upload importable places search package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oman-Offline-Places-Search-Index
+          path: dist/oman-places-index.zip
+          if-no-files-found: error
+          retention-days: 30
