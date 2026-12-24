@@ -1,7 +1,10 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from scripts.download_copernicus_dem_tiles import (
-    intersects, parse_tile_list, parse_tile_name, validate_bbox,
+    intersects, parse_tile_list, parse_tile_name, validate_bbox, write_manifest,
 )
 
 
@@ -30,6 +33,14 @@ class CopernicusDemTileTests(unittest.TestCase):
         tile = parse_tile_name("Copernicus_DSM_COG_10_N23_00_E058_00_DEM", "10")
         self.assertTrue(intersects(tile, (58.5, 23.5, 58.7, 23.8)))
         self.assertFalse(intersects(tile, (59, 23, 60, 24)))
+
+    def test_manifest_is_valid_json_with_real_trailing_newline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "source-manifest.json"
+            write_manifest(path, {"schemaVersion": 1, "tiles": []})
+            raw = path.read_bytes()
+            self.assertTrue(raw.endswith(b"\\n"))
+            self.assertEqual(json.loads(raw), {"schemaVersion": 1, "tiles": []})
 
     def test_bbox_validation_rejects_reversed_or_out_of_range(self):
         with self.assertRaises(ValueError):

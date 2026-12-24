@@ -96,6 +96,10 @@ def fetch(url: str, destination: Path, max_bytes: int) -> tuple[int, str]:
         temporary.unlink(missing_ok=True)
 
 
+def write_manifest(path: Path, manifest: dict) -> None:
+    path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+
+
 def build(args: argparse.Namespace) -> dict:
     resolution = "10" if args.resolution == "glo30" else "30"
     base, _ = BASES[args.resolution]
@@ -141,7 +145,7 @@ def build(args: argparse.Namespace) -> dict:
         "tiles": records,
         "processingNote": "Original COG elevation samples retained. Apply an authoritative country polygon before publishing country packages; never infer land coverage from the bbox."
     }
-    (out / "source-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    write_manifest(out / "source-manifest.json", manifest)
     return manifest
 
 
