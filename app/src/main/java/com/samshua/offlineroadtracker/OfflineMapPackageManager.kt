@@ -72,9 +72,12 @@ internal class OfflineMapPackageManager(context: Context) {
             val names = mutableSetOf<String>()
             var manifestBytes: ByteArray? = null
             var total = 0L
+            var entryCount = 0
             ZipInputStream(BufferedInputStream(input)).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
+                    entryCount++
+                    require(entryCount <= MAX_ARCHIVE_ENTRIES) { "عدد ملفات الحزمة يتجاوز الحد المسموح" }
                     require(!entry.isDirectory && names.add(entry.name)) { "مجلد أو ملف مكرر داخل الحزمة" }
                     if (entry.name == "manifest.json") {
                         val bytes = readBounded(zip, MAX_MANIFEST)
@@ -650,6 +653,7 @@ internal class OfflineMapPackageManager(context: Context) {
         private const val MAX_MANIFEST = 1024L * 1024
         private const val MAX_ASSET = 1024L * 1024 * 1024
         private const val MAX_GLYPH_FILE = 16L * 1024 * 1024
+        private const val MAX_ARCHIVE_ENTRIES = 1033
         private const val MAX_PACKAGE = 2L * 1024 * 1024 * 1024
         private const val MAX_WRAPPER_OVERHEAD = 64L * 1024 * 1024
     }
