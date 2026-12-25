@@ -719,7 +719,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         private const val DATABASE_NAME = "offline_places.db"
         private const val DATABASE_VERSION = 6
         private const val MAX_MANIFEST_BYTES = 1 * 1024 * 1024
-        private const val MAX_DATASET_BYTES = 50 * 1024 * 1024
+        private const val MAX_DATASET_BYTES = 128 * 1024 * 1024
 
         fun normalize(value: String): String {
             val withoutMarks = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
