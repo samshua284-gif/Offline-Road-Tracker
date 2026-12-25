@@ -587,8 +587,8 @@ internal class OfflineMapPackageManager(context: Context) {
             "satellite" -> require(roles == setOf("raster") && assets.length() == 1) {
                 "حزمة الأقمار الصناعية تتطلب ملف صور نقطية واحداً"
             }
-            "hybrid" -> require(roles == setOf("vector", "raster") && vectorAssetCount == 1 && assets.length() == 2) {
-                "حزمة Hybrid تتطلب ملف صور وملف MVT متجهاً واحداً لكل منهما"
+            "hybrid" -> require(roles == setOf("vector", "raster") && vectorAssetCount >= 1 && assets.length() in 2..8) {
+                "حزمة Hybrid تتطلب ملف صور واحداً وملف MVT متجهاً واحداً أو أكثر"
             }
             "terrain" -> require(roles == setOf("raster-dem") && assets.length() == 1) {
                 "حزمة Terrain تتطلب ملف ارتفاعات raster-dem واحداً"
