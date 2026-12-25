@@ -657,10 +657,19 @@ internal class OfflineMapPackageManager(context: Context) {
                     )
                 }
             }
+            // Always provide a visible base canvas. Without a background layer,
+            // MapLibre paints the empty areas black; this is especially noticeable
+            // for vector packages whose first tiles start at zoom 8.
+            val backgroundLayer = JSONObject()
+                .put("id", "offline-map-background")
+                .put("type", "background")
+                .put("paint", JSONObject().put("background-color", "#E9E6DF"))
+            val renderedLayers = JSONArray().put(backgroundLayer)
+            for (index in 0 until layers.length()) renderedLayers.put(layers.getJSONObject(index))
             val style = JSONObject().put("version", 8)
                 .put("name", "Offline ${installed.layerType} • ${installed.region}")
                 .put("sources", sources)
-                .put("layers", layers)
+                .put("layers", renderedLayers)
             if (manifest.optJSONObject("glyphs") != null) {
                 style.put("glyphs", "file://" + directory.absolutePath + "/glyphs/{fontstack}/{range}.pbf")
             }
