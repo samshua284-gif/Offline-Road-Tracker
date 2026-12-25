@@ -23,19 +23,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.23"
       - name: Install geospatial tools
         run: |
           sudo apt-get update
           sudo apt-get install -y gdal-bin
           python -m pip install --upgrade pip
           python -m pip install numpy rasterio shapely
-          go install github.com/protomaps/go-pmtiles@latest
-          PMTILES_BIN="$(go env GOPATH)/bin"
-          echo "$PMTILES_BIN" >> "$GITHUB_PATH"
-          export PATH="$PMTILES_BIN:$PATH"
+          PMTILES_ARCHIVE="go-pmtiles_1.31.2_Linux_x86_64.tar.gz"
+          curl --fail --location --retry 3 --output "/tmp/$PMTILES_ARCHIVE" "https://github.com/protomaps/go-pmtiles/releases/download/v1.31.2/$PMTILES_ARCHIVE"
+          echo "3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f  /tmp/$PMTILES_ARCHIVE" | sha256sum --check
+          tar -xzf "/tmp/$PMTILES_ARCHIVE" -C /tmp
+          install -m 0755 /tmp/pmtiles /usr/local/bin/pmtiles
           command -v pmtiles
           pmtiles --help >/dev/null
       - name: Run terrain package validation tests
