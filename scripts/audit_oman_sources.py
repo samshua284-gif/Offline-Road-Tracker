@@ -350,7 +350,10 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
         "itemsScanned": len(items), "pagesScanned": min(max_pages, page + 1),
         "paginationComplete": not bool(next_links),
         "nextPageAvailable": bool(next_links),
-        "selectedSceneCount": len(selected), "selectedScenes": selected,\n        "selectionMethod": "greedy_max_marginal_footprint_area_epsg6933",\n        "selectionMaxScenes": max_scenes,\n        "selectionMinimumMarginalCoveragePercent": min_gain_percent,
+        "selectedSceneCount": len(selected), "selectedScenes": selected,
+        "selectionMethod": "greedy_max_marginal_footprint_area_epsg6933",
+        "selectionMaxScenes": max_scenes,
+        "selectionMinimumMarginalCoveragePercent": min_gain_percent,
         "selectionPolicy": source["selectionPolicy"],
         "note": "Selected scenes are inputs to a later cloud-masked mosaic. They are not yet a seamless national satellite map. If paginationComplete is false, the scene selection is a bounded sample and must not be treated as full regional coverage."
     }
