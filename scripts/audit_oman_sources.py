@@ -205,7 +205,7 @@ def resolve_hot_sources(registry: dict[str, Any], get_json: Callable[[str], dict
 
 def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = None,
                              get_json: Callable[[str, set[str]], dict[str, Any]] = fetch_external_json,
-                             max_pages: int = 100) -> dict[str, Any]:
+                             max_pages: int = 100, boundary_geometry: Any | None = None) -> dict[str, Any]:
     host = urlparse(str(source["stacApi"])).hostname
     allowed_hosts = {str(host)}
     current = now or dt.datetime.now(dt.timezone.utc)
@@ -256,7 +256,11 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
     from pyproj import Transformer
 
     west, south, east, north = [float(value) for value in source["bbox"]]
-    search_area = box(west, south, east, north)
+    search_area = boundary_geometry if boundary_geometry is not None else box(west, south, east, north)
+    if not search_area.is_valid:
+        search_area = search_area.buffer(0)
+    if search_area.is_empty or search_area.area <= 0:
+        raise RuntimeError("Oman satellite selection boundary is empty or invalid")
     project = Transformer.from_crs("EPSG:4326", "EPSG:6933", always_xy=True).transform
     candidates: list[dict[str, Any]] = []
     best_without_geometry: dict[str, dict[str, Any]] = {}
@@ -338,7 +342,7 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
         if source.get("preferredAsset") not in asset_records and not all(k in asset_records for k in ("red", "green", "blue")):
             raise RuntimeError(f"Sentinel scene {item.get('id')} lacks a true-colour asset")
         selected.append({
-            "mgrsTile": tile, "itemId": item.get("id"), "datetime": item_timestamp(item),
+            "mgrsTile": record["tile"], "itemId": item.get("id"), "datetime": item_timestamp(item),
             "bbox": item.get("bbox"), "geometry": item.get("geometry"),
             "cloudCoverPercent": record["cloud"], "assets": asset_records,
             "license": source.get("license"), "attribution": source.get("attribution"),
@@ -368,9 +372,36 @@ def parse_dem_tile(name: str) -> tuple[int, int] | None:
     return lat, lon
 
 
+def load_oman_satellite_boundary(get_json: Callable[[str, set[str]], dict[str, Any]] = fetch_external_json):
+    """Load the authoritative geoBoundaries Oman ADM0 polygon for scene selection."""
+    from shapely.geometry import shape
+    metadata_url = "https://www.geoboundaries.org/api/current/gbOpen/OMN/ADM0/"
+    metadata = get_json(metadata_url, {"www.geoboundaries.org"})
+    download_url = metadata.get("gjDownloadURL")
+    if not isinstance(download_url, str):
+        raise ValueError("geoBoundaries did not provide an Oman GeoJSON URL")
+    parsed = urlparse(download_url)
+    allowed = {"github.com", "raw.githubusercontent.com", "www.geoboundaries.org"}
+    if parsed.scheme != "https" or parsed.hostname not in allowed:
+        raise ValueError("Untrusted geoBoundaries Oman GeoJSON URL")
+    document = get_json(download_url, {parsed.hostname})
+    matches = []
+    for feature in document.get("features", []):
+        properties = feature.get("properties") or {}
+        codes = {str(properties.get(key, "")).strip().upper() for key in ("shapeISO", "ISO_A3", "ISO3", "boundaryISO", "iso_a3")}
+        if "OMN" in codes and feature.get("geometry"):
+            geometry = shape(feature["geometry"])
+            if not geometry.is_valid:
+                geometry = geometry.buffer(0)
+            if not geometry.is_empty:
+                matches.append(geometry)
+    if len(matches) != 1:
+        raise ValueError(f"Expected one geoBoundaries Oman ADM0 polygon, found {len(matches)}")
+    return matches[0], str(metadata.get("boundaryID") or metadata.get("buildDate") or "current")
+
 def resolve_dem_source(source: dict[str, Any], bbox: list[float],
                        get_text: Callable[[str, set[str]], str] = fetch_text,
-                 satellite_max_pages: int = 50) -> dict[str, Any]:
+                 satellite_max_pages: int = 50, satellite_boundary: Any | None = None, satellite_boundary_release: str | None = None) -> dict[str, Any]:
     base = str(source["tileList"])
     host = urlparse(base).hostname
     if not host or not host.endswith(".s3.amazonaws.com"):
@@ -444,7 +475,7 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
             geonames.append({"sourceId": source["id"], "license": source.get("license"),
                              "attribution": source.get("attribution"), "asset": head(str(source["download"]))})
     satellite_sources = [s for s in registry["sources"] if s.get("stacApi")]
-    satellite = [resolve_satellite_source(s, get_json=external_json, max_pages=satellite_max_pages)
+    satellite = [resolve_satellite_source(s, get_json=external_json, max_pages=satellite_max_pages, boundary_geometry=satellite_boundary)
                  for s in satellite_sources]
     terrain_sources = [s for s in registry["sources"] if s.get("tileList")]
     terrain = [resolve_dem_source(s, registry["region"].get("bbox", [51.8, 16.6, 60.0, 26.5]), get_text)
@@ -457,6 +488,7 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
         "hotCollections": hot, "hotCatalogLayers": hot_catalog_layers,
         "hotAssetInspections": hot_asset_inspections,
         "satelliteSources": satellite,
+        "satelliteBoundaryRelease": satellite_boundary_release,
         "terrainSources": terrain, "geonamesSources": geonames,
         "limitations": [
             "This is a source-resolution audit only; it does not download, mosaic, or package map data.",
@@ -480,7 +512,8 @@ def main() -> int:
     if not 1 <= args.satellite_max_pages <= 100:
         parser.error("--satellite-max-pages must be between 1 and 100")
     try:
-        report = build_report(satellite_max_pages=args.satellite_max_pages)
+        boundary, boundary_release = load_oman_satellite_boundary()
+        report = build_report(satellite_max_pages=args.satellite_max_pages, satellite_boundary=boundary, satellite_boundary_release=boundary_release)
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

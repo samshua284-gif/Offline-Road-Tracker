@@ -162,6 +162,15 @@ class StacResolverTests(unittest.TestCase):
         self.assertEqual({x["itemId"] for x in result["selectedScenes"]}, {"west", "east"})
         self.assertEqual(result["selectionMethod"], "greedy_max_marginal_footprint_area_epsg6933")
 
+    def test_satellite_selection_uses_country_polygon_not_bbox(self):
+        from shapely.geometry import mapping, box
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search", "collectionId": "sentinel-2-c1-l2a", "bbox": [0, 0, 10, 10], "lookbackDays": 730, "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual", "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"], "groundSampleDistanceMetres": 10, "selectionPolicy": "greedy", "maxSelectedScenes": 10, "minimumMarginalCoveragePercent": 0.01}
+        def item(identifier, geom):
+            return {"id": identifier, "type": "Feature", "geometry": mapping(geom), "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 10, "s2:mgrs_tile": "40RCP"}, "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}}
+        document = {"features": [item("inside", box(0, 0, 2, 2)), item("outside-country", box(8, 8, 10, 10))]}
+        result = resolve_satellite_source(source, now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=lambda _url, _hosts: document, boundary_geometry=box(0, 0, 5, 5))
+        self.assertEqual([x["itemId"] for x in result["selectedScenes"]], ["inside"])
+        self.assertEqual(result["selectedScenes"][0]["mgrsTile"], "40RCP")
     def test_satellite_greedy_selection_rejects_scenes_without_useful_geometry(self):
         from shapely.geometry import mapping, box
         source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
