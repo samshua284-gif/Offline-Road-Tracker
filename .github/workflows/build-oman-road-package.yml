@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - "scripts/build_oman_road_package.py"
+      - "scripts/merge_offline_map_catalog.py"
+      - "tests/test_merge_offline_map_catalog.py"
       - "scripts/audit_oman_sources.py"
       - "scripts/inspect_oman_assets.py"
       - "data/sources/global-map-layers.json"
@@ -26,35 +28,24 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run road package tests
-        run: python -m unittest tests.test_build_oman_road_package -v
+        run: python -m unittest tests.test_build_oman_road_package tests.test_merge_offline_map_catalog -v
       - name: Build verified Oman road PMTiles package
         run: python scripts/build_oman_road_package.py --output dist/oman-road-package.zip
-      - name: Create package checksum and public download catalog
+      - name: Preserve existing catalog and merge verified road package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python - <<'PY'
-          import datetime, hashlib, json, zipfile
-          from pathlib import Path
-          package = Path("dist/oman-road-package.zip")
-          with zipfile.ZipFile(package) as archive:
-              manifest = json.loads(archive.read("manifest.json"))
-          digest = hashlib.sha256(package.read_bytes()).hexdigest()
-          url = "https://github.com/samshua284-gif/Offline-Road-Tracker/releases/download/oman-offline-data/oman-road-package.zip"
-          catalog = {
-              "schemaVersion": 1,
-              "region": "OM",
-              "generatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              "packages": [{
-                  "layerType": manifest["layerType"],
-                  "packageId": manifest["packageId"],
-                  "version": manifest["version"],
-                  "region": manifest["region"],
-                  "url": url,
-                  "sha256": digest
-              }]
-          }
-          Path("dist/oman-offline-map-catalog.json").write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-          Path("dist/oman-road-package.zip.sha256").write_text(digest + "  oman-road-package.zip\n", encoding="ascii")
-          PY
+          TAG="oman-offline-data"
+          mkdir -p dist/previous
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release download "$TAG" --pattern "oman-offline-map-catalog.json" --dir dist/previous || true
+          fi
+          python scripts/merge_offline_map_catalog.py \
+            --existing dist/previous/oman-offline-map-catalog.json \
+            --package dist/oman-road-package.zip \
+            --url "https://github.com/samshua284-gif/Offline-Road-Tracker/releases/download/$TAG/oman-road-package.zip" \
+            --output dist/oman-offline-map-catalog.json
+          sha256sum dist/oman-road-package.zip > dist/oman-road-package.zip.sha256
       - name: Upload importable Oman road package
         uses: actions/upload-artifact@v4
         with:
