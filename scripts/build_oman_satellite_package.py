@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""Build a cloud-screened, Oman-clipped Sentinel-2 true-colour raster PMTiles package.
+
+This first production-processing pass is deliberately artifact-only: publication is
+gated on inspecting pixel coverage and the rendered raster before catalog release.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import math
+import os
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+from urllib.parse import urlparse
+
+import numpy as np
+import rasterio
+from rasterio.enums import Resampling
+from rasterio.features import geometry_mask
+from rasterio.transform import from_origin
+from rasterio.vrt import WarpedVRT
+from rasterio.windows import Window, transform as window_transform
+from shapely.geometry import box, mapping, shape
+from shapely.ops import transform as transform_geometry
+from pyproj import Transformer
+
+RESOLUTION_METRES = 60
+BLOCK_SIZE = 512
+MAX_OUTPUT_PIXELS = 500_000_000
+MAX_PACKAGE_BYTES = 1024 * 1024 * 1024
+CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
+ALLOWED_ASSET_HOSTS = {
+    "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com",
+    "sentinel-cogs.s3.us-west-2.amazonaws.com",
+}
+ATTRIBUTION = "Contains modified Copernicus Sentinel data"
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def validate_asset_url(value: str) -> str:
+    parsed = urlparse(value)
+    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_ASSET_HOSTS or parsed.username or parsed.password:
+        raise ValueError(f"Untrusted Sentinel-2 asset URL: {value}")
+    return value
+
+
+def validate_pmtiles(path: Path) -> dict:
+    with path.open("rb") as stream:
+        header = stream.read(127)
+    if len(header) != 127 or header[:7] != b"PMTiles" or header[7] != 3:
+        raise ValueError("Satellite output is not a PMTiles v3 archive")
+    tile_count = int.from_bytes(header[72:80], "little")
+    if header[99] != 2 or tile_count < 1:
+        raise ValueError("Satellite PMTiles must contain PNG raster tiles")
+    if not (header[100] <= header[101] <= 22):
+        raise ValueError("Satellite PMTiles zoom range is invalid")
+    return {"tileType": header[99], "minZoom": header[100],
+            "maxZoom": header[101], "tileCount": tile_count}
+
+
+def prepare_scenes(audit: dict):
+    sources = audit.get("satelliteSources")
+    if not isinstance(sources, list) or len(sources) != 1:
+        raise ValueError("Audit must contain exactly one Sentinel-2 source")
+    source = sources[0]
+    if not source.get("paginationComplete") or source.get("nextPageAvailable"):
+        raise ValueError("Refusing to build from a truncated Sentinel-2 search")
+    selected = source.get("selectedScenes")
+    if not isinstance(selected, list) or not selected:
+        raise ValueError("Audit contains no selected Sentinel-2 scenes")
+    scenes = []
+    for item in selected:
+        assets = item.get("assets") or {}
+        if not all(key in assets for key in ("visual", "scl")):
+            continue
+        geometry = item.get("geometry")
+        if not isinstance(geometry, dict):
+            continue
+        footprint = shape(geometry)
+        if not footprint.is_valid:
+            footprint = footprint.buffer(0)
+        if footprint.is_empty:
+            continue
+        scenes.append({
+            "itemId": str(item.get("itemId") or ""),
+            "datetime": str(item.get("datetime") or ""),
+            "footprint": footprint,
+            "visualUrl": validate_asset_url(str(assets["visual"]["href"])),
+            "sclUrl": validate_asset_url(str(assets["scl"]["href"])),
+            "cloudCoverPercent": float(item.get("cloudCoverPercent", 100)),
+        })
+    if not scenes:
+        raise ValueError("No selected scenes have valid visual and SCL assets")
+    # Prefer recent clear pixels; older scenes fill cloud and no-data gaps.
+    scenes.sort(key=lambda s: (s["datetime"], -s["cloudCoverPercent"]), reverse=True)
+    return scenes
+
+
+def build(args: argparse.Namespace) -> dict:
+    audit_path = Path(args.audit)
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    scenes = prepare_scenes(audit)
+
+    from audit_oman_sources import load_oman_satellite_boundary
+    boundary, boundary_release = load_oman_satellite_boundary()
+    to_mercator = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True).transform
+    boundary_3857 = transform_geometry(to_mercator, boundary)
+    if boundary_3857.is_empty or not boundary_3857.is_valid:
+        raise ValueError("Projected Oman boundary is invalid")
+    west, south, east, north = boundary_3857.bounds
+    west = math.floor(west / RESOLUTION_METRES) * RESOLUTION_METRES
+    north = math.ceil(north / RESOLUTION_METRES) * RESOLUTION_METRES
+    width = int(math.ceil((east - west) / RESOLUTION_METRES))
+    height = int(math.ceil((north - south) / RESOLUTION_METRES))
+    pixel_count = width * height
+    if pixel_count <= 0 or pixel_count > MAX_OUTPUT_PIXELS:
+        raise ValueError(f"Satellite output grid is outside safe bounds: {width}x{height}")
+    grid_transform = from_origin(west, north, RESOLUTION_METRES, RESOLUTION_METRES)
+
+    output = Path(args.output).resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    work = output.parent / "satellite-work"
+    work.mkdir(parents=True, exist_ok=True)
+    mosaic = work / "oman-satellite-rgb.tif"
+    mbtiles = work / "oman-satellite.mbtiles"
+    pmtiles = work / "oman-satellite.pmtiles"
+    profile = {
+        "driver": "GTiff", "width": width, "height": height, "count": 4,
+        "dtype": "uint8", "crs": "EPSG:3857", "transform": grid_transform,
+        "nodata": None, "tiled": True, "blockxsize": BLOCK_SIZE,
+        "blockysize": BLOCK_SIZE, "compress": "DEFLATE",
+        "predictor": 2, "BIGTIFF": "IF_SAFER",
+    }
+
+    opened = []
+    clear_pixels = 0
+    boundary_pixels = 0
+    try:
+        with rasterio.Env(
+            GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+            CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.TIF",
+            GDAL_HTTP_MULTIRANGE="YES",
+            GDAL_CACHEMAX=256,
+        ):
+            for scene in scenes:
+                visual = rasterio.open(scene["visualUrl"])
+                scl = rasterio.open(scene["sclUrl"])
+                if visual.count < 3 or scl.count != 1:
+                    visual.close()
+                    scl.close()
+                    raise ValueError(f"Unexpected Sentinel asset bands for {scene['itemId']}")
+                visual_vrt = WarpedVRT(
+                    visual, crs="EPSG:3857", transform=grid_transform,
+                    width=width, height=height, resampling=Resampling.bilinear,
+                    src_nodata=0, nodata=0,
+                )
+                scl_vrt = WarpedVRT(
+                    scl, crs="EPSG:3857", transform=grid_transform,
+                    width=width, height=height, resampling=Resampling.nearest,
+                    src_nodata=0, nodata=0,
+                )
+                projected_footprint = transform_geometry(to_mercator, scene["footprint"])
+                opened.append((scene, visual, scl, visual_vrt, scl_vrt, projected_footprint))
+
+            with rasterio.open(mosaic, "w", **profile) as dst:
+                for row in range(0, height, BLOCK_SIZE):
+                    for col in range(0, width, BLOCK_SIZE):
+                        h = min(BLOCK_SIZE, height - row)
+                        w = min(BLOCK_SIZE, width - col)
+                        window = Window(col, row, w, h)
+                        inside = geometry_mask(
+                            [mapping(boundary_3857)], out_shape=(h, w),
+                            transform=window_transform(grid_transform, window),
+                            invert=True, all_touched=False,
+                        )
+                        boundary_pixels += int(inside.sum())
+                        rgb = np.zeros((3, h, w), dtype=np.uint8)
+                        alpha = np.zeros((h, w), dtype=np.uint8)
+                        block_bounds = rasterio.windows.bounds(window, grid_transform)
+                        block_geom = box(*block_bounds)
+                        for scene, _visual, _scl, visual_vrt, scl_vrt, footprint in opened:
+                            if not footprint.intersects(block_geom):
+                                continue
+                            remaining = inside & (alpha == 0)
+                            if not remaining.any():
+                                break
+                            classes = scl_vrt.read(1, window=window)
+                            valid = ~np.isin(classes, list(CLOUD_CLASSES))
+                            valid &= remaining
+                            if not valid.any():
+                                continue
+                            values = visual_vrt.read((1, 2, 3), window=window)
+                            valid &= np.all(values > 0, axis=0)
+                            if not valid.any():
+                                continue
+                            rgb[:, valid] = values[:, valid]
+                            alpha[valid] = 255
+                        clear_pixels += int((alpha > 0).sum())
+                        dst.write(rgb, window=window)
+                        dst.write(alpha, 4, window=window)
+                        dst.update_tags(
+                            AREA_OR_POINT="Area",
+                            CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,7,8,9,10,11 excluded",
+                        )
+    finally:
+        for _scene, visual, scl, visual_vrt, scl_vrt, _footprint in opened:
+            visual_vrt.close()
+            scl_vrt.close()
+            visual.close()
+            scl.close()
+
+    if boundary_pixels <= 0:
+        raise ValueError("No Oman boundary pixels were represented in the output grid")
+    coverage = clear_pixels / boundary_pixels * 100.0
+    if coverage < float(args.minimum_clear_coverage):
+        raise ValueError(
+            f"Clear-pixel coverage {coverage:.2f}% is below required "
+            f"{args.minimum_clear_coverage:.2f}%; refusing package"
+        )
+
+    subprocess.run([
+        "gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
+        "-co", "MINZOOM=5", "-co", "MAXZOOM=11", "-co", "RESAMPLING=BILINEAR",
+        str(mosaic), str(mbtiles),
+    ], check=True)
+    subprocess.run(["pmtiles", "convert", str(mbtiles), str(pmtiles)], check=True)
+    tile_info = validate_pmtiles(pmtiles)
+    if pmtiles.stat().st_size > MAX_PACKAGE_BYTES:
+        raise ValueError("Satellite PMTiles exceeds the 1 GiB package limit")
+
+    latest = max((scene["datetime"] for scene in scenes), default="")
+    manifest = {
+        "packageSchemaVersion": 1,
+        "packageId": "oman-satellite-sentinel2",
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d"),
+        "dataUpdatedAt": latest or dt.datetime.now(dt.timezone.utc).isoformat(),
+        "region": "OM", "layerType": "satellite",
+        "sources": [{
+            "id": "sentinel-2-l2a", "name": "Copernicus Sentinel-2 L2A",
+            "release": latest or "STAC-selected scene collection",
+            "url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a",
+            "license": "Copernicus Sentinel Data - free, full and open",
+            "licenseUrl": "https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice",
+            "attribution": f"{ATTRIBUTION} {dt.datetime.now(dt.timezone.utc).year}",
+        }, {
+            "id": "geoboundaries-oman-adm0", "name": "geoBoundaries Open Oman ADM0",
+            "release": boundary_release, "url": "https://www.geoboundaries.org/api/current/gbOpen/OMN/ADM0/",
+            "license": "geoBoundaries gbOpen; see source metadata",
+            "licenseUrl": "https://www.geoboundaries.org/api",
+            "attribution": "geoBoundaries (gbOpen), Oman ADM0",
+        }],
+        "assets": [{
+            "file": "oman-satellite.pmtiles", "role": "raster",
+            "sourceId": "sentinel-2-l2a", "sha256": sha256(pmtiles),
+            "encoding": "PNG", "tileType": tile_info["tileType"],
+        }],
+        "dataQuality": {
+            "nativeResolutionMetres": 10,
+            "processingResolutionMetres": RESOLUTION_METRES,
+            "crs": "EPSG:3857", "cloudMask": "Sentinel-2 SCL",
+            "maskedSclClasses": sorted(CLOUD_CLASSES),
+            "selectedSceneCount": len(scenes),
+            "clearPixelCoveragePercent": round(coverage, 4),
+            "clearPixelCount": clear_pixels, "boundaryPixelCount": boundary_pixels,
+            "tileCount": tile_info["tileCount"], "minZoom": tile_info["minZoom"],
+            "maxZoom": tile_info["maxZoom"],
+            "coverageMethod": "Valid non-cloud SCL pixels inside geoBoundaries Oman ADM0; not scene footprint union.",
+        },
+    }
+    temporary = output.with_suffix(output.suffix + ".tmp")
+    try:
+        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+            archive.write(pmtiles, "assets/oman-satellite.pmtiles")
+        with zipfile.ZipFile(temporary) as archive:
+            if archive.testzip() is not None:
+                raise ValueError("Satellite package ZIP failed CRC verification")
+            stored = json.loads(archive.read("manifest.json"))
+            digest = hashlib.sha256(archive.read("assets/oman-satellite.pmtiles")).hexdigest()
+            if digest != stored["assets"][0]["sha256"]:
+                raise ValueError("Satellite PMTiles checksum mismatch")
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {
+        "package": str(output), "packageBytes": output.stat().st_size,
+        "sha256": sha256(output), "sceneCount": len(scenes),
+        "clearPixelCoveragePercent": round(coverage, 4),
+        "boundaryPixelCount": boundary_pixels, "clearPixelCount": clear_pixels,
+        "grid": {"width": width, "height": height, "resolutionMetres": RESOLUTION_METRES},
+        "tileInfo": tile_info,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--audit", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--minimum-clear-coverage", type=float, default=70.0)
+    args = parser.parse_args()
+    if not 1 <= args.minimum_clear_coverage <= 100:
+        parser.error("--minimum-clear-coverage must be between 1 and 100")
+    try:
+        print(json.dumps(build(args), ensure_ascii=False))
+        return 0
+    except Exception as exc:
+        print(f"Satellite package build failed: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,60 @@
+name: Build Oman satellite raster package (validation artifact)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/build_oman_satellite_package.py"
+      - "scripts/audit_oman_sources.py"
+      - "scripts/assess_oman_satellite_coverage.py"
+      - "data/sources/oman-geographic-sources.json"
+      - "tests/test_build_oman_satellite_package.py"
+      - ".github/workflows/build-oman-satellite-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oman-satellite-validation
+  cancel-in-progress: false
+
+jobs:
+  build-satellite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install geospatial processing tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gdal-bin
+          python -m pip install --upgrade pip
+          python -m pip install numpy rasterio shapely pyproj
+          PMTILES_ARCHIVE="go-pmtiles_1.31.2_Linux_x86_64.tar.gz"
+          curl --fail --location --retry 3 --output "/tmp/$PMTILES_ARCHIVE" "https://github.com/protomaps/go-pmtiles/releases/download/v1.31.2/$PMTILES_ARCHIVE"
+          echo "3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f  /tmp/$PMTILES_ARCHIVE" | sha256sum --check
+          tar -xzf "/tmp/$PMTILES_ARCHIVE" -C /tmp
+          install -m 0755 /tmp/pmtiles /usr/local/bin/pmtiles
+          pmtiles --help >/dev/null
+      - name: Run satellite processor tests
+        run: python -m unittest tests.test_build_oman_satellite_package -v
+      - name: Resolve full Sentinel-2 STAC scene set
+        run: |
+          python scripts/audit_oman_sources.py --satellite-max-pages 100 --output artifacts/oman-source-audit.json
+          python scripts/assess_oman_satellite_coverage.py --audit artifacts/oman-source-audit.json --output artifacts/oman-satellite-footprint-coverage.json
+      - name: Build cloud-screened Oman satellite package
+        run: python scripts/build_oman_satellite_package.py --audit artifacts/oman-source-audit.json --output dist/oman-satellite-package.zip --minimum-clear-coverage 70
+      - name: Upload validation package and quality reports (not published)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oman-Satellite-Validation-Package
+          path: |
+            dist/oman-satellite-package.zip
+            artifacts/oman-source-audit.json
+            artifacts/oman-satellite-footprint-coverage.json
+          if-no-files-found: error
+          retention-days: 90
