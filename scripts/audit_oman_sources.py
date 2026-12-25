@@ -400,9 +400,7 @@ def load_oman_satellite_boundary(get_json: Callable[[str, set[str]], dict[str, A
     return matches[0], str(metadata.get("boundaryID") or metadata.get("buildDate") or "current")
 
 def resolve_dem_source(source: dict[str, Any], bbox: list[float],
-                       get_text: Callable[[str, set[str]], str] = fetch_text,
-                 satellite_max_pages: int = 50, satellite_boundary: Any | None = None, satellite_boundary_release: str | None = None) -> dict[str, Any]:
-    base = str(source["tileList"])
+                       get_text: Callable[[str, set[str]], str] = fetch_text) -> dict[str, Any]:   base = str(source["tileList"])
     host = urlparse(base).hostname
     if not host or not host.endswith(".s3.amazonaws.com"):
         raise ValueError(f"Unexpected DEM tile-list host: {base}")
@@ -443,8 +441,8 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
                  head: Callable[[str], dict[str, Any]] = head_source,
                  external_json: Callable[[str, set[str]], dict[str, Any]] = fetch_external_json,
                  get_text: Callable[[str, set[str]], str] = fetch_text,
-                 satellite_max_pages: int = 50) -> dict[str, Any]:
-    raw = registry_path.read_bytes()
+                 satellite_max_pages: int = 50, satellite_boundary: Any | None = None,
+                 satellite_boundary_release: str | None = None) -> dict[str, Any]:   raw = registry_path.read_bytes()
     registry = json.loads(raw.decode("utf-8"))
     hot = resolve_hot_sources(registry, get_json)
     hot_catalog_layers = discover_hot_catalog_layers(registry, get_json)
