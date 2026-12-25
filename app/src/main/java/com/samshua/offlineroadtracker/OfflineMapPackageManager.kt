@@ -183,7 +183,15 @@ internal class OfflineMapPackageManager(context: Context) {
                         installed.all { it.region == expectedRegion }) {
                         "لم يكتمل تثبيت جميع طبقات الدولة"
                     }
-                    require(transaction.deleteRecursively()) { "تعذر إنهاء معاملة تثبيت الدولة بأمان" }
+                    // Persist a commit point before discarding backups. If cleanup is
+                    // interrupted, recovery must finish forward rather than roll back
+                    // a fully verified four-layer installation.
+                    val committed = File(transaction, "committed")
+                    FileOutputStream(committed).use { stream ->
+                        stream.write("verified-country-install-v1".toByteArray(Charsets.UTF_8))
+                        stream.fd.sync()
+                    }
+                    finishCommittedCountryTransaction(transaction)
                     installed
                 } catch (error: Exception) {
                     newPackageIds.forEach { File(root, it).deleteRecursively() }
@@ -204,7 +212,38 @@ internal class OfflineMapPackageManager(context: Context) {
             }
         }
 
+    private fun finishCommittedCountryTransaction(transaction: File) {
+        // The commit marker is written only after all four installed manifests have
+        // been checked. Delete backups first; keep the marker until they are gone so
+        // startup recovery can safely repeat this cleanup after a process death.
+        val backupRoot = File(transaction, "backups")
+        if (backupRoot.exists()) {
+            require(backupRoot.deleteRecursively()) {
+                "تعذر تنظيف النسخ الاحتياطية بعد اكتمال تثبيت الدولة"
+            }
+        }
+        val journal = File(transaction, "journal.json")
+        if (journal.exists()) require(journal.delete()) {
+            "تعذر تنظيف سجل تثبيت الدولة المكتمل"
+        }
+        val committed = File(transaction, "committed")
+        if (committed.exists()) require(committed.delete()) {
+            "تعذر إنهاء علامة اكتمال تثبيت الدولة"
+        }
+        require(transaction.deleteRecursively()) {
+            "تعذر إنهاء معاملة تثبيت الدولة المكتملة"
+        }
+    }
+
     private fun recoverCountryTransaction(transaction: File) {
+        val committed = File(transaction, "committed")
+        if (committed.isFile) {
+            // Backups are already disposable after the durable commit point. This
+            // path is idempotent even if cleanup removed the journal before a crash.
+            finishCommittedCountryTransaction(transaction)
+            return
+        }
+
         // A missing or corrupt journal is not permission to delete the transaction:
         // its backup directory may contain the only surviving copy of installed maps.
         val journalFile = File(transaction, "journal.json")
