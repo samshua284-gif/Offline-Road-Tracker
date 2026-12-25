@@ -1,0 +1,62 @@
+name: Build and publish verified Oman Hybrid package
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/build_oman_hybrid_package.py"
+      - "scripts/merge_offline_map_catalog.py"
+      - "tests/test_build_oman_hybrid_package.py"
+      - "tests/test_merge_offline_map_catalog.py"
+      - ".github/workflows/build-oman-hybrid-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oman-offline-data-release
+  cancel-in-progress: false
+
+jobs:
+  build-hybrid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run Hybrid and catalog tests
+        run: python -m unittest tests.test_build_oman_hybrid_package tests.test_merge_offline_map_catalog -v
+      - name: Build Hybrid from verified published packages
+        run: python scripts/build_oman_hybrid_package.py --download-dir dist/source --output dist/oman-hybrid-package.zip
+      - name: Merge Hybrid into the durable Oman catalog
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="oman-offline-data"
+          mkdir -p dist/previous
+          gh release download "$TAG" --pattern "oman-offline-map-catalog.json" --dir dist/previous
+          python scripts/merge_offline_map_catalog.py \
+            --existing dist/previous/oman-offline-map-catalog.json \
+            --package dist/oman-hybrid-package.zip \
+            --url "https://github.com/samshua284-gif/Offline-Road-Tracker/releases/download/$TAG/oman-hybrid-package.zip" \
+            --output dist/oman-offline-map-catalog.json
+          sha256sum dist/oman-hybrid-package.zip > dist/oman-hybrid-package.zip.sha256
+      - name: Upload verified Hybrid package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oman-Hybrid-Verified-Package
+          path: |
+            dist/oman-hybrid-package.zip
+            dist/oman-offline-map-catalog.json
+            dist/oman-hybrid-package.zip.sha256
+          if-no-files-found: error
+          retention-days: 90
+      - name: Publish Hybrid and updated catalog
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="oman-offline-data"
+          gh release upload "$TAG" dist/oman-hybrid-package.zip dist/oman-offline-map-catalog.json dist/oman-hybrid-package.zip.sha256 --clobber

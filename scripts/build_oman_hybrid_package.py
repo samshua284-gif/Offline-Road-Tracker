@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Build a Hybrid package by combining the verified Oman Road and Satellite packages."""
+import argparse, hashlib, json, urllib.request, zipfile
+from pathlib import Path
+from urllib.parse import urlparse
+
+BASE="https://github.com/samshua284-gif/Offline-Road-Tracker/releases/download/oman-offline-data/"
+LIMIT=2*1024*1024*1024
+
+def sha(data): return hashlib.sha256(data).hexdigest()
+
+def pmtiles(data, role):
+    if len(data)<127 or data[:7]!=b"PMTiles" or data[7]!=3: raise ValueError("Source is not PMTiles v3")
+    u=lambda n:int.from_bytes(data[n:n+8],"little")
+    a,b,c,d,e,f,g,h=u(8),u(16),u(24),u(32),u(40),u(48),u(56),u(64)
+    size=len(data)
+    if not (a>=127 and a<=size and 0<b<=size-a and c>=a+b and c<=size and 0<d<=size-c and e>=c+d and e<=size and 0<=f<=size-e and g>=e+f and g<=size and 0<=h<=size-g and u(72)>0):
+        raise ValueError("PMTiles header sections are invalid")
+    if role=="vector" and data[99]!=1: raise ValueError("Road archive is not MVT")
+    if role=="raster" and data[99] not in (2,3,4,5): raise ValueError("Satellite archive is not raster")
+    if data[100]>data[101] or data[101]>22: raise ValueError("Invalid PMTiles zoom range")
+
+def read_package(path, layer):
+    if path.stat().st_size>LIMIT: raise ValueError("Source package exceeds size limit")
+    with zipfile.ZipFile(path) as z:
+        if z.testzip() is not None: raise ValueError("Source package CRC failure")
+        names=z.namelist()
+        if len(names)!=len(set(names)): raise ValueError("Duplicate source package paths")
+        files={n:z.read(n) for n in names if not n.endswith("/")}
+    manifest=json.loads(files["manifest.json"])
+    if manifest.get("packageSchemaVersion")!=1 or manifest.get("region")!="OM" or manifest.get("layerType")!=layer:
+        raise ValueError("Source package manifest type/schema/region mismatch")
+    assets=manifest.get("assets")
+    if not isinstance(assets,list) or not assets: raise ValueError("Source package has no assets")
+    expected="vector" if layer=="road" else "raster"
+    for item in assets:
+        name=item.get("file","")
+        data=files.get("assets/"+name)
+        if not name or ".." in Path(name).parts or data is None or sha(data)!=item.get("sha256") or item.get("role")!=expected:
+            raise ValueError("Source asset missing, unsafe, wrong role, or hash mismatch: "+str(name))
+        pmtiles(data,expected)
+    if layer=="road":
+        glyphs=manifest.get("glyphs")
+        if not isinstance(glyphs,dict) or not glyphs.get("files"): raise ValueError("Road glyph inventory missing")
+        for item in glyphs["files"]:
+            data=files.get(item.get("file",""))
+            if data is None or sha(data)!=item.get("sha256"): raise ValueError("Road glyph checksum mismatch")
+    return manifest,files
+
+def sources_merge(a,b):
+    out={}
+    for item in a+b:
+        sid=item.get("id")
+        if not sid or not all(str(item.get(k) or "").strip() for k in ("name","url","release","license","attribution")):
+            raise ValueError("Incomplete source attribution")
+        u=urlparse(item["url"])
+        if u.scheme!="https" or not u.hostname or u.username or u.password: raise ValueError("Unsafe source URL")
+        old=out.get(sid)
+        if old is None: out[sid]=dict(item); continue
+        for k in ("url","license","licenseUrl","attribution"):
+            if old.get(k)!=item.get(k): raise ValueError("Conflicting shared source metadata: "+sid)
+        old["release"]=" | ".join(sorted({str(old["release"]),str(item["release"])}))
+    return list(out.values())
+
+def build(road_path,sat_path,out_path):
+    road,rf=read_package(road_path,"road")
+    sat,sf=read_package(sat_path,"satellite")
+    sources=sources_merge(road.get("sources",[]),sat.get("sources",[]))
+    ids={x["id"] for x in sources}; assets=[]; payload={}
+    for manifest,files,role in ((road,rf,"vector"),(sat,sf,"raster")):
+        for original in manifest["assets"]:
+            item=dict(original); item["role"]=role
+            if item.get("sourceId") not in ids: raise ValueError("Asset references unknown source")
+            name=item["file"]; dest="assets/"+name
+            if dest in payload: raise ValueError("Asset filename collision")
+            payload[dest]=files[dest]; assets.append(item)
+    if sum(x["role"]=="vector" for x in assets)!=1 or sum(x["role"]=="raster" for x in assets)!=1:
+        raise ValueError("Hybrid requires exactly one vector and one raster asset")
+    glyphs=road["glyphs"]
+    for item in glyphs["files"]:
+        name=item["file"]
+        if name in payload or name not in rf: raise ValueError("Missing/duplicate glyph")
+        payload[name]=rf[name]
+    manifest={"packageSchemaVersion":1,"packageId":"oman-hybrid-sentinel2-osm",
+      "version":max(str(road["version"]),str(sat["version"])),
+      "dataUpdatedAt":max(str(road.get("dataUpdatedAt") or road["version"]),str(sat.get("dataUpdatedAt") or sat["version"])),
+      "region":"OM","layerType":"hybrid","sources":sources,"assets":assets,"glyphs":glyphs,
+      "dataQuality":{"composition":"Sentinel-2 true-colour raster beneath HOT/OSM vector roads and waterways",
+       "roadPackageId":road.get("packageId"),"satellitePackageId":sat.get("packageId"),
+       "roadDataQuality":road.get("dataQuality",{}),"satelliteDataQuality":sat.get("dataQuality",{}),
+       "coverageNote":"Hybrid coverage is limited by source package coverage; satellite transparency and verified road labels are preserved."}}
+    out_path.parent.mkdir(parents=True,exist_ok=True); tmp=out_path.with_suffix(out_path.suffix+".tmp")
+    try:
+        with zipfile.ZipFile(tmp,"w",compression=zipfile.ZIP_STORED) as z:
+            z.writestr("manifest.json",json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
+            for n,d in payload.items(): z.writestr(n,d)
+        with zipfile.ZipFile(tmp) as z:
+            if z.testzip() is not None: raise ValueError("Hybrid ZIP CRC failure")
+            stored=json.loads(z.read("manifest.json"))
+            if stored!=manifest: raise ValueError("Hybrid manifest verification failed")
+            for item in assets:
+                if sha(z.read("assets/"+item["file"]))!=item["sha256"]: raise ValueError("Hybrid asset hash mismatch")
+            for item in glyphs["files"]:
+                if sha(z.read(item["file"]))!=item["sha256"]: raise ValueError("Hybrid glyph hash mismatch")
+            expected={"manifest.json"}|{"assets/"+x["file"] for x in assets}|{x["file"] for x in glyphs["files"]}
+            if set(z.namelist())!=expected: raise ValueError("Hybrid package inventory mismatch")
+        tmp.replace(out_path)
+    finally: tmp.unlink(missing_ok=True)
+    return {"package":str(out_path),"packageBytes":out_path.stat().st_size,"sha256":sha(out_path.read_bytes()),
+      "assets":[{"file":x["file"],"role":x["role"]} for x in assets],"glyphCount":len(glyphs["files"])}
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--road-package",type=Path); p.add_argument("--satellite-package",type=Path)
+    p.add_argument("--download-dir",type=Path); p.add_argument("--output",type=Path,required=True)
+    a=p.parse_args()
+    if a.download_dir:
+        a.download_dir.mkdir(parents=True,exist_ok=True)
+        paths=[]
+        for name in ("oman-road-package.zip","oman-satellite-package.zip"):
+            url=BASE+name; u=urlparse(url)
+            if u.scheme!="https" or u.hostname!="github.com": raise ValueError("Untrusted release URL")
+            dest=a.download_dir/name
+            req=urllib.request.Request(url,headers={"User-Agent":"OfflineRoadTracker-HybridBuilder/1.0"})
+            with urllib.request.urlopen(req,timeout=180) as r,dest.open("wb") as f:
+                total=0
+                while True:
+                    chunk=r.read(1024*1024)
+                    if not chunk: break
+                    total+=len(chunk)
+                    if total>LIMIT: raise ValueError("Downloaded source package too large")
+                    f.write(chunk)
+            paths.append(dest)
+        road,sat=paths
+    else:
+        if not a.road_package or not a.satellite_package: p.error("provide --download-dir or both source package paths")
+        road,sat=a.road_package,a.satellite_package
+    print(json.dumps(build(road,sat,a.output),ensure_ascii=False,indent=2))
+if __name__=="__main__": main()
