@@ -244,6 +244,19 @@ internal class OfflineMapPackageManager(context: Context) {
             return
         }
 
+        // A truly empty transaction directory can remain if the process dies after
+        // committed cleanup removes the marker but before removing the directory itself.
+        // Remove only when there are no entries at all; any backup or unknown content
+        // keeps the transaction intact for manual/retry recovery.
+        val remainingEntries = transaction.listFiles()
+            ?: throw IllegalStateException("تعذر قراءة محتويات سجل تثبيت الدولة؛ تم الاحتفاظ به")
+        if (remainingEntries.isEmpty()) {
+            require(transaction.delete()) {
+                "تعذر تنظيف سجل تثبيت دولة فارغ"
+            }
+            return
+        }
+
         // A missing or corrupt journal is not permission to delete the transaction:
         // its backup directory may contain the only surviving copy of installed maps.
         val journalFile = File(transaction, "journal.json")
