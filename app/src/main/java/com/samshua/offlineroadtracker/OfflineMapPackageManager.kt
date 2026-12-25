@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.net.URL
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipFile
@@ -19,9 +20,14 @@ internal data class InstalledOfflineMapPackage(
 
 internal class OfflineMapPackageManager(context: Context) {
     private val root = File(context.applicationContext.filesDir, "offline-map-packages")
+    private val packageLock: Any
+        get() = INSTALL_LOCKS.computeIfAbsent(root.canonicalPath) { Any() }
 
-    @Synchronized
-    fun listInstalled(): List<InstalledOfflineMapPackage> {
+    fun listInstalled(): List<InstalledOfflineMapPackage> = synchronized(packageLock) {
+        listInstalledLocked()
+    }
+
+    private fun listInstalledLocked(): List<InstalledOfflineMapPackage> {
         recoverInterruptedInstall()
         return root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
             ?.mapNotNull { dir -> runCatching {
@@ -29,8 +35,10 @@ internal class OfflineMapPackageManager(context: Context) {
             }.getOrNull() }?.sortedBy { it.packageId } ?: emptyList()
     }
 
-    @Synchronized
-    fun importPackage(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage {
+    fun importPackage(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage =
+        synchronized(packageLock) { importPackageLocked(input, expectedLayerType) }
+
+    private fun importPackageLocked(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage {
         if (!root.exists()) require(root.mkdirs()) { "تعذر إنشاء مجلد الحزم" }
         require(root.isDirectory) { "مسار الحزم غير صالح" }
         // GitHub Actions downloads artifacts as a ZIP containing the actual
@@ -195,7 +203,11 @@ internal class OfflineMapPackageManager(context: Context) {
     }
 
     @Synchronized
-    fun buildOfflineStyleJson(packageId: String): String? {
+    fun buildOfflineStyleJson(packageId: String): String? = synchronized(packageLock) {
+        buildOfflineStyleJsonLocked(packageId)
+    }
+
+    private fun buildOfflineStyleJsonLocked(packageId: String): String? {
         if (!packageId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) return null
         val directory = File(root, packageId).canonicalFile
         if (!directory.isDirectory || !directory.path.startsWith(root.canonicalPath + File.separator)) return null
@@ -660,6 +672,7 @@ internal class OfflineMapPackageManager(context: Context) {
     }
 
     companion object {
+        private val INSTALL_LOCKS = ConcurrentHashMap<String, Any>()
         private const val HEADER_SIZE = 127
         private const val MAX_MANIFEST = 1024L * 1024
         private const val MAX_ASSET = 1024L * 1024 * 1024
