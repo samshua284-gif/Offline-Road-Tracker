@@ -8,6 +8,7 @@ on:
       - "scripts/country_boundary.py"
       - "scripts/audit_oman_sources.py"
       - "scripts/inspect_oman_assets.py"
+      - "data/sources/oman-geographic-sources.json"
       - "tests/test_build_oman_places_dataset.py"
       - ".github/workflows/build-oman-places-index.yml"
   workflow_dispatch:

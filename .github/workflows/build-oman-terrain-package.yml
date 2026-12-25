@@ -13,6 +13,11 @@ on:
       - ".github/workflows/build-oman-terrain-package.yml"
   workflow_dispatch:
 
+# Road and terrain workflows both update the same release catalog; serialize publication.
+concurrency:
+  group: oman-offline-data-release
+  cancel-in-progress: false
+
 permissions:
   contents: write
 

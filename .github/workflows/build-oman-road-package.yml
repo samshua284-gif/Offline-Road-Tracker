@@ -9,10 +9,16 @@ on:
       - "tests/test_merge_offline_map_catalog.py"
       - "scripts/audit_oman_sources.py"
       - "scripts/inspect_oman_assets.py"
+      - "data/sources/oman-geographic-sources.json"
       - "data/sources/global-map-layers.json"
       - "tests/test_build_oman_road_package.py"
       - ".github/workflows/build-oman-road-package.yml"
   workflow_dispatch:
+
+# Road and terrain workflows both update the same release catalog; serialize publication.
+concurrency:
+  group: oman-offline-data-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
