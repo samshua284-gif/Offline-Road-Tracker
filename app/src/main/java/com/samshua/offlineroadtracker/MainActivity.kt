@@ -1448,6 +1448,13 @@ private fun RoadTrackerApp(
         }
         if (showLayers) {
             ModalBottomSheet(onDismissRequest = { showLayers = false }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.88f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                 LaunchedEffect(showLayers) {
                     if (showLayers) {
                         refreshOfflineRegions()
@@ -1468,6 +1475,15 @@ private fun RoadTrackerApp(
                     "حالة تنزيل البيانات",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                )
+                val installedOmanLayers = installedMapPackages
+                    .filter { it.region == "OM" && it.layerType in setOf("road", "satellite", "hybrid", "terrain") }
+                    .map { it.layerType }.toSet().size
+                Text(
+                    "الطبقات المحلية المثبتة فعلياً: $installedOmanLayers من 4",
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (installedOmanLayers == 4) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
                 val visibleDownloadWorkInfos = offlineDownloadWorkInfos
                     .filter { workInfo ->
@@ -1874,6 +1890,7 @@ private fun RoadTrackerApp(
                     Text("العودة إلى خريطة الإنترنت")
                 }
                 Spacer(Modifier.height(20.dp))
+                }
             }
         }
     }
