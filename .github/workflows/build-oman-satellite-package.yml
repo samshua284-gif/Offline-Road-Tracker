@@ -60,10 +60,10 @@ jobs:
           TAG="oman-offline-data"
           mkdir -p dist/previous
           gh release download "$TAG" --pattern "oman-offline-map-catalog.json" --dir dist/previous
-          python scripts/merge_offline_map_catalog.py \\
-            --existing dist/previous/oman-offline-map-catalog.json \\
-            --package dist/oman-satellite-package.zip \\
-            --url "https://github.com/samshua284-gif/Offline-Road-Tracker/releases/download/$TAG/oman-satellite-package.zip" \\
+          python scripts/merge_offline_map_catalog.py \
+            --existing dist/previous/oman-offline-map-catalog.json \
+            --package dist/oman-satellite-package.zip \
+            --url "https://github.com/samshua284-gif/Offline-Road-Tracker/releases/download/$TAG/oman-satellite-package.zip" \
             --output dist/oman-offline-map-catalog.json
           sha256sum dist/oman-satellite-package.zip > dist/oman-satellite-package.zip.sha256
       - name: Upload verified satellite package and quality reports
