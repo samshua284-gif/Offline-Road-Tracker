@@ -183,7 +183,7 @@ def build(args: argparse.Namespace) -> dict:
                         window = Window(col, row, w, h)
                         inside = geometry_mask(
                             [mapping(boundary_3857)], out_shape=(h, w),
-                            transform=window_transform(grid_transform, window),
+                            transform=window_transform(window, grid_transform),
                             invert=True, all_touched=False,
                         )
                         boundary_pixels += int(inside.sum())

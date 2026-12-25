@@ -5,12 +5,21 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from rasterio.transform import from_origin
+from rasterio.windows import Window
+
 from scripts.build_oman_satellite_package import (
-    CLOUD_CLASSES, prepare_scenes, validate_asset_url, validate_pmtiles,
+    CLOUD_CLASSES, prepare_scenes, validate_asset_url, validate_pmtiles, window_transform,
 )
 
 
 class OmanSatellitePackageTests(unittest.TestCase):
+    def test_window_transform_receives_window_before_base_transform(self):
+        base = from_origin(100, 200, 10, 10)
+        actual = window_transform(Window(10, 20, 5, 6), base)
+        expected = from_origin(200, 0, 10, 10)
+        self.assertEqual(actual, expected)
+
     def test_cloud_and_shadow_classes_are_excluded(self):
         self.assertTrue({0, 1, 3, 7, 8, 9, 10, 11}.issubset(CLOUD_CLASSES))
         self.assertNotIn(4, CLOUD_CLASSES)
