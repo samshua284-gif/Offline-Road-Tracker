@@ -80,6 +80,152 @@ internal class OfflineMapPackageManager(context: Context) {
         }
     }
 
+    /** Install all four layers as one transaction; readers cannot see a partial switch. */
+    fun importCountryBundle(input: InputStream, expectedRegion: String): List<InstalledOfflineMapPackage> =
+        synchronized(packageLock) {
+            require(expectedRegion.matches(Regex("[A-Z]{2}"))) { "رمز الدولة غير صالح" }
+            if (!root.exists()) require(root.mkdirs()) { "تعذر إنشاء مجلد الحزم" }
+            val outer = File(root, ".country-upload-" + UUID.randomUUID() + ".zip")
+            val extracted = mutableMapOf<String, File>()
+            val newPackageIds = mutableSetOf<String>()
+            val transaction = File(root, ".country-transaction-" + UUID.randomUUID())
+            try {
+                copyBounded(input, outer, MAX_COUNTRY_BUNDLE)
+                ZipFile(outer).use { archive ->
+                    val entries = archive.entries().asSequence().toList()
+                    require(entries.size == 5 && entries.map { it.name }.distinct().size == 5 &&
+                        entries.none { it.isDirectory }) { "محتويات حزمة الدولة غير مطابقة" }
+                    val manifestEntry = archive.getEntry("manifest.json")
+                        ?: throw IllegalArgumentException("ملف تعريف حزمة الدولة مفقود")
+                    val bundleManifest = JSONObject(String(
+                        archive.getInputStream(manifestEntry).use { readBounded(it, MAX_MANIFEST) },
+                        Charsets.UTF_8
+                    ))
+                    require(bundleManifest.optInt("schemaVersion", -1) == 1 &&
+                        bundleManifest.optString("bundleId") == "oman-complete-offline-map" &&
+                        bundleManifest.optString("region") == expectedRegion &&
+                        bundleManifest.optString("version").isNotBlank()) {
+                        "إصدار أو منطقة حزمة الدولة غير متطابقين"
+                    }
+                    val packages = bundleManifest.optJSONArray("packages")
+                        ?: throw IllegalArgumentException("قائمة طبقات الدولة مفقودة")
+                    require(packages.length() == SUPPORTED_LAYER_TYPES.size) {
+                        "يجب أن تحتوي حزمة الدولة على الطبقات الأربع"
+                    }
+                    val seenLayers = mutableSetOf<String>()
+                    val expectedEntries = mutableSetOf("manifest.json")
+                    for (index in 0 until packages.length()) {
+                        val item = packages.getJSONObject(index)
+                        val layer = item.optString("layerType")
+                        require(layer in SUPPORTED_LAYER_TYPES && seenLayers.add(layer)) {
+                            "طبقة مفقودة أو مكررة في حزمة الدولة"
+                        }
+                        val entryName = item.optString("file")
+                        require(entryName == "packages/$layer.zip") { "مسار حزمة الطبقة غير صالح" }
+                        expectedEntries.add(entryName)
+                        val entry = archive.getEntry(entryName)
+                            ?: throw IllegalArgumentException("ملف الطبقة مفقود: $layer")
+                        val target = File(root, ".country-layer-" + UUID.randomUUID() + ".zip")
+                        extracted[layer] = target
+                        archive.getInputStream(entry).use {
+                            copyBounded(it, target, MAX_PACKAGE + MAX_WRAPPER_OVERHEAD)
+                        }
+                        require(target.length() == item.optLong("sizeBytes", -1L)) {
+                            "حجم حزمة الطبقة لا يطابق الفهرس: $layer"
+                        }
+                        require(sha256(target) == item.optString("sha256").lowercase(java.util.Locale.ROOT)) {
+                            "فشل التحقق من بصمة حزمة الطبقة: $layer"
+                        }
+                        val innerManifest = ZipFile(target).use { packageZip ->
+                            val innerEntry = packageZip.getEntry("manifest.json")
+                                ?: throw IllegalArgumentException("manifest.json مفقود في $layer")
+                            JSONObject(String(packageZip.getInputStream(innerEntry).use {
+                                readBounded(it, MAX_MANIFEST)
+                            }, Charsets.UTF_8))
+                        }
+                        require(innerManifest.optString("region") == expectedRegion &&
+                            innerManifest.optString("layerType") == layer &&
+                            innerManifest.optString("packageId") == item.optString("packageId") &&
+                            innerManifest.optString("version") == item.optString("version")) {
+                            "بيانات حزمة $layer لا تطابق تعريف حزمة الدولة"
+                        }
+                        require(newPackageIds.add(innerManifest.getString("packageId"))) {
+                            "معرّف حزمة مكرر داخل حزمة الدولة"
+                        }
+                    }
+                    require(seenLayers == SUPPORTED_LAYER_TYPES &&
+                        archive.entries().asSequence().map { it.name }.toSet() == expectedEntries) {
+                        "حزمة الدولة لا تحتوي الطبقات الأربع فقط"
+                    }
+                }
+
+                val existing = listInstalledLocked().filter { it.region == expectedRegion }
+                val backupRoot = File(transaction, "backups")
+                require(backupRoot.mkdirs()) { "تعذر تجهيز النسخ الاحتياطية" }
+                val oldIds = existing.map { it.packageId }.toSet()
+                val journal = JSONObject()
+                    .put("region", expectedRegion)
+                    .put("oldPackageIds", JSONArray(oldIds.toList()))
+                    .put("newPackageIds", JSONArray(newPackageIds.toList()))
+                File(transaction, "journal.json").writeText(journal.toString(), Charsets.UTF_8)
+                for (id in oldIds) {
+                    val current = File(root, id)
+                    if (current.exists()) require(current.renameTo(File(backupRoot, id))) {
+                        "تعذر حفظ نسخة الطبقة السابقة: $id"
+                    }
+                }
+                try {
+                    val installed = SUPPORTED_LAYER_TYPES.sorted().map { layer ->
+                        FileInputStream(extracted.getValue(layer)).use { importPackage(it, layer) }
+                    }
+                    require(installed.size == 4 &&
+                        installed.map { it.layerType }.toSet() == SUPPORTED_LAYER_TYPES &&
+                        installed.all { it.region == expectedRegion }) {
+                        "لم يكتمل تثبيت جميع طبقات الدولة"
+                    }
+                    require(transaction.deleteRecursively()) { "تعذر إنهاء معاملة تثبيت الدولة بأمان" }
+                    installed
+                } catch (error: Exception) {
+                    newPackageIds.forEach { File(root, it).deleteRecursively() }
+                    backupRoot.listFiles()?.forEach { backup ->
+                        val destination = File(root, backup.name)
+                        if (destination.exists()) destination.deleteRecursively()
+                        backup.renameTo(destination)
+                    }
+                    transaction.deleteRecursively()
+                    throw error
+                }
+            } finally {
+                outer.delete()
+                extracted.values.forEach { it.delete() }
+                if (transaction.exists()) recoverCountryTransaction(transaction)
+            }
+        }
+
+    private fun recoverCountryTransaction(transaction: File) {
+        val journal = runCatching {
+            JSONObject(File(transaction, "journal.json").readText(Charsets.UTF_8))
+        }.getOrNull()
+        if (journal != null) {
+            val newIds = journal.optJSONArray("newPackageIds") ?: JSONArray()
+            val oldIds = journal.optJSONArray("oldPackageIds") ?: JSONArray()
+            val oldSet = (0 until oldIds.length()).map { oldIds.optString(it) }.toSet()
+            val backupRoot = File(transaction, "backups")
+            for (i in 0 until newIds.length()) {
+                val id = newIds.optString(i)
+                val backupExists = File(backupRoot, id).exists()
+                if (id.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")) &&
+                    (id !in oldSet || backupExists)) File(root, id).deleteRecursively()
+            }
+            backupRoot.listFiles()?.forEach { backup ->
+                val destination = File(root, backup.name)
+                if (destination.exists()) destination.deleteRecursively()
+                backup.renameTo(destination)
+            }
+        }
+        transaction.deleteRecursively()
+    }
+
     private fun importPackageArchive(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage {
         if (!root.exists()) require(root.mkdirs()) { "تعذر إنشاء مجلد الحزم" }
         require(root.isDirectory) { "مسار الحزم غير صالح" }
@@ -162,6 +308,8 @@ internal class OfflineMapPackageManager(context: Context) {
 
     private fun recoverInterruptedInstall() {
         if (!root.isDirectory) return
+        root.listFiles()?.filter { it.isDirectory && it.name.startsWith(".country-transaction-") }
+            ?.forEach(::recoverCountryTransaction)
         root.listFiles()?.filter { it.isDirectory }?.forEach { directory ->
             when {
                 directory.name.startsWith(".staging-") -> directory.deleteRecursively()
@@ -702,6 +850,7 @@ internal class OfflineMapPackageManager(context: Context) {
         private const val MAX_ARCHIVE_ENTRIES = 1033
         private const val MAX_PACKAGE = 2L * 1024 * 1024 * 1024
         private const val MAX_WRAPPER_OVERHEAD = 64L * 1024 * 1024
+        private const val MAX_COUNTRY_BUNDLE = 8L * 1024 * 1024 * 1024
         private const val ORPHAN_TEMP_MAX_AGE_MS = 24L * 60 * 60 * 1000
     }
 }

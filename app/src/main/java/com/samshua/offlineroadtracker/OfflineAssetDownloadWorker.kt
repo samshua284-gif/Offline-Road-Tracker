@@ -29,8 +29,13 @@ class OfflineAssetDownloadWorker(
         val relativePath = inputData.getString(KEY_RELATIVE_PATH) ?: return Result.failure()
         val expectedSha256 = inputData.getString(KEY_EXPECTED_SHA256)
         val expectedLayerType = inputData.getString(KEY_EXPECTED_LAYER_TYPE)
+        val isCountryBundle = inputData.getBoolean(KEY_COUNTRY_BUNDLE, false)
+        val expectedRegion = inputData.getString(KEY_EXPECTED_REGION) ?: "OM"
 
         if (!isSafeHttpsSourceUrl(sourceUrl)) return Result.failure()
+        if (isCountryBundle && (expectedRegion != "OM" || expectedLayerType != null ||
+                !relativePath.endsWith(".zip", ignoreCase = true) ||
+                expectedSha256?.matches(Regex("[a-fA-F0-9]{64}")) != true)) return Result.failure()
         if (expectedLayerType != null &&
             (expectedLayerType !in SUPPORTED_PACKAGE_LAYERS ||
                 !relativePath.endsWith(".zip", ignoreCase = true) ||
@@ -71,7 +76,7 @@ class OfflineAssetDownloadWorker(
                 sourceUrl = sourceUrl,
                 destination = canonicalDestination,
                 expectedSha256 = expectedSha256,
-                maxBytes = MAX_DOWNLOAD_BYTES,
+                maxBytes = if (isCountryBundle) MAX_COUNTRY_DOWNLOAD_BYTES else MAX_DOWNLOAD_BYTES,
                 onProgress = { downloadedBytes, totalBytes ->
                     val now = android.os.SystemClock.elapsedRealtime()
                     val timeElapsed = now - lastProgressTimeMs >= PROGRESS_MIN_INTERVAL_MS
@@ -94,7 +99,7 @@ class OfflineAssetDownloadWorker(
             // A downloaded map-package ZIP is validated and installed in this same
             // work request. The package manager stages, verifies and atomically activates
             // it; the previously installed layer remains available if validation fails.
-            val installedPackage = if (relativePath.endsWith(".zip", ignoreCase = true)) {
+            val installedPackages = if (relativePath.endsWith(".zip", ignoreCase = true)) {
                 setProgress(
                     Data.Builder()
                         .putString(KEY_PROGRESS_STAGE, STAGE_INSTALLING)
@@ -104,13 +109,17 @@ class OfflineAssetDownloadWorker(
                         .build()
                 )
                 FileInputStream(canonicalDestination).use {
-                    OfflineMapPackageManager(applicationContext).importPackage(it, expectedLayerType)
+                    if (isCountryBundle) {
+                        OfflineMapPackageManager(applicationContext).importCountryBundle(it, expectedRegion)
+                    } else {
+                        listOf(OfflineMapPackageManager(applicationContext).importPackage(it, expectedLayerType))
+                    }
                 }
             } else null
 
             // The verified package has been atomically installed in app-private storage.
             // Remove the downloaded ZIP to avoid retaining a second multi-gigabyte copy.
-            val archiveCleaned = installedPackage != null && canonicalDestination.delete()
+            val archiveCleaned = installedPackages != null && canonicalDestination.delete()
 
             // Publish a final 100% value only after any requested package installation succeeds.
             setProgress(
@@ -128,10 +137,11 @@ class OfflineAssetDownloadWorker(
                     .putString(KEY_RESULT_SHA256, downloaded.sha256)
                     .putBoolean(KEY_RESULT_ARCHIVE_CLEANED, archiveCleaned)
                     .apply {
-                        installedPackage?.let { installed ->
-                            putString(KEY_RESULT_PACKAGE_ID, installed.packageId)
-                            putString(KEY_RESULT_LAYER_TYPE, installed.layerType)
-                            putString(KEY_RESULT_REGION, installed.region)
+                        installedPackages?.let { installed ->
+                            putString(KEY_RESULT_PACKAGE_ID, installed.firstOrNull()?.packageId ?: "")
+                            putString(KEY_RESULT_LAYER_TYPE, if (isCountryBundle) "country" else installed.firstOrNull()?.layerType ?: "")
+                            putString(KEY_RESULT_REGION, installed.firstOrNull()?.region ?: expectedRegion)
+                            putInt(KEY_RESULT_PACKAGE_COUNT, installed.size)
                         }
                     }
                     .build()
@@ -158,6 +168,9 @@ class OfflineAssetDownloadWorker(
         const val KEY_RELATIVE_PATH = "relative_path"
         const val KEY_EXPECTED_SHA256 = "expected_sha256"
         const val KEY_EXPECTED_LAYER_TYPE = "expected_layer_type"
+        const val KEY_COUNTRY_BUNDLE = "country_bundle"
+        const val KEY_EXPECTED_REGION = "expected_region"
+        const val KEY_RESULT_PACKAGE_COUNT = "result_package_count"
         const val KEY_RESULT_PATH = "result_path"
         const val KEY_RESULT_BYTES = "result_bytes"
         const val KEY_RESULT_SHA256 = "result_sha256"
@@ -181,6 +194,7 @@ class OfflineAssetDownloadWorker(
         private const val MAX_RETRIES = 4
         // Matches the package manager's 2 GiB package plus 64 MiB wrapper allowance.
         private const val MAX_DOWNLOAD_BYTES = 2L * 1024 * 1024 * 1024 + 64L * 1024 * 1024
+        private const val MAX_COUNTRY_DOWNLOAD_BYTES = 8L * 1024 * 1024 * 1024
         private val SUPPORTED_PACKAGE_LAYERS = setOf("road", "satellite", "hybrid", "terrain")
         private const val PROGRESS_MIN_INTERVAL_MS = 250L
         private const val PROGRESS_MIN_BYTES = 256L * 1024L
@@ -192,6 +206,38 @@ class OfflineAssetDownloadWorker(
                         !url.host.isNullOrBlank() && url.userInfo == null
                 }
             }.getOrDefault(false)
+
+        fun enqueueCountryBundle(
+            context: Context,
+            sourceUrl: String,
+            sha256: String,
+            relativePath: String = "packages/oman-country-bundle.zip",
+            region: String = "OM"
+        ) {
+            require(isSafeHttpsSourceUrl(sourceUrl) && region == "OM" &&
+                sha256.matches(Regex("[a-fA-F0-9]{64}")) &&
+                relativePath.endsWith(".zip", ignoreCase = true)) {
+                "Country bundle requires a trusted HTTPS URL, Oman region and pinned SHA-256"
+            }
+            val input = Data.Builder()
+                .putString(KEY_SOURCE_URL, sourceUrl)
+                .putString(KEY_RELATIVE_PATH, relativePath)
+                .putString(KEY_EXPECTED_SHA256, sha256)
+                .putBoolean(KEY_COUNTRY_BUNDLE, true)
+                .putString(KEY_EXPECTED_REGION, region)
+                .build()
+            val request = OneTimeWorkRequestBuilder<OfflineAssetDownloadWorker>()
+                .setInputData(input)
+                .addTag(TAG_OFFLINE_ASSET_DOWNLOAD)
+                .addTag(TAG_LAYER_PREFIX + "country")
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30,
+                    java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "offline-country-bundle-$region", ExistingWorkPolicy.APPEND_OR_REPLACE, request
+            )
+        }
 
         fun enqueue(
             context: Context,

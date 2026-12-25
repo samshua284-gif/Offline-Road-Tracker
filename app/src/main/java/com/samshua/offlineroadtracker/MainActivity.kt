@@ -403,7 +403,9 @@ private fun RoadTrackerApp(
                         .getString(OfflineAssetDownloadWorker.KEY_RESULT_LAYER_TYPE) ?: "غير معروفة"
                     val region = latestPackageWork.outputData
                         .getString(OfflineAssetDownloadWorker.KEY_RESULT_REGION) ?: ""
-                    mapPackageStatus = "اكتمل التنزيل والتحقق والتثبيت تلقائياً • $layer • $region"
+                    mapPackageStatus = if (layer == "country") {
+                        "اكتمل تنزيل عُمان وتثبيت الطبقات الأربع معاً • $region"
+                    } else "اكتمل التنزيل والتحقق والتثبيت تلقائياً • $layer • $region"
                 }
             }
             WorkInfo.State.FAILED -> {
@@ -421,7 +423,7 @@ private fun RoadTrackerApp(
                 val stageLabel = if (stage == OfflineAssetDownloadWorker.STAGE_INSTALLING) {
                     "جارٍ التحقق والتثبيت"
                 } else "جارٍ التنزيل"
-                mapPackageStatus = "$stageLabel • $layer"
+                mapPackageStatus = "$stageLabel • " + if (layer == "country") "عُمان كاملة والطبقات الأربع" else layer
             }
             else -> Unit
         }

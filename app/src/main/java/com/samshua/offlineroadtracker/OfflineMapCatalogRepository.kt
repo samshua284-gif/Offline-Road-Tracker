@@ -10,9 +10,15 @@ data class OfflineMapCatalogPackage(
     val dataUpdatedAt: String = version, val sourceReleases: List<String> = emptyList()
 )
 
+data class OfflineMapCountryBundle(
+    val region: String, val bundleId: String, val version: String,
+    val url: String, val sha256: String, val sizeBytes: Long
+)
+
 data class OfflineMapCatalog(
     val region: String, val packages: List<OfflineMapCatalogPackage>,
-    val publishedAt: String = ""
+    val publishedAt: String = "",
+    val countryBundle: OfflineMapCountryBundle? = null
 )
 
 /** Fetches only the repository published, checksum-pinned offline map catalog. */
@@ -89,7 +95,24 @@ object OfflineMapCatalogRepository {
             require(packages.map { it.layerType }.distinct().size == packages.size) {
                 "الفهرس يحتوي أكثر من حزمة للطبقة نفسها"
             }
-            return OfflineMapCatalog(region, packages, root.optString("generatedAt"))
+            val bundleJson = root.optJSONObject("countryBundle")
+            val countryBundle = bundleJson?.let { bundle ->
+                val bundleUrl = bundle.getString("url")
+                val bundleHash = bundle.getString("sha256").lowercase()
+                val bundleRegion = bundle.getString("region")
+                val sizeBytes = bundle.optLong("sizeBytes", -1L)
+                require(bundleRegion == region && bundle.getString("bundleId").isNotBlank() &&
+                    bundle.getString("version").isNotBlank() &&
+                    bundleUrl.startsWith("https://", ignoreCase = true) &&
+                    URL(bundleUrl).userInfo == null &&
+                    bundleHash.matches(Regex("[a-f0-9]{64}")) &&
+                    sizeBytes in 1..(8L * 1024 * 1024 * 1024)) {
+                    "بيانات حزمة الدولة المنشورة غير صالحة"
+                }
+                OfflineMapCountryBundle(bundleRegion, bundle.getString("bundleId"),
+                    bundle.getString("version"), bundleUrl, bundleHash, sizeBytes)
+            }
+            return OfflineMapCatalog(region, packages, root.optString("generatedAt"), countryBundle)
         } finally {
             connection.disconnect()
         }

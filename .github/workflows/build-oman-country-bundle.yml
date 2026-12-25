@@ -1,0 +1,67 @@
+name: Build and publish Oman country bundle
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/build_oman_country_bundle.py"
+      - "scripts/merge_oman_country_bundle_catalog.py"
+      - "tests/test_oman_country_bundle_catalog.py"
+      - ".github/workflows/build-oman-country-bundle.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oman-offline-data-release
+  cancel-in-progress: false
+
+jobs:
+  country-bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate country bundle tools
+        run: |
+          python -m py_compile scripts/build_oman_country_bundle.py scripts/merge_oman_country_bundle_catalog.py
+          python -m unittest tests.test_oman_country_bundle_catalog -v
+      - name: Download and verify the four published map packages
+        run: |
+          mkdir -p dist/source dist/previous
+          gh release download oman-offline-data --pattern "oman-offline-map-catalog.json" --dir dist/previous
+          python scripts/build_oman_country_bundle.py \
+            --catalog dist/previous/oman-offline-map-catalog.json \
+            --packages-dir dist/source \
+            --output dist/oman-country-bundle.zip \
+            --metadata dist/oman-country-bundle.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Merge country bundle descriptor into catalog
+        run: |
+          python scripts/merge_oman_country_bundle_catalog.py \
+            --catalog dist/previous/oman-offline-map-catalog.json \
+            --metadata dist/oman-country-bundle.json \
+            --output dist/oman-offline-map-catalog.json
+      - name: Upload country bundle and catalog
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oman-Country-Verified-Bundle
+          path: |
+            dist/oman-country-bundle.zip
+            dist/oman-country-bundle.json
+            dist/oman-offline-map-catalog.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Publish country bundle and updated catalog
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload oman-offline-data \
+            dist/oman-country-bundle.zip \
+            dist/oman-offline-map-catalog.json \
+            --clobber
