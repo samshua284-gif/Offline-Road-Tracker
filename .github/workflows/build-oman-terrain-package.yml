@@ -33,7 +33,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install numpy rasterio shapely
           go install github.com/protomaps/go-pmtiles@latest
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          PMTILES_BIN="$(go env GOPATH)/bin"
+          echo "$PMTILES_BIN" >> "$GITHUB_PATH"
+          export PATH="$PMTILES_BIN:$PATH"
+          command -v pmtiles
+          pmtiles --help >/dev/null
       - name: Run terrain package validation tests
         run: python -m unittest tests.test_build_oman_terrain_package tests.test_download_copernicus_dem_tiles tests.test_terrain_rgb tests.test_terrain_tile_grid -v
       - name: Build clipped Oman terrain package from Copernicus DEM
