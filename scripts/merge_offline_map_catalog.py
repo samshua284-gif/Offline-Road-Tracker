@@ -73,7 +73,7 @@ def build_entry(package_path: Path, layer_url: str) -> dict:
         raise ValueError("Layer package must contain at least one verified asset")
     for asset in manifest["assets"]:
         name, digest = asset.get("file"), asset.get("sha256")
-        if (not isinstance(name, str) or not name or name.startswith("/") or ".." in Path(name).parts\n                or not isinstance(digest, str) or len(digest) != 64\n                or any(c not in "0123456789abcdef" for c in digest)):
+        if not isinstance(name, str) or not name or name.startswith("/") or ".." in Path(name).parts or not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
             raise ValueError("Layer package contains an invalid asset inventory")
         data = archive.read(name)
         if hashlib.sha256(data).hexdigest() != digest:
