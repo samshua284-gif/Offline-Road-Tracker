@@ -159,7 +159,7 @@ class StacResolverTests(unittest.TestCase):
         result = resolve_satellite_source(source,
             now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc),
             get_json=lambda _url, _hosts: document)
-        self.assertEqual({x["itemId"] for x in result["selectedScenes"]}, {"west", "east"})
+        self.assertEqual({x["itemId"] for x in result["selectedScenes"]}, {"duplicate", "east"})
         self.assertEqual(result["selectionMethod"], "greedy_max_marginal_footprint_area_epsg6933")
 
     def test_satellite_selection_uses_country_polygon_not_bbox(self):

@@ -6,10 +6,14 @@ import java.net.URL
 
 data class OfflineMapCatalogPackage(
     val layerType: String, val packageId: String, val version: String,
-    val region: String, val url: String, val sha256: String
+    val region: String, val url: String, val sha256: String,
+    val dataUpdatedAt: String = version, val sourceReleases: List<String> = emptyList()
 )
 
-data class OfflineMapCatalog(val region: String, val packages: List<OfflineMapCatalogPackage>)
+data class OfflineMapCatalog(
+    val region: String, val packages: List<OfflineMapCatalogPackage>,
+    val publishedAt: String = ""
+)
 
 /** Fetches only the repository published, checksum-pinned offline map catalog. */
 object OfflineMapCatalogRepository {
@@ -65,23 +69,48 @@ object OfflineMapCatalogRepository {
                     "رابط تنزيل غير آمن للطبقة " + layer
                 }
                 require(hash.matches(Regex("[a-f0-9]{64}"))) { "بصمة SHA-256 غير صالحة للطبقة " + layer }
+                val sources = item.optJSONArray("sourceReleases")
+                val sourceReleases = sources?.let { array ->
+                    (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }
+                } ?: emptyList()
                 val pack = OfflineMapCatalogPackage(
                     layer, item.getString("packageId"), item.getString("version"),
-                    item.getString("region"), url, hash
+                    item.getString("region"), url, hash,
+                    item.optString("dataUpdatedAt", item.getString("version")), sourceReleases
                 )
                 require(pack.region == region) { "منطقة الحزمة لا تطابق الفهرس" }
                 require(pack.packageId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) {
                     "معرّف حزمة غير صالح"
                 }
                 require(pack.version.isNotBlank()) { "إصدار الحزمة مفقود" }
+                require(pack.dataUpdatedAt.isNotBlank()) { "تاريخ بيانات الحزمة مفقود" }
                 pack
             }
             require(packages.map { it.layerType }.distinct().size == packages.size) {
                 "الفهرس يحتوي أكثر من حزمة للطبقة نفسها"
             }
-            return OfflineMapCatalog(region, packages)
+            return OfflineMapCatalog(region, packages, root.optString("generatedAt"))
         } finally {
             connection.disconnect()
         }
     }
+}
+
+/** Order only numeric dotted releases; never guess that an unknown format is newer. */
+internal fun isPublishedMapPackageNewer(
+    published: OfflineMapCatalogPackage,
+    installed: InstalledOfflineMapPackage
+): Boolean {
+    if (published.layerType != installed.layerType || published.region != installed.region ||
+        published.packageId != installed.packageId || published.version == installed.version) return false
+    val candidate = Regex("^\\d+(?:\\.\\d+){1,3}$")
+    if (!candidate.matches(published.version) || !candidate.matches(installed.version)) return false
+    val newer = published.version.split('.').mapNotNull { it.toLongOrNull() }
+    val current = installed.version.split('.').mapNotNull { it.toLongOrNull() }
+    for (index in 0 until maxOf(newer.size, current.size)) {
+        val a = newer.getOrElse(index) { 0L }
+        val b = current.getOrElse(index) { 0L }
+        if (a != b) return a > b
+    }
+    return false
 }

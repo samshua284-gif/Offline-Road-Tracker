@@ -13,6 +13,7 @@ def package(path, layer="road", package_id="oman-roads"):
     manifest = {
         "packageSchemaVersion": 1, "packageId": package_id,
         "version": "2026.12.25", "region": "OM", "layerType": layer,
+        "sources": [{"id": "test-source", "name": "Test source", "release": "2026-12-25"}],
         "assets": [{"file": "assets/map.pmtiles", "sha256": hashlib.sha256(data).hexdigest()}]
     }
     with zipfile.ZipFile(path, "w") as z:
@@ -55,6 +56,8 @@ class CatalogMergeTests(unittest.TestCase):
             entry = build_entry(path, "https://github.com/samshua284-gif/Offline-Road-Tracker/releases/download/oman-offline-data/oman-satellite-package.zip")
             self.assertEqual(entry["layerType"], "satellite")
             self.assertEqual(entry["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertEqual(entry["dataUpdatedAt"], "2026.12.25")
+            self.assertEqual(entry["sourceReleases"], ["Test source: 2026-12-25"])
 
     def test_build_entry_resolves_asset_basename_under_package_assets_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -63,6 +66,7 @@ class CatalogMergeTests(unittest.TestCase):
             manifest = {
                 "packageSchemaVersion": 1, "packageId": "oman-roads",
                 "version": "2026.12.25", "region": "OM", "layerType": "road",
+                "sources": [{"id": "test-source", "name": "Test source", "release": "2026-12-25"}],
                 "assets": [{"file": "oman-roads.pmtiles", "sha256": hashlib.sha256(data).hexdigest()}]
             }
             with zipfile.ZipFile(path, "w") as z:

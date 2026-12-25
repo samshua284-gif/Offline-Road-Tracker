@@ -437,7 +437,8 @@ private fun RoadTrackerApp(
             onSuccess = { catalog ->
                 publishedMapCatalog = catalog
                 val available = catalog.packages.map { it.layerType }.distinct().size
-                mapCatalogStatus = "فهرس موثّق • ${catalog.region} • $available من 4 طبقات منشورة"
+                mapCatalogStatus = "فهرس موثّق • ${catalog.region} • $available من 4 طبقات منشورة" +
+                    catalog.publishedAt.takeIf { it.isNotBlank() }?.let { " • نُشر: $it" }.orEmpty()
             },
             onFailure = { error ->
                 publishedMapCatalog = null
@@ -1665,16 +1666,48 @@ private fun RoadTrackerApp(
                     Text(mapCatalogStatus, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { catalogRefreshToken++ }) { Text("تحديث الفهرس") }
                 }
+                val packagesWithUpdates = publishedMapCatalog?.packages.orEmpty().filter { published ->
+                    installedMapPackages.any { installed -> isPublishedMapPackageNewer(published, installed) }
+                }
+                OutlinedButton(
+                    onClick = {
+                        val queued = runCatching {
+                            packagesWithUpdates.forEach { pack ->
+                                OfflineAssetDownloadWorker.enqueue(
+                                    context = context, sourceUrl = pack.url,
+                                    relativePath = "packages/${pack.layerType}.zip",
+                                    expectedSha256 = pack.sha256, expectedLayerType = pack.layerType
+                                )
+                            }
+                        }
+                        queued.onSuccess {
+                            mapPackageStatus = if (packagesWithUpdates.isEmpty()) {
+                                "كل الطبقات المثبتة محدثة بالفعل"
+                            } else "بدأ تحديث ${packagesWithUpdates.size} طبقة مثبتة"
+                        }.onFailure { error ->
+                            mapPackageStatus = "تعذر بدء التحديثات: ${error.message ?: "تحقق من اتصال الشبكة"}"
+                        }
+                    },
+                    enabled = !mapPackageImportRunning && packagesWithUpdates.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                ) { Text("تحديث جميع الطبقات المثبتة (${packagesWithUpdates.size})") }
                 listOf("road", "satellite", "hybrid", "terrain").forEach { layerType ->
                     val layerLabel = when (layerType) {
-                        "road" -> "تنزيل الطرق"
-                        "satellite" -> "تنزيل صور الأقمار الصناعية"
-                        "hybrid" -> "تنزيل الخريطة الهجينة"
-                        else -> "تنزيل التضاريس"
+                        "road" -> "الطرق"
+                        "satellite" -> "صور الأقمار الصناعية"
+                        "hybrid" -> "الخريطة الهجينة"
+                        else -> "التضاريس"
                     }
                     val publishedPackage = publishedMapCatalog?.packages?.singleOrNull {
                         it.layerType == layerType && it.region == "OM"
                     }
+                    val installedPackage = installedMapPackages.firstOrNull {
+                        it.layerType == layerType && it.region == "OM" &&
+                            it.packageId == publishedPackage?.packageId
+                    }
+                    val hasUpdate = publishedPackage != null && installedPackage != null &&
+                        isPublishedMapPackageNewer(publishedPackage, installedPackage)
+                    val alreadyCurrent = installedPackage != null && !hasUpdate
                     OutlinedButton(
                         onClick = {
                             val pack = publishedPackage ?: return@OutlinedButton
@@ -1685,15 +1718,31 @@ private fun RoadTrackerApp(
                                     expectedSha256 = pack.sha256, expectedLayerType = layerType
                                 )
                             }.onSuccess {
-                                mapPackageStatus = "بدأ تنزيل الحزمة المنشورة • $layerLabel • ${pack.version}"
+                                mapPackageStatus = if (hasUpdate) {
+                                    "بدأ تحديث $layerLabel • ${pack.version}"
+                                } else "بدأ تنزيل حزمة $layerLabel • ${pack.version}"
                             }.onFailure { error ->
                                 mapPackageStatus = "تعذر بدء التنزيل: ${error.message ?: "تحقق من اتصال الشبكة"}"
                             }
                         },
-                        enabled = !mapPackageImportRunning && publishedPackage != null,
+                        enabled = !mapPackageImportRunning && publishedPackage != null && !alreadyCurrent,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                     ) {
-                        Text(if (publishedPackage == null) "$layerLabel • غير منشورة بعد" else "$layerLabel • ${publishedPackage.version}")
+                        Text(when {
+                            publishedPackage == null -> "$layerLabel • غير منشورة بعد"
+                            hasUpdate -> "تحديث $layerLabel • ${publishedPackage.version}"
+                            alreadyCurrent -> "$layerLabel • محدثة (${installedPackage?.version})"
+                            else -> "تنزيل $layerLabel • ${publishedPackage.version}"
+                        })
+                    }
+                    if (publishedPackage != null) {
+                        Text(
+                            "تاريخ إصدار البيانات: ${publishedPackage.dataUpdatedAt}" +
+                                (publishedPackage.sourceReleases.takeIf { it.isNotEmpty() }
+                                    ?.joinToString(prefix = " • المصادر: ", separator = "؛ ") ?: ""),
+                            modifier = Modifier.padding(horizontal = 28.dp),
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
                 Button(

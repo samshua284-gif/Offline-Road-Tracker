@@ -92,10 +92,25 @@ def build_entry(package_path: Path, layer_url: str) -> dict:
             raise ValueError("Layer package asset is missing: " + name)
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError("Layer package asset hash mismatch: " + name)
+    version = manifest.get("version")
+    sources = manifest.get("sources", [])
+    if not isinstance(sources, list):
+        raise ValueError("Layer package sources must be a list")
+    source_releases = []
+    for source in sources:
+        if not isinstance(source, dict):
+            raise ValueError("Layer package source metadata must be an object")
+        name = str(source.get("name") or source.get("id") or "").strip()
+        release = str(source.get("release") or "").strip()
+        if not name or not release:
+            raise ValueError("Layer package source name and release are required")
+        source_releases.append(f"{name}: {release}")
     entry = {
         "layerType": layer,
         "packageId": manifest.get("packageId"),
-        "version": manifest.get("version"),
+        "version": version,
+        "dataUpdatedAt": manifest.get("dataUpdatedAt") or version,
+        "sourceReleases": source_releases,
         "region": REGION,
         "url": layer_url,
         "sha256": hashlib.sha256(package_path.read_bytes()).hexdigest(),

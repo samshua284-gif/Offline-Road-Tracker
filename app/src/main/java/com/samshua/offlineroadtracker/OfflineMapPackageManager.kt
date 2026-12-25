@@ -15,7 +15,8 @@ import java.util.zip.ZipFile
 
 internal data class InstalledOfflineMapPackage(
     val packageId: String, val version: String, val region: String,
-    val layerType: String, val assetCount: Int, val attribution: List<String>
+    val layerType: String, val assetCount: Int, val attribution: List<String>,
+    val dataUpdatedAt: String = version, val sourceReleases: List<String> = emptyList()
 )
 
 internal class OfflineMapPackageManager(context: Context) {
@@ -641,9 +642,16 @@ internal class OfflineMapPackageManager(context: Context) {
         val attribution = (0 until sources.length()).mapNotNull {
             sources.optJSONObject(it)?.optString("attribution")?.takeIf(String::isNotBlank)
         }
+        val sourceReleases = (0 until sources.length()).mapNotNull { index ->
+            val source = sources.optJSONObject(index) ?: return@mapNotNull null
+            val name = source.optString("name").takeIf(String::isNotBlank) ?: source.optString("id")
+            val release = source.optString("release").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            "$name: $release"
+        }
         return InstalledOfflineMapPackage(
             json.getString("packageId"), json.getString("version"), json.getString("region"),
-            json.getString("layerType"), json.optJSONArray("assets")?.length() ?: 0, attribution
+            json.getString("layerType"), json.optJSONArray("assets")?.length() ?: 0, attribution,
+            json.optString("dataUpdatedAt", json.getString("version")), sourceReleases
         )
     }
 
