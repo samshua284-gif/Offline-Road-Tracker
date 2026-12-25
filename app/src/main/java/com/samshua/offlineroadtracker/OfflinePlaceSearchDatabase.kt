@@ -357,13 +357,55 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         return output.toByteArray()
     }
 
+    /**
+     * Parse one TSV record using the CSV quoting rules used by the Python
+     * dataset builders. JSON columns contain double quotes and are therefore
+     * quoted by csv.writer even though the outer delimiter is a tab.
+     */
+    private fun parseTsvRow(line: String): List<String> {
+        val fields = mutableListOf<String>()
+        val field = StringBuilder()
+        var quoted = false
+        var afterQuote = false
+        var index = 0
+        while (index < line.length) {
+            val char = line[index]
+            when {
+                quoted && char == '"' && index + 1 < line.length && line[index + 1] == '"' -> {
+                    field.append('"')
+                    index++
+                }
+                char == '"' && !quoted && field.isEmpty() && !afterQuote -> quoted = true
+                char == '"' && quoted -> {
+                    quoted = false
+                    afterQuote = true
+                }
+                char == '\\t' && !quoted -> {
+                    fields += field.toString()
+                    field.setLength(0)
+                    afterQuote = false
+                }
+                else -> {
+                    require(!afterQuote || char.isWhitespace()) {
+                        "Invalid TSV quoting at character ${index + 1}"
+                    }
+                    if (!afterQuote) field.append(char)
+                }
+            }
+            index++
+        }
+        require(!quoted) { "Unclosed quoted TSV field" }
+        fields += field.toString()
+        return fields
+    }
+
     private fun countDatasetRows(bytes: ByteArray): Int {
         var count = 0
         ByteArrayInputStream(bytes).bufferedReader(Charsets.UTF_8).useLines { lines ->
             lines.forEachIndexed { index, raw ->
                 val line = if (index == 0) raw.removePrefix("\uFEFF") else raw
                 if (line.isBlank() || line.trimStart().startsWith("#")) return@forEachIndexed
-                val columns = line.split('\t')
+                val columns = parseTsvRow(line)
                 if (index == 0 && columns.size >= 2 &&
                     columns[0].trim().equals("id", true) &&
                     columns[1].trim().equals("name", true)) return@forEachIndexed
@@ -378,7 +420,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             lines.forEachIndexed { index, raw ->
                 val line = if (index == 0) raw.removePrefix("\uFEFF") else raw
                 if (line.isBlank() || line.trimStart().startsWith("#")) return@forEachIndexed
-                val columns = line.split('\t')
+                val columns = parseTsvRow(line)
                 if (index == 0 && columns.size >= 2 &&
                     columns[0].trim().equals("id", true) &&
                     columns[1].trim().equals("name", true)) return@forEachIndexed
@@ -443,7 +485,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                     // Accept UTF-8 files with or without a BOM and ignore blank/comment rows.
                     val line = if (index == 0) rawLine.removePrefix("\uFEFF") else rawLine
                     if (line.isBlank() || line.trimStart().startsWith("#")) return@forEachIndexed
-                    val columns = line.split('\t')
+                    val columns = parseTsvRow(line)
                     require(columns.size == 6 || columns.size == 10 || columns.size == 11 || columns.size == 12) {
                         "Invalid place row at line ${index + 1}"
                     }
