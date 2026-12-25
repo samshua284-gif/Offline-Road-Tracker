@@ -345,27 +345,40 @@ private fun RoadTrackerApp(
             placeImportStatus = ""
         }
     }
-    // Seed source-authentic Oman mountains and wadis from the verified APK asset.
-    // The package importer replaces only its declared GeoNames source, preserving
-    // other locally installed place datasets and saved user data.
+    // Seed independently versioned, source-authentic Oman place packages.
+    // Each package replaces only its own declared source IDs, preserving other
+    // installed datasets and all user-saved places.
     LaunchedEffect(offlinePlaceDatabase) {
-        val assetName = "oman-geonames-natural-features.zip"
-        if (context.assets.list("").orEmpty().contains(assetName)) {
+        val assetNames = listOf(
+            "oman-places-index.zip",
+            "oman-geonames-natural-features.zip"
+        )
+        val availableAssets = context.assets.list("").orEmpty().toSet()
+        val packages = assetNames.filter { it in availableAssets }
+        if (packages.isNotEmpty()) {
             placeImportRunning = true
             val imported = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.assets.open(assetName).use { offlinePlaceDatabase.importDataset(it) }
+                packages.map { assetName ->
+                    assetName to runCatching {
+                        context.assets.open(assetName).use { offlinePlaceDatabase.importDataset(it) }
+                    }
                 }
             }
             placeImportRunning = false
-            imported.fold(
-                onSuccess = { count ->
-                    if (count > 0) placeImportStatus = "تم تجهيز $count من أسماء الجبال والأودية للبحث دون إنترنت"
-                },
-                onFailure = { error ->
-                    placeImportStatus = "تعذر تحديث فهرس المعالم الطبيعية: ${error.message ?: "حزمة غير صالحة"}"
-                }
-            )
+            val successes = imported.mapNotNull { (_, result) -> result.getOrNull() }
+            val failures = imported.mapNotNull { (name, result) ->
+                result.exceptionOrNull()?.let { "$name: ${it.message ?: "حزمة غير صالحة"}" }
+            }
+            val total = successes.sum()
+            placeImportStatus = when {
+                failures.isNotEmpty() && total > 0 ->
+                    "تم تجهيز $total من أسماء الأماكن؛ تعذر استيراد بعض المصادر: ${failures.joinToString("؛ ")}"
+                failures.isNotEmpty() ->
+                    "تعذر تحديث فهرس الأماكن دون إنترنت: ${failures.joinToString("؛ ")}"
+                total > 0 ->
+                    "تم تجهيز $total من أسماء الأماكن والجبال والأودية للبحث دون إنترنت"
+                else -> ""
+            }
         }
     }
     val offlineMapPackageManager = remember(context) { OfflineMapPackageManager(context) }

@@ -20,6 +20,16 @@ jobs:
           python-version: '3.12'
       - name: Bundle verified Oman mountains and wadis search index
         run: python scripts/build_oman_geonames_dataset.py --output app/src/main/assets/oman-geonames-natural-features.zip
+      - name: Install verified Oman search-index build dependencies
+        run: python -m pip install --disable-pip-version-check pyarrow shapely
+      - name: Test Oman offline search datasets
+        run: |
+          python -m unittest tests.test_build_oman_places_dataset -v
+          python -m unittest tests.test_build_oman_geonames_dataset -v
+      - name: Bundle verified Oman waterways and settlements search index
+        run: python scripts/build_oman_places_dataset.py --output app/src/main/assets/oman-places-index.zip
+      - name: Bundle verified Oman mountains and wadis search index
+        run: python scripts/build_oman_geonames_dataset.py --output app/src/main/assets/oman-geonames-natural-features.zip
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
