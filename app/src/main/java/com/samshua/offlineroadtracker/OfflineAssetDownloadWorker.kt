@@ -33,7 +33,7 @@ class OfflineAssetDownloadWorker(
         val expectedRegion = inputData.getString(KEY_EXPECTED_REGION) ?: "OM"
 
         if (!isSafeHttpsSourceUrl(sourceUrl)) return Result.failure()
-        if (isCountryBundle && (expectedRegion != "OM" || expectedLayerType != null ||
+        if (isCountryBundle && (!expectedRegion.matches(Regex("[A-Z]{2}")) || expectedLayerType != null ||
                 !relativePath.endsWith(".zip", ignoreCase = true) ||
                 expectedSha256?.matches(Regex("[a-fA-F0-9]{64}")) != true)) return Result.failure()
         if (expectedLayerType != null &&
@@ -214,10 +214,10 @@ class OfflineAssetDownloadWorker(
             relativePath: String = "packages/oman-country-bundle.zip",
             region: String = "OM"
         ) {
-            require(isSafeHttpsSourceUrl(sourceUrl) && region == "OM" &&
+            require(isSafeHttpsSourceUrl(sourceUrl) && region.matches(Regex("[A-Z]{2}")) &&
                 sha256.matches(Regex("[a-fA-F0-9]{64}")) &&
                 relativePath.endsWith(".zip", ignoreCase = true)) {
-                "Country bundle requires a trusted HTTPS URL, Oman region and pinned SHA-256"
+                "Country bundle requires a trusted HTTPS URL, ISO alpha-2 region and pinned SHA-256"
             }
             val input = Data.Builder()
                 .putString(KEY_SOURCE_URL, sourceUrl)

@@ -102,7 +102,7 @@ internal class OfflineMapPackageManager(context: Context) {
                         Charsets.UTF_8
                     ))
                     require(bundleManifest.optInt("schemaVersion", -1) == 1 &&
-                        bundleManifest.optString("bundleId") == "oman-complete-offline-map" &&
+                        bundleManifest.optString("bundleId").matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")) &&
                         bundleManifest.optString("region") == expectedRegion &&
                         bundleManifest.optString("version").isNotBlank()) {
                         "إصدار أو منطقة حزمة الدولة غير متطابقين"
@@ -192,7 +192,9 @@ internal class OfflineMapPackageManager(context: Context) {
                         if (destination.exists()) destination.deleteRecursively()
                         backup.renameTo(destination)
                     }
-                    transaction.deleteRecursively()
+                    // Keep the transaction journal until recovery confirms every old
+                    // package has been restored. Deleting it here could destroy the only
+                    // backup if a filesystem rename fails during rollback.
                     throw error
                 }
             } finally {
