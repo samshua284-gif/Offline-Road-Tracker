@@ -14,6 +14,7 @@ import math
 import os
 import subprocess
 import sys
+import traceback
 import zipfile
 from pathlib import Path
 from urllib.parse import urlparse
@@ -316,6 +317,7 @@ def main() -> int:
         print(json.dumps(build(args), ensure_ascii=False))
         return 0
     except Exception as exc:
+        traceback.print_exc()
         print(f"Satellite package build failed: {exc}", file=sys.stderr)
         return 1
 
