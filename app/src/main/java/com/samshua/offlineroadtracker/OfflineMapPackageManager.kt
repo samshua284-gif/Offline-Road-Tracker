@@ -829,8 +829,8 @@ internal class OfflineMapPackageManager(context: Context) {
             assets.getJSONObject(it).optString("role") == "vector"
         }
         when (type) {
-            "road" -> require(roles == setOf("vector") && vectorAssetCount == 1 && assets.length() == 1) {
-                "حزمة الطرق تتطلب ملف MVT متجهاً واحداً"
+            "road" -> require(roles == setOf("vector") && vectorAssetCount in 1..8 && assets.length() in 1..8) {
+                "حزمة الطرق تتطلب ملف MVT متجهاً واحداً أو أكثر"
             }
             "satellite" -> require(roles == setOf("raster") && assets.length() == 1) {
                 "حزمة الأقمار الصناعية تتطلب ملف صور نقطية واحداً"
