@@ -51,6 +51,7 @@ class HybridTests(unittest.TestCase):
                 files={name:z.read(name) for name in z.namelist()}
             m=json.loads(files["manifest.json"])
             m["sources"][0]["id"]="roads"
+            m["assets"][0]["sourceId"]="roads"
             m["sources"][0]["license"]="Different license"
             files["manifest.json"]=json.dumps(m).encode()
             with zipfile.ZipFile(p/"s-rebuilt.zip","w") as z:
