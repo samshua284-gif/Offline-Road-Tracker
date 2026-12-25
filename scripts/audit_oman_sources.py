@@ -443,7 +443,8 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
                  external_json: Callable[[str, set[str]], dict[str, Any]] = fetch_external_json,
                  get_text: Callable[[str, set[str]], str] = fetch_text,
                  satellite_max_pages: int = 50, satellite_boundary: Any | None = None,
-                 satellite_boundary_release: str | None = None) -> dict[str, Any]:   raw = registry_path.read_bytes()
+                 satellite_boundary_release: str | None = None) -> dict[str, Any]:
+    raw = registry_path.read_bytes()
     registry = json.loads(raw.decode("utf-8"))
     hot = resolve_hot_sources(registry, get_json)
     hot_catalog_layers = discover_hot_catalog_layers(registry, get_json)
