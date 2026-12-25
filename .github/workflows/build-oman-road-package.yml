@@ -75,10 +75,3 @@ jobs:
           else
             gh release create "$TAG" dist/oman-road-package.zip dist/oman-offline-map-catalog.json dist/oman-road-package.zip.sha256 --title "Oman Offline Map Data" --notes "Verified Oman road and waterways vector package. Other layers are published only after validation."
           fi
-
-        uses: actions/upload-artifact@v4
-        with:
-          name: Oman-Offline-Road-Map-Package
-          path: dist/oman-road-package.zip
-          if-no-files-found: error
-          retention-days: 90
