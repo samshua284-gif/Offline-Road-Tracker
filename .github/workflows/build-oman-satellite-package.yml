@@ -20,7 +20,6 @@ concurrency:
   group: oman-offline-data-release
   cancel-in-progress: false
 
-
 jobs:
   build-satellite:
     runs-on: ubuntu-latest
