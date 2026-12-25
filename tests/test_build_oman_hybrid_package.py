@@ -47,11 +47,16 @@ class HybridTests(unittest.TestCase):
     def test_conflicting_shared_source_is_namespaced_without_breaking_assets(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t); make(p/"r.zip","road"); make(p/"s.zip","satellite")
-            with zipfile.ZipFile(p/"s.zip","a") as z:
-                m=json.loads(z.read("manifest.json"))
-                m["sources"][0]["id"]="roads"
-                m["sources"][0]["license"]="Different license"
-                z.writestr("manifest.json",json.dumps(m))
+            with zipfile.ZipFile(p/"s.zip") as z:
+                files={name:z.read(name) for name in z.namelist()}
+            m=json.loads(files["manifest.json"])
+            m["sources"][0]["id"]="roads"
+            m["sources"][0]["license"]="Different license"
+            files["manifest.json"]=json.dumps(m).encode()
+            with zipfile.ZipFile(p/"s-rebuilt.zip","w") as z:
+                for name,data in files.items(): z.writestr(name,data)
+            (p/"s.zip").unlink()
+            (p/"s-rebuilt.zip").rename(p/"s.zip")
             result=build(p/"r.zip",p/"s.zip",p/"h.zip")
             with zipfile.ZipFile(p/"h.zip") as z:
                 m=json.loads(z.read("manifest.json"))
