@@ -20,6 +20,11 @@ def make(path,layer):
       "assets":[{"file":fname,"role":role,"sourceId":source["id"],"sha256":hashlib.sha256(data).hexdigest()}]}
     files={"manifest.json":json.dumps(manifest).encode(),"assets/"+fname:data}
     if layer=="road":
+        water=pmtiles(1)
+        manifest["assets"].append({"file":"oman-waterways.pmtiles","role":"vector","sourceId":"roads",
+            "sourceLayer":"waterways","sha256":hashlib.sha256(water).hexdigest()})
+        files["manifest.json"]=json.dumps(manifest).encode()
+        files["assets/oman-waterways.pmtiles"]=water
         glyph=b"glyph"; manifest["glyphs"]={"template":"glyphs/{fontstack}/{range}.pbf",
           "fontStack":"Noto Sans Regular","sourceId":"roads","files":[{"file":"glyphs/Noto Sans Regular/0-255.pbf","sha256":hashlib.sha256(glyph).hexdigest()}]}
         files["manifest.json"]=json.dumps(manifest).encode(); files["glyphs/Noto Sans Regular/0-255.pbf"]=glyph
@@ -34,7 +39,7 @@ class HybridTests(unittest.TestCase):
             self.assertEqual({x["role"] for x in result["assets"]},{"vector","raster"})
             with zipfile.ZipFile(p/"h.zip") as z:
                 m=json.loads(z.read("manifest.json")); self.assertEqual(m["layerType"],"hybrid")
-                self.assertEqual(len(m["assets"]),2); self.assertTrue(any(n.startswith("glyphs/") for n in z.namelist()))
+                self.assertEqual(len(m["assets"]),3); self.assertTrue(any(n.startswith("glyphs/") for n in z.namelist()))
     def test_rejects_wrong_layer(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)/"x.zip"; make(p,"satellite")

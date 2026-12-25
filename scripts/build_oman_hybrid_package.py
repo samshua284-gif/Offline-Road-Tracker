@@ -90,8 +90,8 @@ def build(road_path,sat_path,out_path):
             name=item["file"]; dest="assets/"+name
             if dest in payload: raise ValueError("Asset filename collision")
             payload[dest]=files[dest]; assets.append(item)
-    if sum(x["role"]=="vector" for x in assets)!=1 or sum(x["role"]=="raster" for x in assets)!=1:
-        raise ValueError("Hybrid requires exactly one vector and one raster asset")
+    if sum(x["role"]=="vector" for x in assets)<1 or sum(x["role"]=="raster" for x in assets)!=1 or len(assets)>8:
+        raise ValueError("Hybrid requires one raster and one or more vector assets (maximum eight total)")
     glyphs=road["glyphs"]
     for item in glyphs["files"]:
         name=item["file"]

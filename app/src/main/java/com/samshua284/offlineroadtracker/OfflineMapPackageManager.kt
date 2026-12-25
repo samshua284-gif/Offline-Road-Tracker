@@ -1,0 +1,707 @@
+package com.samshua.offlineroadtracker
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.*
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.net.URL
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
+
+internal data class InstalledOfflineMapPackage(
+    val packageId: String, val version: String, val region: String,
+    val layerType: String, val assetCount: Int, val attribution: List<String>,
+    val dataUpdatedAt: String = version, val sourceReleases: List<String> = emptyList()
+)
+
+internal class OfflineMapPackageManager(context: Context) {
+    private val root = File(context.applicationContext.filesDir, "offline-map-packages")
+    private val packageLock: Any
+        get() = INSTALL_LOCKS.computeIfAbsent(root.canonicalPath) { Any() }
+
+    fun listInstalled(): List<InstalledOfflineMapPackage> = synchronized(packageLock) {
+        listInstalledLocked()
+    }
+
+    private fun listInstalledLocked(): List<InstalledOfflineMapPackage> {
+        recoverInterruptedInstall()
+        return root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
+            ?.mapNotNull { dir -> runCatching {
+                val installed = summary(JSONObject(File(dir, "manifest.json").readText(Charsets.UTF_8)))
+                // A package is listed only when its manifest identity matches its
+                // installation directory and its basic metadata is structurally usable.
+                installed.takeIf {
+                    it.packageId == dir.name &&
+                        it.layerType in SUPPORTED_LAYER_TYPES &&
+                        it.version.isNotBlank() &&
+                        it.region.isNotBlank() &&
+                        it.assetCount > 0
+                }
+            }.getOrNull() }?.sortedWith(compareBy<InstalledOfflineMapPackage> { it.layerType }.thenBy { it.region }.thenBy { it.packageId })
+            ?: emptyList()
+    }
+
+    fun importPackage(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage =
+        synchronized(packageLock) { importPackageLocked(input, expectedLayerType) }
+
+    private fun importPackageLocked(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage {
+        if (!root.exists()) require(root.mkdirs()) { "تعذر إنشاء مجلد الحزم" }
+        require(root.isDirectory) { "مسار الحزم غير صالح" }
+        // GitHub Actions downloads artifacts as a ZIP containing the actual
+        // importable package ZIP. Accept that single-file wrapper as well as
+        // the package ZIP itself, without loading large map files into memory.
+        val uploaded = File(root, ".upload-" + UUID.randomUUID() + ".zip")
+        var nested: File? = null
+        try {
+            copyBounded(input, uploaded, MAX_PACKAGE + MAX_WRAPPER_OVERHEAD)
+            ZipFile(uploaded).use { archive ->
+                val entries = archive.entries()
+                if (entries.hasMoreElements()) {
+                    val first = entries.nextElement()
+                    if (!first.isDirectory &&
+                        first.name.substringAfterLast('/').endsWith(".zip", ignoreCase = true) &&
+                        !entries.hasMoreElements()) {
+                        val extracted = File(root, ".nested-" + UUID.randomUUID() + ".zip")
+                        archive.getInputStream(first).use { copyBounded(it, extracted, MAX_PACKAGE) }
+                        nested = extracted
+                    }
+                }
+            }
+            val packageFile = nested ?: uploaded
+            return FileInputStream(packageFile).use { importPackageArchive(it, expectedLayerType) }
+        } finally {
+            nested?.delete()
+            uploaded.delete()
+        }
+    }
+
+    private fun importPackageArchive(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage {
+        if (!root.exists()) require(root.mkdirs()) { "تعذر إنشاء مجلد الحزم" }
+        require(root.isDirectory) { "مسار الحزم غير صالح" }
+        val staging = File(root, ".staging-" + UUID.randomUUID())
+        require(staging.mkdir()) { "تعذر تجهيز مساحة مؤقتة" }
+        var backup: File? = null
+        var target: File? = null
+        try {
+            val names = mutableSetOf<String>()
+            var manifestBytes: ByteArray? = null
+            var total = 0L
+            var entryCount = 0
+            ZipInputStream(BufferedInputStream(input)).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    entryCount++
+                    require(entryCount <= MAX_ARCHIVE_ENTRIES) { "عدد ملفات الحزمة يتجاوز الحد المسموح" }
+                    require(!entry.isDirectory && names.add(entry.name)) { "مجلد أو ملف مكرر داخل الحزمة" }
+                    if (entry.name == "manifest.json") {
+                        val bytes = readBounded(zip, MAX_MANIFEST)
+                        manifestBytes = bytes
+                        File(staging, "manifest.json").writeBytes(bytes)
+                    } else if (entry.name.matches(Regex("assets/[A-Za-z0-9._-]+\\.pmtiles"))) {
+                        total += copyBounded(zip, File(staging, entry.name.substringAfter('/')), MAX_ASSET)
+                        require(total <= MAX_PACKAGE) { "الحزمة تتجاوز الحجم الإجمالي المسموح" }
+                    } else if (entry.name.matches(Regex("glyphs/[A-Za-z0-9._ -]{1,100}/[0-9]{1,6}-[0-9]{1,6}\\.pbf"))) {
+                        val glyphRoot = File(staging, "glyphs").canonicalFile
+                        val glyphFile = File(staging, entry.name).canonicalFile
+                        require(glyphFile.path.startsWith(glyphRoot.path + File.separator)) {
+                            "مسار ملف الخطوط خارج مجلد Glyphs"
+                        }
+                        require(glyphFile.parentFile?.mkdirs() == true || glyphFile.parentFile?.isDirectory == true) {
+                            "تعذر إنشاء مجلد ملفات الخطوط"
+                        }
+                        total += copyBounded(zip, glyphFile, MAX_GLYPH_FILE)
+                        require(total <= MAX_PACKAGE) { "الحزمة تتجاوز الحجم الإجمالي المسموح" }
+                    } else {
+                        throw IllegalArgumentException("اسم ملف غير مسموح داخل الحزمة")
+                    }
+                    zip.closeEntry()
+                }
+            }
+            val manifest = JSONObject(String(manifestBytes ?: throw IllegalArgumentException("manifest.json مفقود"), Charsets.UTF_8))
+            val installed = validate(manifest, staging)
+            require(expectedLayerType == null || installed.layerType == expectedLayerType) {
+                "نوع الطبقة داخل الحزمة لا يطابق نوع التنزيل المطلوب"
+            }
+            val listedFiles = (0 until manifest.getJSONArray("assets").length()).map {
+                manifest.getJSONArray("assets").getJSONObject(it).getString("file")
+            }.toSet()
+            val extractedFiles = staging.listFiles()?.filter { it.isFile && it.name.endsWith(".pmtiles") }?.map { it.name }?.toSet() ?: emptySet()
+            require(listedFiles == extractedFiles) { "ملفات الحزمة لا تطابق قائمة manifest" }
+            val glyphManifest = manifest.optJSONObject("glyphs")
+            val listedGlyphs = glyphManifest?.optJSONArray("files")?.let { array ->
+                (0 until array.length()).map { array.getJSONObject(it).getString("file") }.toSet()
+            } ?: emptySet()
+            val extractedGlyphs = File(staging, "glyphs").takeIf { it.isDirectory }
+                ?.walkTopDown()?.filter { it.isFile }?.map { it.relativeTo(staging).invariantSeparatorsPath }?.toSet()
+                ?: emptySet()
+            require(listedGlyphs == extractedGlyphs) { "ملفات Glyphs لا تطابق قائمة manifest" }
+
+            target = File(root, installed.packageId)
+            if (target.exists()) {
+                backup = File(root, ".backup-" + UUID.randomUUID())
+                require(target.renameTo(backup)) { "تعذر حفظ النسخة السابقة" }
+            }
+            if (!staging.renameTo(target)) throw IllegalStateException("تعذر تفعيل الحزمة الجديدة")
+            backup?.deleteRecursively()
+            return installed
+        } catch (error: Exception) {
+            staging.deleteRecursively()
+            val previous = backup
+            val destination = target
+            if (previous != null && previous.exists() && destination != null && !destination.exists()) {
+                previous.renameTo(destination)
+            }
+            throw error
+        }
+    }
+
+    private fun recoverInterruptedInstall() {
+        if (!root.isDirectory) return
+        root.listFiles()?.filter { it.isDirectory }?.forEach { directory ->
+            when {
+                directory.name.startsWith(".staging-") -> directory.deleteRecursively()
+                directory.name.startsWith(".backup-") -> {
+                    val packageId = runCatching {
+                        JSONObject(File(directory, "manifest.json").readText(Charsets.UTF_8))
+                            .getString("packageId")
+                    }.getOrNull()
+                    if (packageId != null && packageId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) {
+                        val target = File(root, packageId)
+                        if (!target.exists()) directory.renameTo(target) else directory.deleteRecursively()
+                    } else directory.deleteRecursively()
+                }
+            }
+        }
+
+        // A process may be killed before importPackage reaches its finally block.
+        // Remove only old importer-owned temporary archives; the age guard avoids
+        // touching an upload currently being processed by another manager instance.
+        val orphanCutoff = System.currentTimeMillis() - ORPHAN_TEMP_MAX_AGE_MS
+        root.listFiles()?.filter { file ->
+            file.isFile &&
+                (file.name.matches(Regex("\\.upload-[A-Za-z0-9-]+\\.zip")) ||
+                    file.name.matches(Regex("\\.nested-[A-Za-z0-9-]+\\.zip"))) &&
+                file.lastModified() in 1..orphanCutoff
+        }?.forEach { it.delete() }
+    }
+
+    fun findAssets(packageId: String): Map<String, File> = synchronized(packageLock) {
+        findAssetsLocked(packageId)
+    }
+
+    private fun findAssetsLocked(packageId: String): Map<String, File> {
+        if (!packageId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) return emptyMap()
+        val directory = File(root, packageId).canonicalFile
+        if (!directory.isDirectory || !directory.path.startsWith(root.canonicalPath + File.separator)) return emptyMap()
+        return runCatching {
+            val manifest = JSONObject(File(directory, "manifest.json").readText(Charsets.UTF_8))
+            val assets = manifest.getJSONArray("assets")
+            val entries = (0 until assets.length()).mapNotNull { index ->
+                val item = assets.getJSONObject(index)
+                val name = item.getString("file")
+                if (!name.matches(Regex("[A-Za-z0-9._-]+\\.pmtiles"))) return@mapNotNull null
+                val file = File(directory, name).canonicalFile
+                if (file.isFile && file.path.startsWith(directory.path + File.separator)) {
+                    item.getString("role") to file
+                } else null
+            }
+            entries.groupBy { it.first }.flatMap { (role, group) ->
+                if (group.size == 1) listOf(role to group.first().second)
+                else group.map { entry -> "$role:" + entry.second.name to entry.second }
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun buildOfflineStyleJson(packageId: String): String? = synchronized(packageLock) {
+        buildOfflineStyleJsonLocked(packageId)
+    }
+
+    private fun buildOfflineStyleJsonLocked(packageId: String): String? {
+        if (!packageId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) return null
+        val directory = File(root, packageId).canonicalFile
+        if (!directory.isDirectory || !directory.path.startsWith(root.canonicalPath + File.separator)) return null
+        return runCatching {
+            val manifest = JSONObject(File(directory, "manifest.json").readText(Charsets.UTF_8))
+            val installed = validate(manifest, directory)
+            require(installed.packageId == packageId) { "معرّف الحزمة لا يطابق مجلدها" }
+            val assets = manifest.getJSONArray("assets")
+            val orderedAssets = (0 until assets.length()).map { assets.getJSONObject(it) }
+                .sortedBy { if (it.optString("role") == "raster") 0 else 1 }
+            val sources = JSONObject()
+            val layers = JSONArray()
+            val sourceRecords = manifest.getJSONArray("sources")
+            val sourceById = (0 until sourceRecords.length()).associate { index ->
+                val record = sourceRecords.getJSONObject(index)
+                record.getString("id") to record
+            }
+            for ((assetIndex, asset) in orderedAssets.withIndex()) {
+                val role = asset.getString("role")
+                val fileName = asset.getString("file")
+                val file = File(directory, fileName).canonicalFile
+                require(file.isFile && file.path.startsWith(directory.path + File.separator)) {
+                    "ملف الخريطة غير موجود داخل الحزمة"
+                }
+                val sourceId = if (role == "vector") "offline-vector-$assetIndex" else "offline-" + role
+                val sourceRecord = sourceById[asset.getString("sourceId")]
+                    ?: throw IllegalArgumentException("مصدر ملف الخريطة غير موجود")
+                val source = JSONObject()
+                    .put("type", role)
+                    .put("url", "pmtiles://file://" + file.absolutePath)
+                    .put("attribution", sourceRecord.getString("attribution"))
+                if (role == "raster" || role == "raster-dem") source.put("tileSize", 256)
+                if (role == "raster-dem") source.put("encoding", asset.getString("encoding"))
+                sources.put(sourceId, source)
+
+                when (role) {
+                    "raster" -> layers.put(
+                        JSONObject().put("id", "offline-raster-layer").put("type", "raster")
+                            .put("source", sourceId)
+                            .put("paint", JSONObject().put("raster-opacity", 1.0))
+                    )
+                    "vector" -> {
+                        val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
+                        val sourceLayer = asset.getString("sourceLayer")
+                        if (isWaterwayLayer) {
+                            // The verified HOT waterways MVT contains Point, LineString,
+                            // and Polygon features. Render each native geometry explicitly.
+                            layers.put(
+                                JSONObject().put("id", "offline-waterway-polygons-$assetIndex")
+                                    .put("type", "fill").put("source", sourceId)
+                                    .put("source-layer", sourceLayer)
+                                    .put("filter", JSONArray().put("==")
+                                        .put(JSONArray().put("geometry-type")).put("Polygon"))
+                                    .put("paint", JSONObject()
+                                        .put("fill-color", "#78B9D5")
+                                        .put("fill-opacity", 0.28)
+                                        .put("fill-outline-color", "#3188B8"))
+                            )
+                        }
+                        if (isWaterwayLayer) {
+                            val lineLayer = JSONObject()
+                                .put("id", "offline-waterway-lines-$assetIndex").put("type", "line")
+                                .put("source", sourceId).put("source-layer", sourceLayer)
+                                .put("filter", JSONArray().put("==")
+                                    .put(JSONArray().put("geometry-type")).put("LineString"))
+                                .put("paint", JSONObject().put("line-color", "#3188B8")
+                                    .put("line-width", 2.4).put("line-opacity", 0.95))
+                            layers.put(lineLayer)
+                        } else if (sourceLayer == "roads") {
+                            // HOT's audited roads layer exposes source-backed highway classes.
+                            val lineGeometry = JSONArray().put("==")
+                                .put(JSONArray().put("geometry-type")).put("LineString")
+                            val highwayPresent = JSONArray().put("has").put("highway")
+                            val roadFilter = JSONArray().put("all").put(lineGeometry).put(highwayPresent)
+                            val widthExpression = JSONArray().put("match")
+                                .put(JSONArray().put("get").put("highway"))
+                                .put("motorway").put(4.6).put("motorway_link").put(3.5)
+                                .put("trunk").put(4.0).put("trunk_link").put(3.2)
+                                .put("primary").put(3.5).put("primary_link").put(2.8)
+                                .put("secondary").put(2.8).put("secondary_link").put(2.4)
+                                .put("tertiary").put(2.2).put("tertiary_link").put(1.9)
+                                .put("unclassified").put(1.7).put("residential").put(1.7)
+                                .put("living_street").put(1.5).put("service").put(1.2)
+                                .put("track").put(1.25).put("path").put(1.0)
+                                .put("footway").put(0.9).put("cycleway").put(1.0)
+                                .put("steps").put(0.9).put(1.5)
+                            val roadColorExpression = JSONArray().put("match")
+                                .put(JSONArray().put("get").put("highway"))
+                                .put("motorway").put("#D66A45").put("motorway_link").put("#D98A68")
+                                .put("trunk").put("#E39A52").put("trunk_link").put("#E5B078")
+                                .put("primary").put("#E7B85C").put("primary_link").put("#EBCB82")
+                                .put("secondary").put("#F0D99A").put("secondary_link").put("#F2E2B8")
+                                .put("tertiary").put("#F5E8C8").put("tertiary_link").put("#F5E8C8")
+                                .put("unclassified").put("#F8F5EC").put("residential").put("#FFFFFF")
+                                .put("living_street").put("#FFFFFF").put("service").put("#D8D5CE")
+                                .put("track").put("#B79A72").put("path").put("#A98E70")
+                                .put("footway").put("#A98E70").put("cycleway").put("#68A89B")
+                                .put("steps").put("#A98E70").put("#FFFFFF")
+                            val casingWidth = JSONArray().put("+").put(widthExpression).put(1.65)
+                            layers.put(JSONObject()
+                                .put("id", "offline-road-casing-$assetIndex").put("type", "line")
+                                .put("source", sourceId).put("source-layer", sourceLayer)
+                                .put("filter", roadFilter)
+                                .put("paint", JSONObject().put("line-color", "#B8B2A6")
+                                    .put("line-width", casingWidth).put("line-opacity", 0.82)))
+                            layers.put(JSONObject()
+                                .put("id", "offline-road-hierarchy-$assetIndex").put("type", "line")
+                                .put("source", sourceId).put("source-layer", sourceLayer)
+                                .put("filter", roadFilter)
+                                .put("paint", JSONObject().put("line-color", roadColorExpression)
+                                    .put("line-width", widthExpression).put("line-opacity", 1.0)))
+                        } else {
+                            val lineLayer = JSONObject()
+                                .put("id", "offline-vector-lines-$assetIndex").put("type", "line")
+                                .put("source", sourceId).put("source-layer", sourceLayer)
+                                .put("paint", JSONObject().put("line-color", "#D18B36")
+                                    .put("line-width", 2.0).put("line-opacity", 0.95))
+                            layers.put(lineLayer)
+                        }
+                        if (isWaterwayLayer) {
+                            layers.put(
+                                JSONObject().put("id", "offline-waterway-points-$assetIndex")
+                                    .put("type", "circle").put("source", sourceId)
+                                    .put("source-layer", sourceLayer)
+                                    .put("filter", JSONArray().put("==")
+                                        .put(JSONArray().put("geometry-type")).put("Point"))
+                                    .put("paint", JSONObject()
+                                        .put("circle-radius", 2.5)
+                                        .put("circle-color", "#3188B8")
+                                        .put("circle-stroke-color", "#FFFFFF")
+                                        .put("circle-stroke-width", 0.8)
+                                        .put("circle-opacity", 0.9))
+                            )
+                        }
+                        val labelConfigs = asset.optJSONArray("labelLayers")
+                            ?: asset.optJSONObject("labels")?.let { legacy -> JSONArray().put(
+                                JSONObject(legacy.toString()).put("id", "default").put("priority", 100)
+                            ) }
+                        labelConfigs?.let { configs ->
+                            val orderedLabels = (0 until configs.length()).map { configs.getJSONObject(it) }
+                                .sortedBy { it.getInt("priority") }
+                            for (label in orderedLabels) {
+                                val labelLayer = JSONObject()
+                                    .put("id", "offline-label-$assetIndex-" + label.getString("id"))
+                                    .put("type", "symbol")
+                                    .put("source", sourceId)
+                                    .put("source-layer", label.getString("sourceLayer"))
+                                    .put("minzoom", label.getDouble("minZoom"))
+                                    .put("maxzoom", label.getDouble("maxZoom"))
+                                    .put("layout", JSONObject()
+                                        .put("text-field", label.optString("fallbackField").takeIf { it.isNotBlank() }?.let {
+                                            JSONArray().put("coalesce")
+                                                .put(JSONArray().put("get").put(label.getString("field")))
+                                                .put(JSONArray().put("get").put(it))
+                                        } ?: JSONArray().put("get").put(label.getString("field")))
+                                        .put("text-font", JSONArray().put(label.getString("fontStack")))
+                                        .put("text-size", label.getDouble("textSize"))
+                                        .put("symbol-sort-key", label.getInt("priority"))
+                                        .put("symbol-placement", label.optString("placement", "point"))
+                                        .put("text-rotation-alignment", label.optString("rotationAlignment",
+                                            if (label.optString("placement", "point") == "point") "viewport" else "map"))
+                                        .put("text-max-angle", label.optDouble("maxAngle", 45.0))
+                                        .put("symbol-spacing", label.optInt("symbolSpacing", 250))
+                                        .put("text-keep-upright", true)
+                                        .put("text-anchor", "center")
+                                        .put("text-allow-overlap", false)
+                                        .put("text-ignore-placement", false)
+                                        .put("text-padding", label.optInt("textPadding", 2)))
+                                    .put("paint", JSONObject()
+                                        .put("text-color", label.optString("textColor", "#34312B"))
+                                        .put("text-halo-color", label.optString("haloColor", "#FFFFFF"))
+                                        .put("text-halo-width", label.optDouble("haloWidth", 1.25)))
+                                label.optString("geometryType").takeIf { it.isNotBlank() }?.let { geometryType ->
+                                    labelLayer.put("filter", JSONArray().put("==")
+                                        .put(JSONArray().put("geometry-type")).put(geometryType))
+                                }
+                                layers.put(labelLayer)
+                            }
+                        }
+                    }
+                    "raster-dem" -> layers.put(
+                        JSONObject().put("id", "offline-terrain-hillshade").put("type", "hillshade")
+                            .put("source", sourceId)
+                            .put("paint", JSONObject().put("hillshade-exaggeration", 0.45))
+                    )
+                }
+            }
+            val style = JSONObject().put("version", 8)
+                .put("name", "Offline ${installed.layerType} • ${installed.region}")
+                .put("sources", sources)
+                .put("layers", layers)
+            if (manifest.optJSONObject("glyphs") != null) {
+                style.put("glyphs", "file://" + directory.absolutePath + "/glyphs/{fontstack}/{range}.pbf")
+            }
+            style.toString()
+        }.getOrNull()
+    }
+
+    private fun validate(manifest: JSONObject, dir: File): InstalledOfflineMapPackage {
+        require(manifest.optInt("packageSchemaVersion", -1) == 1) { "إصدار الحزمة غير مدعوم" }
+        val id = manifest.optString("packageId").trim()
+        require(id.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) { "معرّف الحزمة غير صالح" }
+        val version = manifest.optString("version").trim()
+        val region = manifest.optString("region").trim()
+        require(version.isNotBlank() && region.isNotBlank()) { "الإصدار أو المنطقة غير محدد" }
+        val type = manifest.optString("layerType")
+        require(type in setOf("road", "satellite", "hybrid", "terrain")) { "نوع الخريطة غير معتمد" }
+
+        val sources = manifest.optJSONArray("sources") ?: throw IllegalArgumentException("مصادر البيانات مفقودة")
+        require(sources.length() in 1..50) { "عدد المصادر غير صالح" }
+        val sourceIds = mutableSetOf<String>()
+        val attributions = mutableListOf<String>()
+        for (i in 0 until sources.length()) {
+            val source = sources.getJSONObject(i)
+            val sourceId = source.optString("id").trim()
+            require(sourceId.isNotBlank() && sourceIds.add(sourceId)) { "معرّف مصدر مفقود أو مكرر" }
+            listOf("name", "url", "release", "license", "attribution").forEach { key ->
+                require(source.optString(key).isNotBlank()) { "بيانات المصدر $sourceId ناقصة: $key" }
+            }
+            require(isSafeHttpsSourceUrl(source.optString("url"))) {
+                "رابط المصدر يجب أن يستخدم HTTPS صالحاً دون بيانات اعتماد مضمّنة"
+            }
+            attributions += source.optString("attribution")
+        }
+
+        val assets = manifest.optJSONArray("assets") ?: throw IllegalArgumentException("قائمة الملفات مفقودة")
+        require(assets.length() in 1..8) { "عدد ملفات الخرائط غير صالح" }
+        val roles = mutableSetOf<String>()
+        val files = mutableSetOf<String>()
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            val fileName = asset.optString("file").trim()
+            val role = asset.optString("role").trim()
+            require(fileName.matches(Regex("[A-Za-z0-9._-]+\\.pmtiles")) && files.add(fileName)) {
+                "اسم ملف PMTiles غير صالح أو مكرر"
+            }
+            require(role in setOf("vector", "raster", "raster-dem")) {
+                "دور ملف الخريطة غير صالح"
+            }
+            if (role != "vector") {
+                require(roles.add(role)) { "دور ملف الخريطة غير صالح أو مكرر" }
+            } else {
+                roles.add(role)
+            }
+            if (role == "vector") {
+                require(asset.optString("sourceLayer").isNotBlank()) {
+                    "ملف المتجهات يحتاج اسم sourceLayer الفعلي الموجود داخل PMTiles"
+                }
+            }
+            if (role == "raster-dem") {
+                require(asset.optString("encoding") in setOf("mapbox", "terrarium")) {
+                    "ملف الارتفاع يحتاج encoding من نوع mapbox أو terrarium"
+                }
+            }
+            require(asset.optString("sourceId") in sourceIds) { "مصدر ملف الخريطة غير معروف" }
+            val hash = asset.optString("sha256").lowercase(java.util.Locale.ROOT)
+            require(hash.matches(Regex("[a-f0-9]{64}"))) { "بصمة SHA-256 غير صالحة" }
+            val file = File(dir, fileName)
+            require(file.isFile && file.length() >= HEADER_SIZE) { "ملف الخريطة مفقود أو تالف: $fileName" }
+            require(sha256(file) == hash) { "فشل التحقق من بصمة الملف: $fileName" }
+            validateHeader(file, role)
+        }
+        val glyphConfig = manifest.optJSONObject("glyphs")
+        val glyphFontStack = glyphConfig?.optString("fontStack")?.trim().orEmpty()
+        if (glyphConfig != null) {
+            require(glyphConfig.optString("template") == "glyphs/{fontstack}/{range}.pbf") {
+                "قالب Glyphs غير مدعوم"
+            }
+            require(glyphFontStack.matches(Regex("[A-Za-z0-9._ -]{1,100}"))) {
+                "اسم مجموعة الخطوط غير صالح"
+            }
+            val glyphFiles = glyphConfig.optJSONArray("files")
+                ?: throw IllegalArgumentException("قائمة ملفات Glyphs مفقودة")
+            require(glyphFiles.length() in 1..1024) { "عدد ملفات Glyphs غير صالح" }
+            val seenGlyphs = mutableSetOf<String>()
+            for (i in 0 until glyphFiles.length()) {
+                val glyph = glyphFiles.getJSONObject(i)
+                val name = glyph.optString("file").trim()
+                require(name.matches(Regex("glyphs/[A-Za-z0-9._ -]{1,100}/[0-9]{1,6}-[0-9]{1,6}\\.pbf")) &&
+                    name.startsWith("glyphs/$glyphFontStack/") && seenGlyphs.add(name)) {
+                    "مسار ملف Glyphs غير صالح أو مكرر"
+                }
+                val range = Regex("([0-9]+)-([0-9]+)\\.pbf$").find(name)
+                    ?: throw IllegalArgumentException("نطاق Glyphs غير صالح")
+                val start = range.groupValues[1].toInt()
+                val end = range.groupValues[2].toInt()
+                require(start % 256 == 0 && end - start == 255) { "نطاق Glyphs يجب أن يغطي 256 رمزاً" }
+                val file = File(dir, name).canonicalFile
+                require(file.isFile && file.path.startsWith(dir.canonicalPath + File.separator) &&
+                    file.length() in 1..MAX_GLYPH_FILE) { "ملف Glyphs مفقود أو حجمه غير صالح: $name" }
+                require(sha256(file) == glyph.optString("sha256").lowercase(java.util.Locale.ROOT)) {
+                    "فشل التحقق من بصمة Glyphs: $name"
+                }
+            }
+        }
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            val labelLayerIds = mutableSetOf<String>()
+            val labels = asset.optJSONObject("labels")
+            val labelLayers = asset.optJSONArray("labelLayers")
+            require(labels == null || labelLayers == null) {
+                "استخدم labels القديم أو labelLayers الجديد، وليس كليهما"
+            }
+            val configs = labelLayers ?: labels?.let { JSONArray().put(
+                JSONObject(it.toString()).put("id", "default").put("priority", 100)
+            ) } ?: continue
+            require(asset.optString("role") == "vector") {
+                "تسميات النصوص تتطلب ملف متجهات"
+            }
+            require(glyphConfig != null) { "تسميات النصوص تتطلب ملفات Glyphs محلية" }
+            require(configs.length() in 1..16) { "عدد طبقات التسميات غير صالح" }
+            for (labelIndex in 0 until configs.length()) {
+                val label = configs.getJSONObject(labelIndex)
+                val labelId = label.optString("id").trim()
+                require(labelId.matches(Regex("[A-Za-z0-9_-]{1,48}")) && labelLayerIds.add(labelId)) {
+                    "معرّف طبقة التسمية غير صالح أو مكرر"
+                }
+                require(label.optString("sourceLayer").matches(Regex("[A-Za-z0-9_.-]{1,100}"))) {
+                    "طبقة مصدر التسميات غير صالحة"
+                }
+                require(label.optString("field").matches(Regex("[A-Za-z0-9_:.-]{1,100}"))) {
+                    "حقل اسم المعلم غير صالح"
+                }
+                require(label.optString("fontStack") == glyphFontStack) {
+                    "مجموعة الخطوط في التسميات لا تطابق ملفات Glyphs"
+                }
+                val minZoom = label.optDouble("minZoom", -1.0)
+                val maxZoom = label.optDouble("maxZoom", -1.0)
+                val textSize = label.optDouble("textSize", -1.0)
+                val priority = label.optInt("priority", -1)
+                val padding = label.optInt("textPadding", 2)
+                val haloWidth = label.optDouble("haloWidth", 1.25)
+                val placement = label.optString("placement", "point")
+                val geometryType = label.optString("geometryType")
+                val rotationAlignment = label.optString("rotationAlignment",
+                    if (placement == "point") "viewport" else "map")
+                val maxAngle = label.optDouble("maxAngle", 45.0)
+                val symbolSpacing = label.optInt("symbolSpacing", 250)
+                val fallbackField = label.optString("fallbackField")
+                require(minZoom in 0.0..24.0 && maxZoom in 0.0..24.0 && minZoom <= maxZoom &&
+                    textSize in 8.0..24.0 && priority in 0..10000 && padding in 0..16 &&
+                    haloWidth in 0.0..4.0 && placement in setOf("point", "line", "line-center") &&
+                    (geometryType.isBlank() || geometryType in setOf("Point", "LineString", "Polygon")) &&
+                    rotationAlignment in setOf("map", "viewport") && maxAngle in 0.0..180.0 &&
+                    symbolSpacing in 1..2000 &&
+                    (fallbackField.isBlank() || fallbackField.matches(Regex("[A-Za-z0-9_:.-]{1,100}")))) {
+                    "إعدادات أولوية أو موضع أو تكبير أو نص التسميات غير صالحة"
+                }
+                require(label.optString("textColor", "#34312B").matches(Regex("#[A-Fa-f0-9]{6}")) &&
+                    label.optString("haloColor", "#FFFFFF").matches(Regex("#[A-Fa-f0-9]{6}"))) {
+                    "ألوان التسميات غير صالحة"
+                }
+            }
+        }
+
+        val vectorAssetCount = (0 until assets.length()).count {
+            assets.getJSONObject(it).optString("role") == "vector"
+        }
+        when (type) {
+            "road" -> require(roles == setOf("vector") && vectorAssetCount == 1 && assets.length() == 1) {
+                "حزمة الطرق تتطلب ملف MVT متجهاً واحداً"
+            }
+            "satellite" -> require(roles == setOf("raster") && assets.length() == 1) {
+                "حزمة الأقمار الصناعية تتطلب ملف صور نقطية واحداً"
+            }
+            "hybrid" -> require(roles == setOf("vector", "raster") && vectorAssetCount >= 1 && assets.length() in 2..8) {
+                "حزمة Hybrid تتطلب ملف صور واحداً وملف MVT متجهاً واحداً أو أكثر"
+            }
+            "terrain" -> require(roles == setOf("raster-dem") && assets.length() == 1) {
+                "حزمة Terrain تتطلب ملف ارتفاعات raster-dem واحداً"
+            }
+        }
+        return InstalledOfflineMapPackage(id, version, region, type, assets.length(), attributions.distinct())
+    }
+
+    private fun isSafeHttpsSourceUrl(value: String): Boolean =
+        runCatching {
+            URL(value).let { url ->
+                url.protocol.equals("https", ignoreCase = true) &&
+                    !url.host.isNullOrBlank() && url.userInfo == null
+            }
+        }.getOrDefault(false)
+
+    private fun validateHeader(file: File, role: String) {
+        val header = ByteArray(HEADER_SIZE)
+        DataInputStream(FileInputStream(file)).use { it.readFully(header) }
+        require(String(header, 0, 7, Charsets.US_ASCII) == "PMTiles" && (header[7].toInt() and 0xff) == 3) {
+            "الملف ليس PMTiles v3 صالحاً"
+        }
+        val b = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+        val rootOffset = b.getLong(8); val rootLength = b.getLong(16)
+        val metaOffset = b.getLong(24); val metaLength = b.getLong(32)
+        val leafOffset = b.getLong(40); val leafLength = b.getLong(48)
+        val tileOffset = b.getLong(56); val tileLength = b.getLong(64)
+        val fileLength = file.length()
+        require(rootOffset >= HEADER_SIZE && rootOffset <= fileLength &&
+            rootLength > 0 && rootLength <= fileLength - rootOffset &&
+            metaOffset >= rootOffset + rootLength && metaOffset <= fileLength &&
+            metaLength > 0 && metaLength <= fileLength - metaOffset &&
+            leafOffset >= metaOffset + metaLength && leafOffset <= fileLength &&
+            leafLength >= 0 && leafLength <= fileLength - leafOffset &&
+            tileOffset >= leafOffset + leafLength && tileOffset <= fileLength &&
+            tileLength >= 0 && tileLength <= fileLength - tileOffset && b.getLong(72) > 0) {
+            "ترويسة PMTiles تحتوي نطاقات غير صالحة"
+        }
+        val tileType = header[99].toInt() and 0xff
+        when (role) {
+            "vector" -> require(tileType == 1) { "ملف الطرق ليس MVT" }
+            "raster-dem" -> require(tileType == 2) {
+                "بلاطات الارتفاع يجب أن تكون PNG غير فاقدة للحفاظ على قيم الارتفاع"
+            }
+            else -> require(tileType in 2..5) { "نوع بلاطات الصور غير مدعوم" }
+        }
+    }
+
+    private fun summary(json: JSONObject): InstalledOfflineMapPackage {
+        val sources = json.optJSONArray("sources") ?: JSONArray()
+        val attribution = (0 until sources.length()).mapNotNull {
+            sources.optJSONObject(it)?.optString("attribution")?.takeIf(String::isNotBlank)
+        }
+        val sourceReleases = (0 until sources.length()).mapNotNull { index ->
+            val source = sources.optJSONObject(index) ?: return@mapNotNull null
+            val name = source.optString("name").takeIf(String::isNotBlank) ?: source.optString("id")
+            val release = source.optString("release").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            "$name: $release"
+        }
+        return InstalledOfflineMapPackage(
+            json.getString("packageId"), json.getString("version"), json.getString("region"),
+            json.getString("layerType"), json.optJSONArray("assets")?.length() ?: 0, attribution,
+            json.optString("dataUpdatedAt", json.getString("version")), sourceReleases
+        )
+    }
+
+    private fun readBounded(input: InputStream, max: Long): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val n = input.read(buffer); if (n < 0) break
+            require(out.size().toLong() + n <= max) { "manifest أكبر من الحد المسموح" }
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun copyBounded(input: InputStream, file: File, max: Long): Long {
+        var count = 0L
+        FileOutputStream(file).use { out ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer); if (n < 0) break
+                count += n; require(count <= max) { "ملف الخريطة أكبر من الحد المسموح" }
+                out.write(buffer, 0, n)
+            }
+            out.fd.sync()
+        }
+        return count
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer); if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        private val INSTALL_LOCKS = ConcurrentHashMap<String, Any>()
+        private val SUPPORTED_LAYER_TYPES = setOf("road", "satellite", "hybrid", "terrain")
+        private const val HEADER_SIZE = 127
+        private const val MAX_MANIFEST = 1024L * 1024
+        private const val MAX_ASSET = 1024L * 1024 * 1024
+        private const val MAX_GLYPH_FILE = 16L * 1024 * 1024
+        private const val MAX_ARCHIVE_ENTRIES = 1033
+        private const val MAX_PACKAGE = 2L * 1024 * 1024 * 1024
+        private const val MAX_WRAPPER_OVERHEAD = 64L * 1024 * 1024
+        private const val ORPHAN_TEMP_MAX_AGE_MS = 24L * 60 * 60 * 1000
+    }
+}
