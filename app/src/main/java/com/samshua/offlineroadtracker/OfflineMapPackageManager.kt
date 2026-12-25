@@ -158,6 +158,17 @@ internal class OfflineMapPackageManager(context: Context) {
                 }
             }
         }
+
+        // A process may be killed before importPackage reaches its finally block.
+        // Remove only old importer-owned temporary archives; the age guard avoids
+        // touching an upload currently being processed by another manager instance.
+        val orphanCutoff = System.currentTimeMillis() - ORPHAN_TEMP_MAX_AGE_MS
+        root.listFiles()?.filter { file ->
+            file.isFile &&
+                (file.name.matches(Regex("\\.upload-[A-Za-z0-9-]+\\.zip")) ||
+                    file.name.matches(Regex("\\.nested-[A-Za-z0-9-]+\\.zip"))) &&
+                file.lastModified() in 1..orphanCutoff
+        }?.forEach { it.delete() }
     }
 
     fun findAssets(packageId: String): Map<String, File> {
@@ -656,5 +667,6 @@ internal class OfflineMapPackageManager(context: Context) {
         private const val MAX_ARCHIVE_ENTRIES = 1033
         private const val MAX_PACKAGE = 2L * 1024 * 1024 * 1024
         private const val MAX_WRAPPER_OVERHEAD = 64L * 1024 * 1024
+        private const val ORPHAN_TEMP_MAX_AGE_MS = 24L * 60 * 60 * 1000
     }
 }
