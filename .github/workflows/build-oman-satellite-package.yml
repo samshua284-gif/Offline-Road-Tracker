@@ -1,4 +1,4 @@
-name: Build Oman satellite raster package (validation artifact)
+name: Build and publish verified Oman satellite package
 
 on:
   push:
@@ -20,9 +20,6 @@ concurrency:
   group: oman-offline-data-release
   cancel-in-progress: false
 
-concurrency:
-  group: oman-satellite-validation
-  cancel-in-progress: false
 
 jobs:
   build-satellite:
