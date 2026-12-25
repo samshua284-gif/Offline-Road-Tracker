@@ -32,6 +32,9 @@ from pyproj import Transformer
 
 RESOLUTION_METRES = 60
 BLOCK_SIZE = 512
+MIN_TILE_ZOOM = 5
+MAX_TILE_ZOOM = 11
+OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64)
 MAX_OUTPUT_PIXELS = 500_000_000
 MAX_PACKAGE_BYTES = 1024 * 1024 * 1024
 CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
@@ -76,6 +79,11 @@ def validate_pmtiles(path: Path) -> dict:
         raise ValueError("Satellite PMTiles must contain PNG raster tiles")
     if not (header[100] <= header[101] <= 22):
         raise ValueError("Satellite PMTiles zoom range is invalid")
+    if header[100] != MIN_TILE_ZOOM or header[101] != MAX_TILE_ZOOM:
+        raise ValueError(
+            f"Satellite PMTiles must include zooms {MIN_TILE_ZOOM}-{MAX_TILE_ZOOM}; "
+            f"found {header[100]}-{header[101]}"
+        )
     return {"tileType": header[99], "minZoom": header[100],
             "maxZoom": header[101], "tileCount": tile_count}
 
@@ -241,8 +249,13 @@ def build(args: argparse.Namespace) -> dict:
 
     subprocess.run([
         "gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
-        "-co", "MINZOOM=5", "-co", "MAXZOOM=11", "-co", "RESAMPLING=BILINEAR",
-        str(mosaic), str(mbtiles),
+        "-co", "RESAMPLING=BILINEAR", str(mosaic), str(mbtiles),
+    ], check=True)
+    # Raster MBTiles starts at its native-resolution zoom. Build power-of-two
+    # overviews explicitly so PMTiles contains the complete 5-11 zoom pyramid.
+    subprocess.run([
+        "gdaladdo", "-r", "average", str(mbtiles),
+        *(str(factor) for factor in OVERVIEW_FACTORS),
     ], check=True)
     subprocess.run(["pmtiles", "convert", str(mbtiles), str(pmtiles)], check=True)
     tile_info = validate_pmtiles(pmtiles)

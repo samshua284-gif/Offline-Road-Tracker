@@ -86,6 +86,19 @@ class OmanSatellitePackageTests(unittest.TestCase):
             path.write_bytes(header)
             self.assertEqual(validate_pmtiles(path)["tileCount"], 7)
 
+    def test_rejects_satellite_pmtiles_without_required_overview_zooms(self):
+        header = bytearray(127)
+        header[:7] = b"PMTiles"
+        header[7] = 3
+        header[72:80] = (7).to_bytes(8, "little")
+        header[99] = 2
+        header[100:102] = bytes([11, 11])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "satellite.pmtiles"
+            path.write_bytes(header)
+            with self.assertRaisesRegex(ValueError, "must include zooms 5-11"):
+                validate_pmtiles(path)
+
     def test_rejects_vector_pmtiles_as_satellite(self):
         header = bytearray(127)
         header[:7] = b"PMTiles"
