@@ -249,41 +249,81 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
     if not items:
         raise RuntimeError("No Sentinel-2 L2A scenes found for Oman in the configured lookback period")
 
-    best_by_tile: dict[str, dict[str, Any]] = {}
+    # Prefer geometrically complementary scenes over one arbitrary scene per MGRS tile.
+    # The greedy pass uses equal-area measurements and rejects redundant footprints.
+    from shapely.geometry import box, shape
+    from shapely.ops import transform, unary_union
+    from pyproj import Transformer
+
+    west, south, east, north = [float(value) for value in source["bbox"]]
+    search_area = box(west, south, east, north)
+    project = Transformer.from_crs("EPSG:4326", "EPSG:6933", always_xy=True).transform
+    candidates: list[dict[str, Any]] = []
+    best_without_geometry: dict[str, dict[str, Any]] = {}
     for item in items:
         props = item.get("properties") or {}
-        cloud = props.get("eo:cloud_cover")
-        if cloud is None:
-            cloud = 100.0
         try:
-            cloud = float(cloud)
+            cloud = float(props.get("eo:cloud_cover", 100.0))
         except (TypeError, ValueError):
             cloud = 100.0
-        if cloud > float(source.get("maxCloudCoverPercent", 100)):
+        if not math.isfinite(cloud) or cloud > float(source.get("maxCloudCoverPercent", 100)):
             continue
-        tile_value = (props.get("s2:mgrs_tile") or props.get("mgrs:tile") or props.get("grid:code"))
+        tile_value = props.get("s2:mgrs_tile") or props.get("mgrs:tile") or props.get("grid:code")
         if tile_value:
             tile = str(tile_value).removeprefix("MGRS-")
         else:
-            zone = props.get("mgrs:utm_zone")
-            band = props.get("mgrs:latitude_band")
-            square = props.get("mgrs:grid_square")
-            if zone is not None and band and square:
-                tile = f"{int(zone):02d}{band}{square}"
-            else:
-                raise RuntimeError(
-                    f"Sentinel scene {item.get('id')} has no recognized MGRS tile metadata "
-                    "(expected s2:mgrs_tile, mgrs:tile, grid:code, or mgrs:* fields)"
-                )
-        candidate = {"item": item, "cloud": cloud, "tile": tile}
-        previous = best_by_tile.get(tile)
-        if previous is None or cloud < previous["cloud"] or (cloud == previous["cloud"] and item_timestamp(item) > item_timestamp(previous["item"])):
-            best_by_tile[tile] = candidate
+            zone, band, square = props.get("mgrs:utm_zone"), props.get("mgrs:latitude_band"), props.get("mgrs:grid_square")
+            if zone is None or not band or not square:
+                raise RuntimeError(f"Sentinel scene {item.get('id')} has no recognized MGRS tile metadata")
+            tile = f"{int(zone):02d}{band}{square}"
+        geometry = item.get("geometry")
+        if isinstance(geometry, dict):
+            try:
+                footprint = shape(geometry)
+                if not footprint.is_valid:
+                    footprint = footprint.buffer(0)
+                footprint = footprint.intersection(search_area)
+                if footprint.is_empty or footprint.area <= 0:
+                    continue
+                projected = transform(project, footprint)
+                if projected.is_empty or projected.area <= 0:
+                    continue
+                candidates.append({"item": item, "cloud": cloud, "tile": tile, "footprint": projected})
+            except Exception:
+                # Invalid or unprojectable geometries are not eligible for spatial selection.
+                continue
+        else:
+            record = {"item": item, "cloud": cloud, "tile": tile}
+            previous = best_without_geometry.get(tile)
+            if previous is None or cloud < previous["cloud"] or (cloud == previous["cloud"] and item_timestamp(item) > item_timestamp(previous["item"])):
+                best_without_geometry[tile] = record
 
-    if not best_by_tile:
-        raise RuntimeError("Sentinel-2 scenes were found, but none met the configured cloud-cover threshold")
+    selected_records: list[dict[str, Any]] = []
+    covered_geometry = None
+    max_scenes = max(1, int(source.get("maxSelectedScenes", 250)))
+    min_gain_percent = max(0.0, float(source.get("minimumMarginalCoveragePercent", 0.02)))
+    total_area = transform(project, search_area).area
+    while candidates and len(selected_records) < max_scenes:
+        scored = []
+        for candidate in candidates:
+            gain = candidate["footprint"].area if covered_geometry is None else candidate["footprint"].difference(covered_geometry).area
+            gain_percent = gain / total_area * 100.0 if total_area else 0.0
+            scored.append((gain_percent, candidate["cloud"], item_timestamp(candidate["item"]), candidate))
+        gain_percent, _cloud, _date, best = max(scored, key=lambda value: (value[0], -value[1], value[2]))
+        if gain_percent < min_gain_percent:
+            break
+        selected_records.append(best)
+        covered_geometry = best["footprint"] if covered_geometry is None else unary_union([covered_geometry, best["footprint"]])
+        candidates.remove(best)
+
+    # Geometry-free records are retained only for legacy STAC fixtures and are never
+    # allowed to displace a spatially measured candidate for the same tile.
+    selected_tiles = {record["tile"] for record in selected_records}
+    selected_records.extend(record for tile, record in sorted(best_without_geometry.items()) if tile not in selected_tiles)
+    if not selected_records:
+        raise RuntimeError("Sentinel-2 scenes were found, but none met the configured cloud/geometry requirements")
     selected = []
-    for tile, record in sorted(best_by_tile.items()):
+    for record in sorted(selected_records, key=lambda value: (value["tile"], item_timestamp(value["item"]), value["item"].get("id", ""))):
         item = record["item"]
         asset_records = {}
         for asset_key in source.get("assets", []):
@@ -310,7 +350,7 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
         "itemsScanned": len(items), "pagesScanned": min(max_pages, page + 1),
         "paginationComplete": not bool(next_links),
         "nextPageAvailable": bool(next_links),
-        "selectedSceneCount": len(selected), "selectedScenes": selected,
+        "selectedSceneCount": len(selected), "selectedScenes": selected,\n        "selectionMethod": "greedy_max_marginal_footprint_area_epsg6933",\n        "selectionMaxScenes": max_scenes,\n        "selectionMinimumMarginalCoveragePercent": min_gain_percent,
         "selectionPolicy": source["selectionPolicy"],
         "note": "Selected scenes are inputs to a later cloud-masked mosaic. They are not yet a seamless national satellite map. If paginationComplete is false, the scene selection is a bounded sample and must not be treated as full regional coverage."
     }

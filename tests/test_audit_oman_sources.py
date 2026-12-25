@@ -138,6 +138,48 @@ class StacResolverTests(unittest.TestCase):
         self.assertEqual(result["pagesScanned"], 2)
         self.assertEqual(result["selectedSceneCount"], 2)
 
+
+    def test_satellite_greedy_selection_keeps_multiple_scenes_when_they_add_area(self):
+        from shapely.geometry import mapping, box
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
+            "collectionId": "sentinel-2-c1-l2a", "bbox": [0, 0, 10, 10], "lookbackDays": 730,
+            "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
+            "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
+            "groundSampleDistanceMetres": 10, "selectionPolicy": "greedy", "maxSelectedScenes": 10,
+            "minimumMarginalCoveragePercent": 0.01}
+        def item(identifier, tile, geom, cloud=10):
+            return {"id": identifier, "type": "Feature", "bbox": [0, 0, 10, 10],
+                "geometry": mapping(geom), "properties": {"datetime": "2025-11-01T00:00:00Z",
+                "eo:cloud_cover": cloud, "s2:mgrs_tile": tile},
+                "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}}
+        document = {"features": [
+            item("west", "40RCP", box(0, 0, 5, 10), 20),
+            item("east", "40RCP", box(5, 0, 10, 10), 25),
+            item("duplicate", "40RCP", box(0, 0, 5, 10), 1)]}
+        result = resolve_satellite_source(source,
+            now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc),
+            get_json=lambda _url, _hosts: document)
+        self.assertEqual({x["itemId"] for x in result["selectedScenes"]}, {"west", "east"})
+        self.assertEqual(result["selectionMethod"], "greedy_max_marginal_footprint_area_epsg6933")
+
+    def test_satellite_greedy_selection_rejects_scenes_without_useful_geometry(self):
+        from shapely.geometry import mapping, box
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
+            "collectionId": "sentinel-2-c1-l2a", "bbox": [0, 0, 10, 10], "lookbackDays": 730,
+            "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
+            "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
+            "groundSampleDistanceMetres": 10, "selectionPolicy": "greedy", "maxSelectedScenes": 10,
+            "minimumMarginalCoveragePercent": 0.01}
+        def item(identifier, geom):
+            return {"id": identifier, "type": "Feature", "geometry": mapping(geom),
+                "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 10, "s2:mgrs_tile": "40RCP"},
+                "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}}
+        document = {"features": [item("valid", box(0, 0, 2, 2)), item("outside", box(20, 20, 21, 21))]}
+        result = resolve_satellite_source(source,
+            now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc),
+            get_json=lambda _url, _hosts: document)
+        self.assertEqual([x["itemId"] for x in result["selectedScenes"]], ["valid"])
+
     def test_satellite_rejects_repeated_next_page_url(self):
         source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
             "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,
