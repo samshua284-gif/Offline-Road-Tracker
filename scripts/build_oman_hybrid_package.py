@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a Hybrid package by combining the verified Oman Road and Satellite packages."""
-import argparse, hashlib, json, urllib.request, zipfile
+import argparse, datetime as dt, hashlib, json, urllib.request, zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -77,6 +77,14 @@ def sources_merge(a,b):
             copy=dict(item); copy["id"]=new_id; out[new_id]=copy; satellite_ids[sid]=new_id
     return list(out.values()),satellite_ids
 
+def parse_update(value):
+    text=str(value or "").strip()
+    try:
+        return dt.datetime.fromisoformat(text.replace("Z","+00:00")).replace(tzinfo=dt.timezone.utc) if "T" not in text else dt.datetime.fromisoformat(text.replace("Z","+00:00"))
+    except ValueError:
+        try: return dt.datetime.strptime(text,"%Y.%m.%d").replace(tzinfo=dt.timezone.utc)
+        except ValueError: raise ValueError("Unsupported source data update timestamp: "+text)
+
 def build(road_path,sat_path,out_path):
     road,rf=read_package(road_path,"road")
     sat,sf=read_package(sat_path,"satellite")
@@ -99,7 +107,10 @@ def build(road_path,sat_path,out_path):
         payload[name]=rf[name]
     manifest={"packageSchemaVersion":1,"packageId":"oman-hybrid-sentinel2-osm",
       "version":max(str(road["version"]),str(sat["version"])),
-      "dataUpdatedAt":max(str(road.get("dataUpdatedAt") or road["version"]),str(sat.get("dataUpdatedAt") or sat["version"])),
+      "dataUpdatedAt":max(
+          [(str(road.get("dataUpdatedAt") or road["version"]),parse_update(road.get("dataUpdatedAt") or road["version"])),
+           (str(sat.get("dataUpdatedAt") or sat["version"]),parse_update(sat.get("dataUpdatedAt") or sat["version"]))],
+          key=lambda item:item[1])[0],
       "region":"OM","layerType":"hybrid","sources":sources,"assets":assets,"glyphs":glyphs,
       "dataQuality":{"composition":"Sentinel-2 true-colour raster beneath HOT/OSM vector roads and waterways",
        "roadPackageId":road.get("packageId"),"satellitePackageId":sat.get("packageId"),

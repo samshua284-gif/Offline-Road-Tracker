@@ -40,6 +40,7 @@ class HybridTests(unittest.TestCase):
             with zipfile.ZipFile(p/"h.zip") as z:
                 m=json.loads(z.read("manifest.json")); self.assertEqual(m["layerType"],"hybrid")
                 self.assertEqual(len(m["assets"]),3); self.assertTrue(any(n.startswith("glyphs/") for n in z.namelist()))
+                self.assertEqual(m["dataUpdatedAt"],"2026.12.25")
     def test_rejects_wrong_layer(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)/"x.zip"; make(p,"satellite")
