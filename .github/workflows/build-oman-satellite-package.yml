@@ -13,7 +13,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+# Serialize updates to the shared Oman release catalog.
+concurrency:
+  group: oman-offline-data-release
+  cancel-in-progress: false
 
 concurrency:
   group: oman-satellite-validation
@@ -48,13 +53,34 @@ jobs:
           python scripts/assess_oman_satellite_coverage.py --audit artifacts/oman-source-audit.json --output artifacts/oman-satellite-footprint-coverage.json
       - name: Build cloud-screened Oman satellite package
         run: python scripts/build_oman_satellite_package.py --audit artifacts/oman-source-audit.json --output dist/oman-satellite-package.zip --minimum-clear-coverage 70
-      - name: Upload validation package and quality reports (not published)
+      - name: Merge verified satellite package into the durable catalog
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="oman-offline-data"
+          mkdir -p dist/previous
+          gh release download "$TAG" --pattern "oman-offline-map-catalog.json" --dir dist/previous
+          python scripts/merge_offline_map_catalog.py \\
+            --existing dist/previous/oman-offline-map-catalog.json \\
+            --package dist/oman-satellite-package.zip \\
+            --url "https://github.com/samshua284-gif/Offline-Road-Tracker/releases/download/$TAG/oman-satellite-package.zip" \\
+            --output dist/oman-offline-map-catalog.json
+          sha256sum dist/oman-satellite-package.zip > dist/oman-satellite-package.zip.sha256
+      - name: Upload verified satellite package and quality reports
         uses: actions/upload-artifact@v4
         with:
-          name: Oman-Satellite-Validation-Package
+          name: Oman-Satellite-Verified-Package
           path: |
             dist/oman-satellite-package.zip
+            dist/oman-offline-map-catalog.json
+            dist/oman-satellite-package.zip.sha256
             artifacts/oman-source-audit.json
             artifacts/oman-satellite-footprint-coverage.json
           if-no-files-found: error
           retention-days: 90
+      - name: Publish verified satellite package and updated catalog
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="oman-offline-data"
+          gh release upload "$TAG" dist/oman-satellite-package.zip dist/oman-offline-map-catalog.json dist/oman-satellite-package.zip.sha256 --clobber
