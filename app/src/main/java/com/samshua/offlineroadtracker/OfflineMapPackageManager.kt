@@ -205,27 +205,73 @@ internal class OfflineMapPackageManager(context: Context) {
         }
 
     private fun recoverCountryTransaction(transaction: File) {
+        // A missing or corrupt journal is not permission to delete the transaction:
+        // its backup directory may contain the only surviving copy of installed maps.
+        val journalFile = File(transaction, "journal.json")
         val journal = runCatching {
-            JSONObject(File(transaction, "journal.json").readText(Charsets.UTF_8))
-        }.getOrNull()
-        if (journal != null) {
-            val newIds = journal.optJSONArray("newPackageIds") ?: JSONArray()
-            val oldIds = journal.optJSONArray("oldPackageIds") ?: JSONArray()
-            val oldSet = (0 until oldIds.length()).map { oldIds.optString(it) }.toSet()
-            val backupRoot = File(transaction, "backups")
-            for (i in 0 until newIds.length()) {
-                val id = newIds.optString(i)
-                val backupExists = File(backupRoot, id).exists()
-                if (id.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")) &&
-                    (id !in oldSet || backupExists)) File(root, id).deleteRecursively()
-            }
-            backupRoot.listFiles()?.forEach { backup ->
-                val destination = File(root, backup.name)
-                if (destination.exists()) destination.deleteRecursively()
-                backup.renameTo(destination)
+            JSONObject(journalFile.readText(Charsets.UTF_8))
+        }.getOrElse {
+            throw IllegalStateException("سجل استعادة حزمة الدولة مفقود أو تالف؛ تم الاحتفاظ بالنسخ الاحتياطية", it)
+        }
+
+        val newIdsJson = journal.optJSONArray("newPackageIds")
+            ?: throw IllegalStateException("قائمة الحزم الجديدة مفقودة من سجل الاستعادة")
+        val oldIdsJson = journal.optJSONArray("oldPackageIds")
+            ?: throw IllegalStateException("قائمة الحزم السابقة مفقودة من سجل الاستعادة")
+        fun readSafeIds(array: JSONArray): Set<String> {
+            val ids = (0 until array.length()).map { array.optString(it) }
+            require(ids.size == ids.distinct().size && ids.all {
+                it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))
+            }) { "معرّفات الحزم غير صالحة في سجل الاستعادة" }
+            return ids.toSet()
+        }
+
+        val newIds = readSafeIds(newIdsJson)
+        val oldIds = readSafeIds(oldIdsJson)
+        val backupRoot = File(transaction, "backups")
+        if (oldIds.isNotEmpty()) {
+            require(backupRoot.isDirectory) {
+                "مجلد النسخ الاحتياطية مفقود؛ تم الاحتفاظ بسجل المعاملة"
             }
         }
-        transaction.deleteRecursively()
+        val backups = backupRoot.listFiles()?.toList().orEmpty()
+        require(backups.all { it.name in oldIds && it.isDirectory }) {
+            "محتويات النسخ الاحتياطية لا تطابق سجل المعاملة"
+        }
+
+        // Remove new installations only when the old package was actually backed up.
+        // If the crash happened before a rename, the original destination is preserved.
+        for (id in newIds) {
+            val backupExists = File(backupRoot, id).exists()
+            if (id !in oldIds || backupExists) {
+                val destination = File(root, id)
+                if (destination.exists()) {
+                    require(destination.deleteRecursively()) {
+                        "تعذر إزالة الحزمة الجديدة أثناء الاستعادة: $id"
+                    }
+                }
+            }
+        }
+
+        // Restore every backup and verify every previous package is present before
+        // deleting the journal. A failed rename must leave the transaction recoverable.
+        for (backup in backups) {
+            val destination = File(root, backup.name)
+            if (destination.exists()) {
+                require(destination.deleteRecursively()) {
+                    "تعذر تجهيز موضع استعادة الحزمة السابقة: ${backup.name}"
+                }
+            }
+            require(backup.renameTo(destination)) {
+                "تعذرت استعادة النسخة الاحتياطية: ${backup.name}"
+            }
+        }
+        require(oldIds.all { File(root, it).isDirectory }) {
+            "لم تتم استعادة جميع الحزم السابقة؛ تم الاحتفاظ بسجل المعاملة"
+        }
+        require(transaction.deleteRecursively()) {
+            "تعذر إنهاء سجل الاستعادة بعد التحقق من سلامة الحزم"
+        }
     }
 
     private fun importPackageArchive(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage {
