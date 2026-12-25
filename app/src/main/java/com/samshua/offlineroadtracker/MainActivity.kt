@@ -1448,7 +1448,17 @@ private fun RoadTrackerApp(
         }
         if (showLayers) {
             ModalBottomSheet(onDismissRequest = { showLayers = false }) {
-                LaunchedEffect(showLayers) { if (showLayers) refreshOfflineRegions() }
+                LaunchedEffect(showLayers) {
+                    if (showLayers) {
+                        refreshOfflineRegions()
+                        // Re-read installed packages whenever the layer panel opens.
+                        // A download may finish while this sheet is closed or the app is
+                        // backgrounded, leaving the remembered list at its old snapshot.
+                        installedMapPackages = withContext(Dispatchers.IO) {
+                            offlineMapPackageManager.listInstalled()
+                        }
+                    }
+                }
                 Text(
                     "طبقات الخرائط",
                     style = MaterialTheme.typography.titleLarge,
