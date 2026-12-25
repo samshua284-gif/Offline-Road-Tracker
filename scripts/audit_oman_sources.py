@@ -205,7 +205,7 @@ def resolve_hot_sources(registry: dict[str, Any], get_json: Callable[[str], dict
 
 def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = None,
                              get_json: Callable[[str, set[str]], dict[str, Any]] = fetch_external_json,
-                             max_pages: int = 50) -> dict[str, Any]:
+                             max_pages: int = 100) -> dict[str, Any]:
     host = urlparse(str(source["stacApi"])).hostname
     allowed_hosts = {str(host)}
     current = now or dt.datetime.now(dt.timezone.utc)
@@ -430,8 +430,8 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", default="oman-source-audit.json")
-    parser.add_argument("--satellite-max-pages", type=int, default=50,
-                        help="Maximum Sentinel-2 STAC pages to inspect (default: 50; hard limit: 100)")
+    parser.add_argument("--satellite-max-pages", type=int, default=100,
+                        help="Maximum Sentinel-2 STAC pages to inspect (default: 100; hard limit: 100)")
     args = parser.parse_args()
     if not 1 <= args.satellite_max_pages <= 100:
         parser.error("--satellite-max-pages must be between 1 and 100")
