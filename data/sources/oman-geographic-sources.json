@@ -136,7 +136,7 @@
         60,
         26.5
       ],
-      "lookbackDays": 730,
+      "lookbackDays": 180,
       "maxCloudCoverPercent": 35,
       "assets": [
         "visual",
