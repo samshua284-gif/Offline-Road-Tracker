@@ -3,8 +3,6 @@ name: Build and publish Oman country bundle
 on:
   workflow_run:
     workflows:
-      - Build Oman offline road map package
-      - Build and publish verified Oman satellite package
       - Build Oman terrain PMTiles package
       - Build and publish verified Oman Hybrid package
     types: [completed]

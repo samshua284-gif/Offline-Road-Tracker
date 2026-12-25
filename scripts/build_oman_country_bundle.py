@@ -13,6 +13,18 @@ def sha(path):
         for block in iter(lambda:f.read(1024*1024),b""): h.update(block)
     return h.hexdigest()
 
+def validate_hybrid_provenance(package_manifests):
+    """Reject a country bundle whose Hybrid layer was built from older source packages."""
+    hybrid=package_manifests.get("hybrid",{})
+    quality=hybrid.get("dataQuality")
+    if not isinstance(quality,dict):
+        raise ValueError("Hybrid package is missing source provenance metadata")
+    expected={"roadPackageId":package_manifests.get("road",{}).get("packageId"),
+              "satellitePackageId":package_manifests.get("satellite",{}).get("packageId")}
+    for field,package_id in expected.items():
+        if not package_id or quality.get(field)!=package_id:
+            raise ValueError("Hybrid package is stale: "+field+" does not match the published source package")
+
 def download(url,dest):
     u=urlparse(url)
     if u.scheme!="https" or u.hostname not in ("github.com","objects.githubusercontent.com","release-assets.githubusercontent.com") or u.username or u.password:
@@ -39,7 +51,7 @@ def main():
     entries={x.get("layerType"):x for x in catalog.get("packages",[])}
     if set(entries)!=set(LAYERS): raise ValueError("Catalog must publish exactly Road, Satellite, Hybrid and Terrain")
     a.packages_dir.mkdir(parents=True,exist_ok=True)
-    manifest_packages=[]; files={}
+    manifest_packages=[]; files={}; package_manifests={}
     for layer in LAYERS:
         item=entries[layer]
         package_id=item.get("packageId")
@@ -55,6 +67,7 @@ def main():
             if z.testzip() is not None: raise ValueError("Published "+layer+" ZIP failed CRC")
             if len(z.namelist())!=len(set(z.namelist())): raise ValueError("Duplicate entries in "+layer+" package")
             m=json.loads(z.read("manifest.json"))
+            package_manifests[layer]=m
             if m.get("region")!="OM" or m.get("layerType")!=layer or m.get("packageId")!=package_id or str(m.get("version"))!=str(version):
                 raise ValueError("Package manifest does not match catalog: "+layer)
         name="packages/"+layer+".zip"
@@ -62,6 +75,7 @@ def main():
         files[name]=data
         manifest_packages.append({"layerType":layer,"packageId":package_id,"version":version,
             "file":name,"sha256":actual,"sizeBytes":len(data),"dataUpdatedAt":item.get("dataUpdatedAt",version)})
+    validate_hybrid_provenance(package_manifests)
     manifest={"schemaVersion":1,"bundleId":"oman-complete-offline-map","region":"OM",
         "version":"+".join(str(entries[x]["version"]) for x in LAYERS),
         "generatedAt":catalog.get("generatedAt",""),"packages":manifest_packages}
