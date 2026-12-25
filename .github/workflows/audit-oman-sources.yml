@@ -30,6 +30,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Oman-geographic-source-audit
-          path: |\n            artifacts/oman-source-audit.json\n            artifacts/oman-satellite-coverage.json
+          path: |
+            artifacts/oman-source-audit.json
+            artifacts/oman-satellite-coverage.json
           if-no-files-found: error
           retention-days: 30

@@ -110,7 +110,7 @@ def main():
         result = assess(report, boundary, release)
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+        output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"Sentinel-2 scene footprint coverage intersects {result['coveredAreaPercent']:.4f}% of Oman ADM0")
         return 0
     except Exception as exc:
