@@ -400,7 +400,8 @@ def load_oman_satellite_boundary(get_json: Callable[[str, set[str]], dict[str, A
     return matches[0], str(metadata.get("boundaryID") or metadata.get("buildDate") or "current")
 
 def resolve_dem_source(source: dict[str, Any], bbox: list[float],
-                       get_text: Callable[[str, set[str]], str] = fetch_text) -> dict[str, Any]:   base = str(source["tileList"])
+                       get_text: Callable[[str, set[str]], str] = fetch_text) -> dict[str, Any]:
+    base = str(source["tileList"])
     host = urlparse(base).hostname
     if not host or not host.endswith(".s3.amazonaws.com"):
         raise ValueError(f"Unexpected DEM tile-list host: {base}")
