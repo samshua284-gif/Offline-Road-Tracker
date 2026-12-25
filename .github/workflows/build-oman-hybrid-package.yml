@@ -33,7 +33,7 @@ jobs:
         run: python scripts/build_oman_hybrid_package.py --download-dir dist/source --output dist/oman-hybrid-package.zip
       - name: Merge Hybrid into the durable Oman catalog
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="oman-offline-data"
           mkdir -p dist/previous
@@ -56,7 +56,7 @@ jobs:
           retention-days: 90
       - name: Publish Hybrid and updated catalog
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="oman-offline-data"
           gh release upload "$TAG" dist/oman-hybrid-package.zip dist/oman-offline-map-catalog.json dist/oman-hybrid-package.zip.sha256 --clobber

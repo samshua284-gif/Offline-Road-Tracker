@@ -48,28 +48,44 @@ def read_package(path, layer):
     return manifest,files
 
 def sources_merge(a,b):
-    out={}
-    for item in a+b:
+    out={}; satellite_ids={}
+    for item in a:
+        sid=item.get("id")
+        if not sid or not all(str(item.get(k) or "").strip() for k in ("name","url","release","license","attribution")):
+            raise ValueError("Incomplete source attribution")
+        u=urlparse(item["url"])
+        if u.scheme!="https" or not u.hostname or u.username or u.password: raise ValueError("Unsafe source URL")
+        if sid in out: raise ValueError("Duplicate Road source ID: "+sid)
+        out[sid]=dict(item)
+    for item in b:
         sid=item.get("id")
         if not sid or not all(str(item.get(k) or "").strip() for k in ("name","url","release","license","attribution")):
             raise ValueError("Incomplete source attribution")
         u=urlparse(item["url"])
         if u.scheme!="https" or not u.hostname or u.username or u.password: raise ValueError("Unsafe source URL")
         old=out.get(sid)
-        if old is None: out[sid]=dict(item); continue
-        for k in ("url","license","licenseUrl","attribution"):
-            if old.get(k)!=item.get(k): raise ValueError("Conflicting shared source metadata: "+sid)
-        old["release"]=" | ".join(sorted({str(old["release"]),str(item["release"])}))
-    return list(out.values())
+        if old is None:
+            out[sid]=dict(item); satellite_ids[sid]=sid; continue
+        if all(old.get(k)==item.get(k) for k in ("url","license","licenseUrl","attribution")):
+            old["release"]=" | ".join(sorted({str(old["release"]),str(item["release"])}))
+            satellite_ids[sid]=sid
+        else:
+            new_id="satellite-"+sid
+            suffix=2
+            while new_id in out:
+                new_id="satellite-"+sid+"-"+str(suffix); suffix+=1
+            copy=dict(item); copy["id"]=new_id; out[new_id]=copy; satellite_ids[sid]=new_id
+    return list(out.values()),satellite_ids
 
 def build(road_path,sat_path,out_path):
     road,rf=read_package(road_path,"road")
     sat,sf=read_package(sat_path,"satellite")
-    sources=sources_merge(road.get("sources",[]),sat.get("sources",[]))
+    sources,satellite_source_ids=sources_merge(road.get("sources",[]),sat.get("sources",[]))
     ids={x["id"] for x in sources}; assets=[]; payload={}
     for manifest,files,role in ((road,rf,"vector"),(sat,sf,"raster")):
         for original in manifest["assets"]:
             item=dict(original); item["role"]=role
+            if role=="raster": item["sourceId"]=satellite_source_ids[item["sourceId"]]
             if item.get("sourceId") not in ids: raise ValueError("Asset references unknown source")
             name=item["file"]; dest="assets/"+name
             if dest in payload: raise ValueError("Asset filename collision")

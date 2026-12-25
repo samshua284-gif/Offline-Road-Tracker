@@ -44,4 +44,17 @@ class HybridTests(unittest.TestCase):
             p=Path(t)/"x.zip"; make(p,"road")
             with zipfile.ZipFile(p,"a") as z: z.writestr("assets/oman-roads.pmtiles",b"tampered")
             with self.assertRaises((ValueError,KeyError)): read_package(p,"road")
+    def test_conflicting_shared_source_is_namespaced_without_breaking_assets(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t); make(p/"r.zip","road"); make(p/"s.zip","satellite")
+            with zipfile.ZipFile(p/"s.zip","a") as z:
+                m=json.loads(z.read("manifest.json"))
+                m["sources"][0]["id"]="roads"
+                m["sources"][0]["license"]="Different license"
+                z.writestr("manifest.json",json.dumps(m))
+            result=build(p/"r.zip",p/"s.zip",p/"h.zip")
+            with zipfile.ZipFile(p/"h.zip") as z:
+                m=json.loads(z.read("manifest.json"))
+                self.assertIn("satellite-roads",{x["id"] for x in m["sources"]})
+                self.assertEqual(m["assets"][1]["sourceId"],"satellite-roads")
 if __name__=="__main__": unittest.main()
