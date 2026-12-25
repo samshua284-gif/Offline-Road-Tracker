@@ -33,7 +33,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gdal-bin
           python -m pip install --upgrade pip
-          python -m pip install numpy rasterio shapely pyproj
+          python -m pip install numpy rasterio shapely pyproj pyarrow brotli
           PMTILES_ARCHIVE="go-pmtiles_1.31.2_Linux_x86_64.tar.gz"
           curl --fail --location --retry 3 --output "/tmp/$PMTILES_ARCHIVE" "https://github.com/protomaps/go-pmtiles/releases/download/v1.31.2/$PMTILES_ARCHIVE"
           echo "3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f  /tmp/$PMTILES_ARCHIVE" | sha256sum --check
