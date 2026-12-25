@@ -179,7 +179,11 @@ internal class OfflineMapPackageManager(context: Context) {
         }?.forEach { it.delete() }
     }
 
-    fun findAssets(packageId: String): Map<String, File> {
+    fun findAssets(packageId: String): Map<String, File> = synchronized(packageLock) {
+        findAssetsLocked(packageId)
+    }
+
+    private fun findAssetsLocked(packageId: String): Map<String, File> {
         if (!packageId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) return emptyMap()
         val directory = File(root, packageId).canonicalFile
         if (!directory.isDirectory || !directory.path.startsWith(root.canonicalPath + File.separator)) return emptyMap()
@@ -202,7 +206,6 @@ internal class OfflineMapPackageManager(context: Context) {
         }.getOrDefault(emptyMap())
     }
 
-    @Synchronized
     fun buildOfflineStyleJson(packageId: String): String? = synchronized(packageLock) {
         buildOfflineStyleJsonLocked(packageId)
     }
