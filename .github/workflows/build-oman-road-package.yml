@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-road-package:
@@ -29,10 +29,56 @@ jobs:
         run: python -m unittest tests.test_build_oman_road_package -v
       - name: Build verified Oman road PMTiles package
         run: python scripts/build_oman_road_package.py --output dist/oman-road-package.zip
+      - name: Create package checksum and public download catalog
+        run: |
+          python - <<'PY'
+          import datetime, hashlib, json, zipfile
+          from pathlib import Path
+          package = Path("dist/oman-road-package.zip")
+          with zipfile.ZipFile(package) as archive:
+              manifest = json.loads(archive.read("manifest.json"))
+          digest = hashlib.sha256(package.read_bytes()).hexdigest()
+          url = "https://github.com/samshua284-gif/Offline-Road-Tracker/releases/download/oman-offline-data/oman-road-package.zip"
+          catalog = {
+              "schemaVersion": 1,
+              "region": "OM",
+              "generatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "packages": [{
+                  "layerType": manifest["layerType"],
+                  "packageId": manifest["packageId"],
+                  "version": manifest["version"],
+                  "region": manifest["region"],
+                  "url": url,
+                  "sha256": digest
+              }]
+          }
+          Path("dist/oman-offline-map-catalog.json").write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          Path("dist/oman-road-package.zip.sha256").write_text(digest + "  oman-road-package.zip\n", encoding="ascii")
+          PY
       - name: Upload importable Oman road package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oman-Offline-Road-Map-Package
+          path: |
+            dist/oman-road-package.zip
+            dist/oman-offline-map-catalog.json
+            dist/oman-road-package.zip.sha256
+          if-no-files-found: error
+          retention-days: 90
+      - name: Publish durable Oman package release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="oman-offline-data"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/oman-road-package.zip dist/oman-offline-map-catalog.json dist/oman-road-package.zip.sha256 --clobber
+          else
+            gh release create "$TAG" dist/oman-road-package.zip dist/oman-offline-map-catalog.json dist/oman-road-package.zip.sha256 --title "Oman Offline Map Data" --notes "Verified Oman road and waterways vector package. Other layers are published only after validation."
+          fi
+
         uses: actions/upload-artifact@v4
         with:
           name: Oman-Offline-Road-Map-Package
           path: dist/oman-road-package.zip
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
