@@ -67,5 +67,5 @@ class HybridTests(unittest.TestCase):
             with zipfile.ZipFile(p/"h.zip") as z:
                 m=json.loads(z.read("manifest.json"))
                 self.assertIn("satellite-roads",{x["id"] for x in m["sources"]})
-                self.assertEqual(m["assets"][1]["sourceId"],"satellite-roads")
+                self.assertEqual(m["assets"][-1]["sourceId"],"satellite-roads")
 if __name__=="__main__": unittest.main()
