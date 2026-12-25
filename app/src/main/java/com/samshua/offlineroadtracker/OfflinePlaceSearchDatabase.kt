@@ -380,7 +380,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                     quoted = false
                     afterQuote = true
                 }
-                char == '\\t' && !quoted -> {
+                char == '\t' && !quoted -> {
                     fields += field.toString()
                     field.setLength(0)
                     afterQuote = false
