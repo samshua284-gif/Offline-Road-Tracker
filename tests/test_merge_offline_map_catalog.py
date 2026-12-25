@@ -56,6 +56,21 @@ class CatalogMergeTests(unittest.TestCase):
             self.assertEqual(entry["layerType"], "satellite")
             self.assertEqual(entry["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
 
+    def test_build_entry_resolves_asset_basename_under_package_assets_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "layer.zip"
+            data = b"realistic-assets-directory-layout"
+            manifest = {
+                "packageSchemaVersion": 1, "packageId": "oman-roads",
+                "version": "2026.12.25", "region": "OM", "layerType": "road",
+                "assets": [{"file": "oman-roads.pmtiles", "sha256": hashlib.sha256(data).hexdigest()}]
+            }
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("manifest.json", json.dumps(manifest))
+                z.writestr("assets/oman-roads.pmtiles", data)
+            entry = build_entry(path, "https://github.com/samshua284-gif/Offline-Road-Tracker/releases/download/oman-offline-data/oman-roads.zip")
+            self.assertEqual(entry["layerType"], "road")
+
     def test_build_entry_rejects_tampered_asset(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "layer.zip"

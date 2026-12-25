@@ -87,6 +87,8 @@ def build_entry(package_path: Path, layer_url: str) -> dict:
             raise ValueError("Layer package contains an invalid asset inventory")
         data = files.get(name)
         if data is None:
+            data = files.get("assets/" + name)
+        if data is None:
             raise ValueError("Layer package asset is missing: " + name)
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError("Layer package asset hash mismatch: " + name)
