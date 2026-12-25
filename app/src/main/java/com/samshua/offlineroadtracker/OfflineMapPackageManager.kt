@@ -31,8 +31,18 @@ internal class OfflineMapPackageManager(context: Context) {
         recoverInterruptedInstall()
         return root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
             ?.mapNotNull { dir -> runCatching {
-                summary(JSONObject(File(dir, "manifest.json").readText(Charsets.UTF_8)))
-            }.getOrNull() }?.sortedBy { it.packageId } ?: emptyList()
+                val installed = summary(JSONObject(File(dir, "manifest.json").readText(Charsets.UTF_8)))
+                // A package is listed only when its manifest identity matches its
+                // installation directory and its basic metadata is structurally usable.
+                installed.takeIf {
+                    it.packageId == dir.name &&
+                        it.layerType in SUPPORTED_LAYER_TYPES &&
+                        it.version.isNotBlank() &&
+                        it.region.isNotBlank() &&
+                        it.assetCount > 0
+                }
+            }.getOrNull() }?.sortedWith(compareBy<InstalledOfflineMapPackage> { it.layerType }.thenBy { it.region }.thenBy { it.packageId })
+            ?: emptyList()
     }
 
     fun importPackage(input: InputStream, expectedLayerType: String? = null): InstalledOfflineMapPackage =
@@ -676,6 +686,7 @@ internal class OfflineMapPackageManager(context: Context) {
 
     companion object {
         private val INSTALL_LOCKS = ConcurrentHashMap<String, Any>()
+        private val SUPPORTED_LAYER_TYPES = setOf("road", "satellite", "hybrid", "terrain")
         private const val HEADER_SIZE = 127
         private const val MAX_MANIFEST = 1024L * 1024
         private const val MAX_ASSET = 1024L * 1024 * 1024
