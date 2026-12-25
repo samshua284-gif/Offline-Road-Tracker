@@ -11,12 +11,15 @@ from rasterio.io import MemoryFile
 import numpy as np
 
 from scripts.build_oman_satellite_package import (
-    CLOUD_CLASSES, prepare_scenes, validate_asset_url, validate_pmtiles, window_transform,
+    CLOUD_CLASSES, DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, prepare_scenes, validate_asset_url, validate_pmtiles, window_transform,
     write_rgba_block,
 )
 
 
 class OmanSatellitePackageTests(unittest.TestCase):
+    def test_default_clear_pixel_coverage_gate_is_ninety_percent(self):
+        self.assertEqual(DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, 90.0)
+
     def test_window_transform_receives_window_before_base_transform(self):
         base = from_origin(100, 200, 10, 10)
         actual = window_transform(Window(10, 20, 5, 6), base)

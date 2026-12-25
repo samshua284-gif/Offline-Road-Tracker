@@ -37,6 +37,7 @@ MAX_TILE_ZOOM = 11
 OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64)
 MAX_OUTPUT_PIXELS = 500_000_000
 MAX_PACKAGE_BYTES = 1024 * 1024 * 1024
+DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT = 90.0
 CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
 ALLOWED_ASSET_HOSTS = {
     "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com",
@@ -330,7 +331,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audit", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--minimum-clear-coverage", type=float, default=70.0)
+    parser.add_argument("--minimum-clear-coverage", type=float, default=DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT)
     args = parser.parse_args()
     if not 1 <= args.minimum_clear_coverage <= 100:
         parser.error("--minimum-clear-coverage must be between 1 and 100")

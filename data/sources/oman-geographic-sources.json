@@ -153,7 +153,7 @@
       "license": "Copernicus Sentinel Data - free, full and open",
       "licenseUrl": "https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice",
       "attribution": "Contains modified Copernicus Sentinel data [year]",
-      "groundSampleDistanceMetres": 10,
+      "groundSampleDistanceMetres": 60,
       "selectionPolicy": "Greedy maximum marginal footprint area in EPSG:6933 within Oman search bbox; cloud cover and acquisition recency break ties. Multiple scenes may be selected per MGRS tile when they add coverage. Pixel-level cloud masking and compositing remain mandatory.",
       "caveats": [
         "10 m is the native resolution of visible RGB bands, not sub-metre imagery.",
@@ -161,7 +161,8 @@
         "The imagery is not a street/building-level basemap."
       ],
       "maxSelectedScenes": 250,
-      "minimumMarginalCoveragePercent": 0.02
+      "minimumMarginalCoveragePercent": 0.02,
+      "nativeResolutionMetres": 10
     },
     {
       "id": "copernicus-dem-oman-30m",
@@ -230,8 +231,10 @@
         "sentinel-2-oman"
       ],
       "composition": "cloud-screened true-colour raster mosaic",
-      "targetResolutionMetres": 10,
-      "offline": true
+      "targetResolutionMetres": 60,
+      "offline": true,
+      "nativeResolutionMetres": 10,
+      "processingNote": "Sentinel-2 visible bands have 10 m native sampling; this published package is resampled to 60 m for national coverage and storage limits."
     },
     {
       "id": "hybrid",

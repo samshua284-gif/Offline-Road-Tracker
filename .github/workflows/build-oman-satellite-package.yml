@@ -49,7 +49,7 @@ jobs:
           python scripts/audit_oman_sources.py --satellite-max-pages 100 --output artifacts/oman-source-audit.json
           python scripts/assess_oman_satellite_coverage.py --audit artifacts/oman-source-audit.json --output artifacts/oman-satellite-footprint-coverage.json
       - name: Build cloud-screened Oman satellite package
-        run: python scripts/build_oman_satellite_package.py --audit artifacts/oman-source-audit.json --output dist/oman-satellite-package.zip --minimum-clear-coverage 70
+        run: python scripts/build_oman_satellite_package.py --audit artifacts/oman-source-audit.json --output dist/oman-satellite-package.zip --minimum-clear-coverage 90
       - name: Merge verified satellite package into the durable catalog
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
