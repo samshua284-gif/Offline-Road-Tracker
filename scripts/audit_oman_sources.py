@@ -299,6 +299,7 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
             raise RuntimeError(f"Sentinel scene {item.get('id')} lacks a true-colour asset")
         selected.append({
             "mgrsTile": tile, "itemId": item.get("id"), "datetime": item_timestamp(item),
+            "bbox": item.get("bbox"), "geometry": item.get("geometry"),
             "cloudCoverPercent": record["cloud"], "assets": asset_records,
             "license": source.get("license"), "attribution": source.get("attribution"),
         })

@@ -71,6 +71,7 @@ class StacResolverTests(unittest.TestCase):
         self.assertEqual(result["selectedSceneCount"], 1)
         self.assertEqual(result["selectedScenes"][0]["itemId"], "clear")
         self.assertEqual(result["selectedScenes"][0]["cloudCoverPercent"], 5.0)
+        self.assertIsNone(result["selectedScenes"][0]["geometry"])
 
     def test_satellite_groups_collection_one_scenes_by_grid_code(self):
         source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
