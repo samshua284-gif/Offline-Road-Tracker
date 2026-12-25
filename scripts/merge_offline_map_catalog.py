@@ -63,7 +63,14 @@ def build_entry(package_path: Path, layer_url: str) -> dict:
     with zipfile.ZipFile(package_path) as archive:
         if archive.testzip() is not None:
             raise ValueError("Layer package ZIP failed CRC validation")
-        manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        infos = archive.infolist()
+        names = [info.filename for info in infos]
+        if len(names) != len(set(names)):
+            raise ValueError("Layer package ZIP contains duplicate paths")
+        files = {info.filename: archive.read(info) for info in infos if not info.is_dir()}
+        if "manifest.json" not in files:
+            raise ValueError("Layer package manifest is missing")
+        manifest = json.loads(files["manifest.json"].decode("utf-8"))
     if manifest.get("packageSchemaVersion") != 1 or manifest.get("region") != REGION:
         raise ValueError("Layer package manifest has unsupported schema or region")
     layer = manifest.get("layerType")
@@ -73,9 +80,14 @@ def build_entry(package_path: Path, layer_url: str) -> dict:
         raise ValueError("Layer package must contain at least one verified asset")
     for asset in manifest["assets"]:
         name, digest = asset.get("file"), asset.get("sha256")
-        if not isinstance(name, str) or not name or name.startswith("/") or ".." in Path(name).parts or not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        if (not isinstance(name, str) or not name or name.startswith("/")
+                or "\\" in name or "\x00" in name or ".." in Path(name).parts
+                or not isinstance(digest, str) or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)):
             raise ValueError("Layer package contains an invalid asset inventory")
-        data = archive.read(name)
+        data = files.get(name)
+        if data is None:
+            raise ValueError("Layer package asset is missing: " + name)
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError("Layer package asset hash mismatch: " + name)
     entry = {
@@ -88,7 +100,6 @@ def build_entry(package_path: Path, layer_url: str) -> dict:
     }
     validate_entry(entry)
     return entry
-
 
 def merge(existing: dict, entry: dict) -> dict:
     validate_entry(entry)
