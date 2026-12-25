@@ -30,12 +30,12 @@ from shapely.geometry import box, mapping, shape
 from shapely.ops import transform as transform_geometry
 from pyproj import Transformer
 
-RESOLUTION_METRES = 60
+RESOLUTION_METRES = 30
 BLOCK_SIZE = 512
 MIN_TILE_ZOOM = 5
-MAX_TILE_ZOOM = 11
-OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64)
-MAX_OUTPUT_PIXELS = 500_000_000
+MAX_TILE_ZOOM = 12
+OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64, 128)
+MAX_OUTPUT_PIXELS = 650_000_000
 MAX_PACKAGE_BYTES = 1024 * 1024 * 1024
 DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT = 90.0
 CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
@@ -253,7 +253,7 @@ def build(args: argparse.Namespace) -> dict:
         "-co", "RESAMPLING=BILINEAR", str(mosaic), str(mbtiles),
     ], check=True)
     # Raster MBTiles starts at its native-resolution zoom. Build power-of-two
-    # overviews explicitly so PMTiles contains the complete 5-11 zoom pyramid.
+    # overviews explicitly so PMTiles contains the complete 5-12 zoom pyramid.
     subprocess.run([
         "gdaladdo", "-r", "average", str(mbtiles),
         *(str(factor) for factor in OVERVIEW_FACTORS),

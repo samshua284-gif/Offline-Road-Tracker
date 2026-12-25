@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an offline searchable Oman waterways dataset from HOT GeoParquet."""
+"""Build an offline searchable Oman places dataset (waterways + populated places) from HOT GeoParquet."""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +22,13 @@ except ImportError:
 
 SOURCE_ID = "hot-osm-oman-waterways"
 COLLECTION_ID = "hotosm_omn_waterways"
-DATASET_ID = "oman-waterways-osm"
+DATASET_ID = "oman-places-osm"
+# (sourceId, collectionId, classification field, category prefix, required columns)
+DATASET_SOURCES = (
+    (SOURCE_ID, COLLECTION_ID, "waterway", "waterway", {"id", "geom", "waterway"}),
+    ("hot-osm-oman-populated-places", "hotosm_omn_populated_places", "place", "place",
+     {"id", "geom", "place"}),
+)
 ATTRIBUTION = "© OpenStreetMap contributors"
 MAX_DATASET_BYTES = 32 * 1024 * 1024
 
@@ -59,7 +65,8 @@ def _search_point(wkb: bytes):
     return lat, lon, kind
 
 
-def records_to_rows(records: list[dict[str, Any]], boundary=None) -> list[list[str]]:
+def records_to_rows(records: list[dict[str, Any]], boundary=None, source_id: str = SOURCE_ID,
+                    classification_field: str = "waterway", category_prefix: str = "waterway") -> list[list[str]]:
     """Convert source rows to the existing 12-column local-place TSV schema."""
     from shapely import wkb as shapely_wkb
 
@@ -69,10 +76,10 @@ def records_to_rows(records: list[dict[str, Any]], boundary=None) -> list[list[s
     for record in records:
         feature_id = _clean(record.get("id"))
         if not feature_id:
-            raise ValueError("HOT waterways feature is missing its source feature ID")
+            raise ValueError("HOT feature is missing its source feature ID")
         geometry_wkb = record.get("geom")
         if not isinstance(geometry_wkb, (bytes, bytearray)) or not geometry_wkb:
-            raise ValueError(f"HOT waterways feature {feature_id} has no WKB geometry")
+            raise ValueError(f"HOT feature {feature_id} has no WKB geometry")
         geometry_digest = hashlib.sha256(bytes(geometry_wkb)).hexdigest()
         identity = (feature_id, geometry_digest)
         if identity in seen_features:
@@ -102,7 +109,7 @@ def records_to_rows(records: list[dict[str, Any]], boundary=None) -> list[list[s
                 continue
             search_geometry = shapely_wkb.dumps(clipped)
         lat, lon, _geometry_type = _search_point(search_geometry)
-        identity_text = f"{SOURCE_ID}\0{feature_id}\0{geometry_digest}".encode("utf-8")
+        identity_text = f"{source_id}\0{feature_id}\0{geometry_digest}".encode("utf-8")
         place_id = int.from_bytes(hashlib.sha256(identity_text).digest()[:8], "big") & 0x7fffffffffffffff
         if place_id == 0:
             place_id = 1
@@ -125,14 +132,14 @@ def records_to_rows(records: list[dict[str, Any]], boundary=None) -> list[list[s
             alias_seen.add(alias.casefold())
             aliases.append({
                 "name": alias, "language": language, "type": "other",
-                "source": SOURCE_ID, "sourceId": feature_id,
+                "source": source_id, "sourceId": feature_id,
             })
-        category_value = _clean(record.get("waterway"))
-        category = "waterway:" + category_value if category_value else "waterway"
+        category_value = _clean(record.get(classification_field))
+        category = category_prefix + ":" + category_value if category_value else category_prefix
         name_language = "en" if primary == name_en or primary == name_latin else ""
         row = [
             str(place_id), primary, format(lat, ".8f"), format(lon, ".8f"),
-            category, "OM", name_ar, SOURCE_ID, feature_id, name_language,
+            category, "OM", name_ar, source_id, feature_id, name_language,
             "", json.dumps(aliases, ensure_ascii=False, separators=(",", ":")),
         ]
         rows.append(row)
@@ -156,7 +163,8 @@ def make_tsv(rows: list[list[str]]) -> bytes:
     return output.getvalue().encode("utf-8")
 
 
-def make_manifest(tsv: bytes, feature_count: int, release: str, release_date: str) -> dict[str, Any]:
+def make_manifest(tsv: bytes, feature_count: int, release: str, release_date: str,
+                  sources: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {
         "packageSchemaVersion": 1,
         "datasetId": DATASET_ID,
@@ -165,7 +173,7 @@ def make_manifest(tsv: bytes, feature_count: int, release: str, release_date: st
         "dataFile": "places.tsv",
         "featureCount": feature_count,
         "sha256": hashlib.sha256(tsv).hexdigest(),
-        "sources": [{
+        "sources": sources if sources is not None else [{
             "id": SOURCE_ID,
             "name": "Humanitarian OpenStreetMap Team — Waterways of Oman",
             "url": "https://production-raw-data-api.s3.amazonaws.com/ISO3/OMN/_layers/osm/waterways.parquet",
@@ -176,7 +184,8 @@ def make_manifest(tsv: bytes, feature_count: int, release: str, release_date: st
         "notes": (
             "Search coordinates are representative points derived from each source geometry. "
             "They do not replace or alter the original geometry used by the offline map. "
-            "Only source-named features are indexed; unnamed features remain in map tiles."
+            "Only source-named features are indexed; unnamed features remain in map tiles. "
+            "Populated places carry their source place class (city/town/village/hamlet) for label zoom."
         ),
     }
 
@@ -263,51 +272,7 @@ def build_dataset(
 ) -> dict[str, Any]:
     registry_path = ROOT / "data/sources/oman-geographic-sources.json"
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
-    configured = [
-        source for source in registry.get("sources", [])
-        if source.get("id") == SOURCE_ID and source.get("collectionId") == COLLECTION_ID
-    ]
-    if len(configured) != 1:
-        raise RuntimeError("Expected exactly one registry entry for the verified HOT waterways source")
     discovered = discover_hot_catalog_layers(registry)
-    matches = [item for item in discovered if item.get("collectionId") == COLLECTION_ID]
-    if len(matches) != 1:
-        raise RuntimeError(f"Expected exactly one HOT waterways collection; found {len(matches)}")
-    collection = matches[0]
-    if collection.get("license") != "ODbL-1.0" or collection.get("availabilityStatus") != "published_assets_found":
-        raise ValueError("Current HOT waterways release is unavailable or has an unverified licence")
-    asset = collection.get("assets", {}).get("geoparquet")
-    if not isinstance(asset, dict) or not asset.get("href"):
-        raise ValueError("Current HOT waterways release has no published GeoParquet asset")
-    url = str(asset["href"])
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in HOT_HOSTS:
-        raise ValueError("Refusing untrusted HOT GeoParquet URL")
-    expected_size = asset.get("fileSize")
-    if expected_size is not None and int(expected_size) > MAX_DATASET_BYTES:
-        raise ValueError("HOT waterways GeoParquet exceeds the 32 MiB safety limit")
-    raw = download_asset(url, HOT_HOSTS, MAX_DATASET_BYTES)
-    if expected_size is not None and len(raw) != int(expected_size):
-        raise ValueError("Downloaded HOT GeoParquet size does not match release metadata")
-    inspection = inspect_geoparquet(raw)
-    if inspection.get("format") != "GeoParquet" or inspection.get("primaryColumn") != "geom":
-        raise ValueError("HOT waterways asset is not the expected GeoParquet dataset")
-    columns = {item["name"] for item in inspection.get("columns", [])}
-    required = {"id", "geom", "waterway"}
-    if not required.issubset(columns) or not ({"name", "name_en", "name_ar"} & columns):
-        raise ValueError("HOT waterways GeoParquet is missing required identity, geometry, or name fields")
-    geometry = inspection.get("geometryColumns", {}).get("geom", {})
-    if geometry.get("encoding") != "WKB":
-        raise ValueError("HOT waterways geometry encoding must be WKB")
-    if not {"LineString", "Point", "Polygon", "MultiPolygon"}.intersection(set(geometry.get("geometryTypes", []))):
-        raise ValueError("HOT waterways GeoParquet contains no supported native geometries")
-
-    try:
-        import pyarrow.parquet as pq
-    except ImportError as exc:
-        raise RuntimeError("pyarrow is required to build the offline Oman places index") from exc
-    table = pq.read_table(io.BytesIO(raw), columns=sorted(required | (columns & {"name", "name_en", "name_ar", "name_latin"})))
-    records = table.to_pylist()
     if (boundary_geojson is None) != (boundary_manifest is None):
         raise ValueError("Both --country-boundary and --boundary-manifest are required together")
     boundary = None
@@ -321,20 +286,77 @@ def build_dataset(
             json.loads(boundary_manifest.read_text(encoding="utf-8")),
             expected_country_code="OM",
         )
-    rows = records_to_rows(records, boundary=boundary)
-    if not rows:
-        raise ValueError("HOT waterways release contains no named searchable features")
-    release = f"{collection['itemId']} ({collection['itemDatetime']})"
-    release_date = dt.datetime.fromisoformat(str(collection["itemDatetime"]).replace("Z", "+00:00")).date().isoformat()
-    tsv = make_tsv(rows)
-    manifest = make_manifest(tsv, len(rows), release, release_date)
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise RuntimeError("pyarrow is required to build the offline Oman places index") from exc
+    all_rows: list[list[str]] = []
+    sources: list[dict[str, Any]] = []
+    releases: list[str] = []
+    release_dates: list[str] = []
+    total_records = 0
+    per_source: dict[str, int] = {}
+    for source_id, collection_id, classification_field, category_prefix, required in DATASET_SOURCES:
+        matches = [item for item in discovered if item.get("collectionId") == collection_id]
+        if len(matches) != 1:
+            raise RuntimeError(f"Expected exactly one HOT collection {collection_id}; found {len(matches)}")
+        collection = matches[0]
+        if collection.get("license") != "ODbL-1.0" or collection.get("availabilityStatus") != "published_assets_found":
+            raise ValueError(f"Current HOT {collection_id} release is unavailable or has an unverified licence")
+        asset = collection.get("assets", {}).get("geoparquet")
+        if not isinstance(asset, dict) or not asset.get("href"):
+            raise ValueError(f"Current HOT {collection_id} release has no published GeoParquet asset")
+        url = str(asset["href"])
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or parsed.hostname not in HOT_HOSTS:
+            raise ValueError("Refusing untrusted HOT GeoParquet URL")
+        expected_size = asset.get("fileSize")
+        if expected_size is not None and int(expected_size) > MAX_DATASET_BYTES:
+            raise ValueError(f"HOT {collection_id} GeoParquet exceeds the 32 MiB safety limit")
+        raw = download_asset(url, HOT_HOSTS, MAX_DATASET_BYTES)
+        if expected_size is not None and len(raw) != int(expected_size):
+            raise ValueError(f"Downloaded HOT {collection_id} size does not match release metadata")
+        inspection = inspect_geoparquet(raw)
+        if inspection.get("format") != "GeoParquet" or inspection.get("primaryColumn") != "geom":
+            raise ValueError(f"HOT {collection_id} asset is not the expected GeoParquet dataset")
+        columns = {item["name"] for item in inspection.get("columns", [])}
+        if not required.issubset(columns) or not ({"name", "name_en", "name_ar"} & columns):
+            raise ValueError(f"HOT {collection_id} GeoParquet is missing required identity, geometry, or name fields")
+        geometry = inspection.get("geometryColumns", {}).get("geom", {})
+        if geometry.get("encoding") != "WKB":
+            raise ValueError(f"HOT {collection_id} geometry encoding must be WKB")
+        if not {"Point", "LineString", "Polygon", "MultiPolygon"}.intersection(set(geometry.get("geometryTypes", []))):
+            raise ValueError(f"HOT {collection_id} GeoParquet contains no supported native geometries")
+        table = pq.read_table(io.BytesIO(raw), columns=sorted(required | (columns & {"name", "name_en", "name_ar", "name_latin"})))
+        records = table.to_pylist()
+        total_records += len(records)
+        rows = records_to_rows(records, boundary=boundary, source_id=source_id,
+                               classification_field=classification_field, category_prefix=category_prefix)
+        if not rows:
+            raise ValueError(f"HOT {collection_id} release contains no named searchable features")
+        per_source[source_id] = len(rows)
+        all_rows.extend(rows)
+        release = f"{collection['itemId']} ({collection['itemDatetime']})"
+        releases.append(release)
+        release_dates.append(dt.datetime.fromisoformat(
+            str(collection["itemDatetime"]).replace("Z", "+00:00")).date().isoformat())
+        sources.append({
+            "id": source_id,
+            "name": f"Humanitarian OpenStreetMap Team — {category_prefix.capitalize()} of Oman",
+            "url": url, "release": release,
+            "license": "ODbL-1.0", "attribution": ATTRIBUTION,
+        })
+    all_rows.sort(key=lambda row: (row[1].casefold(), row[0]))
+    release_date = min(release_dates)
+    tsv = make_tsv(all_rows)
+    manifest = make_manifest(tsv, len(all_rows), " | ".join(releases), release_date, sources=sources)
     write_package(output, manifest, tsv)
     return {
         "output": str(output), "datasetId": DATASET_ID, "version": release_date,
-        "sourceFeatureRows": len(records), "searchableNamedFeatures": len(rows),
+        "sourceFeatureRows": total_records, "searchableNamedFeatures": len(all_rows),
+        "perSource": per_source,
         "sha256": manifest["sha256"], "sourceLicense": "ODbL-1.0",
     }
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

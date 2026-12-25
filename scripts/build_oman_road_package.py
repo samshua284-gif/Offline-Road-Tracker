@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an importable Oman road and waterways PMTiles package from current HOT releases."""
+"""Build an importable Oman road PMTiles package (roads, places, buildings, landmarks) from current HOT releases."""
 from __future__ import annotations
 import argparse, datetime as dt, hashlib, json, struct, sys, zipfile
 from pathlib import Path
@@ -14,12 +14,42 @@ except ImportError:
 
 ATTRIBUTION = "© OpenStreetMap contributors"
 EXPECTED_COLLECTIONS = {
-    "hotosm_omn_roads": {"layer": "roads", "file": "oman-roads.pmtiles",
-        "sourceId": "hot-osm-oman-roads", "labelId": "road-names",
-        "minZoom": 8, "textSize": 11, "priority": 25, "symbolSpacing": 300},
+    "hotosm_omn_buildings": {"layer": "buildings", "file": "oman-buildings.pmtiles",
+        "sourceId": "hot-osm-oman-buildings", "labelId": "building-names",
+        "classification": "building", "minZoom": 13, "textSize": 10, "priority": 50, "symbolSpacing": 220},
+    "hotosm_omn_populated_places": {"layer": "populated_places", "file": "oman-populated-places.pmtiles",
+        "sourceId": "hot-osm-oman-populated-places", "labelId": "place-names",
+        "classification": "place", "minZoom": 5, "textSize": 13, "priority": 5, "symbolSpacing": 180},
     "hotosm_omn_waterways": {"layer": "waterways", "file": "oman-waterways.pmtiles",
         "sourceId": "hot-osm-oman-waterways", "labelId": "waterway-names",
-        "minZoom": 9, "textSize": 10, "priority": 15, "symbolSpacing": 500},
+        "classification": "waterway", "minZoom": 9, "textSize": 10, "priority": 15, "symbolSpacing": 500},
+    "hotosm_omn_roads": {"layer": "roads", "file": "oman-roads.pmtiles",
+        "sourceId": "hot-osm-oman-roads", "labelId": "road-names",
+        "classification": "highway", "minZoom": 8, "textSize": 11, "priority": 25, "symbolSpacing": 300},
+    "hotosm_omn_railways": {"layer": "railways", "file": "oman-railways.pmtiles",
+        "sourceId": "hot-osm-oman-railways", "labelId": "railway-names",
+        "classification": "railway", "minZoom": 9, "textSize": 10, "priority": 28, "symbolSpacing": 400},
+    "hotosm_omn_airports": {"layer": "airports", "file": "oman-airports.pmtiles",
+        "sourceId": "hot-osm-oman-airports", "labelId": "airport-names",
+        "classification": "aeroway", "minZoom": 7, "textSize": 12, "priority": 10, "symbolSpacing": 300},
+    "hotosm_omn_sea_ports": {"layer": "sea_ports", "file": "oman-sea-ports.pmtiles",
+        "sourceId": "hot-osm-oman-sea-ports", "labelId": "sea-port-names",
+        "classification": "harbour", "minZoom": 7, "textSize": 12, "priority": 11, "symbolSpacing": 300},
+    "hotosm_omn_cultural_places": {"layer": "cultural_places", "file": "oman-cultural-places.pmtiles",
+        "sourceId": "hot-osm-oman-cultural-places", "labelId": "cultural-names",
+        "classification": "amenity", "minZoom": 10, "textSize": 11, "priority": 30, "symbolSpacing": 260},
+    "hotosm_omn_health_facilities": {"layer": "health_facilities", "file": "oman-health-facilities.pmtiles",
+        "sourceId": "hot-osm-oman-health-facilities", "labelId": "health-names",
+        "classification": "amenity", "minZoom": 11, "textSize": 11, "priority": 32, "symbolSpacing": 260},
+    "hotosm_omn_education_facilities": {"layer": "education_facilities", "file": "oman-education-facilities.pmtiles",
+        "sourceId": "hot-osm-oman-education-facilities", "labelId": "education-names",
+        "classification": "amenity", "minZoom": 11, "textSize": 11, "priority": 34, "symbolSpacing": 260},
+    "hotosm_omn_financial_services": {"layer": "financial_services", "file": "oman-financial-services.pmtiles",
+        "sourceId": "hot-osm-oman-financial-services", "labelId": "financial-names",
+        "classification": "amenity", "minZoom": 12, "textSize": 10, "priority": 44, "symbolSpacing": 240},
+    "hotosm_omn_points_of_interest": {"layer": "points_of_interest", "file": "oman-points-of-interest.pmtiles",
+        "sourceId": "hot-osm-oman-points-of-interest", "labelId": "poi-names",
+        "classification": "amenity", "minZoom": 11, "textSize": 11, "priority": 40, "symbolSpacing": 240},
 }
 MAX_VECTOR_ASSET = 64 * 1024 * 1024
 MAX_GLYPH_FILE = 16 * 1024 * 1024
@@ -65,7 +95,7 @@ def validate_vector_inspection(inspection: dict[str, Any], collection_id: str) -
     if len(layers) != 1:
         raise ValueError(f"{collection_id} PMTiles metadata must contain exactly one '{expected['layer']}' source layer")
     fields = set(layers[0].get("fields", []))
-    required = {"id", "highway"} if collection_id == "hotosm_omn_roads" else {"id", "waterway"}
+    required = {"id", expected["classification"]}
     if not required.issubset(fields):
         raise ValueError(f"{expected['layer']} source layer is missing its feature ID or classification field")
     if not {"name", "name_ar", "name_en"}.intersection(fields):
@@ -120,14 +150,14 @@ def make_manifest(collections: dict[str, dict[str, Any]],
         label_base = {
             "sourceLayer": layer["id"],
             "field": "name_ar", "fallbackField": "name_en",
-            "fontStack": FONT_STACK, "minZoom": expected["minZoom"], "maxZoom": 12,
+            "fontStack": FONT_STACK, "minZoom": expected["minZoom"], "maxZoom": 22,
             "textSize": expected["textSize"], "priority": expected["priority"],
             "rotationAlignment": "map", "maxAngle": 35,
             "symbolSpacing": expected["symbolSpacing"], "textPadding": 2,
             "textColor": "#28536B" if collection_id == "hotosm_omn_waterways" else "#3D3A35",
             "haloColor": "#FFFFFF", "haloWidth": 1.3
         }
-        if collection_id == "hotosm_omn_waterways":
+        if collection_id in {"hotosm_omn_waterways", "hotosm_omn_roads", "hotosm_omn_railways"}:
             label_layers = [
                 {**label_base, "id": f"{expected['labelId']}-lines",
                  "geometryType": "LineString", "placement": "line-center"},
@@ -137,9 +167,12 @@ def make_manifest(collections: dict[str, dict[str, Any]],
                  "geometryType": "Polygon", "placement": "point"},
             ]
         else:
-            label_layers = [{
-                **label_base, "id": expected["labelId"], "placement": "line-center"
-            }]
+            label_layers = [
+                {**label_base, "id": f"{expected['labelId']}-points",
+                 "geometryType": "Point", "placement": "point"},
+                {**label_base, "id": f"{expected['labelId']}-polygons",
+                 "geometryType": "Polygon", "placement": "point"},
+            ]
         assets.append({
             "file": expected["file"], "role": "vector",
             "sourceId": expected["sourceId"], "sourceLayer": layer["id"],

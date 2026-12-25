@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
                 .dispatcher(mapRequestDispatcher)
                 .addInterceptor { chain ->
                     val request = chain.request().newBuilder()
-                        .header("User-Agent", "OfflineRoadTracker/1.0.0 (Android; com.samshua.offlineroadtracker)")
+                        .header("User-Agent", "OfflineRoadTracker/1.1.0 (Android; com.samshua.offlineroadtracker)")
                         .build()
                     chain.proceed(request)
                 }
@@ -531,7 +531,56 @@ private fun RoadTrackerApp(
         val selectedPackageId = activeOfflineMapPackageId
         if (selectedPackageId != null) {
             val offlineStyleJson = withContext(Dispatchers.IO) {
-                offlineMapPackageManager.buildOfflineStyleJson(selectedPackageId)
+                offlineMapPackageManager.buildOfflineStyleJson(selectedPackageId)?.let { baseStyle ->
+                    // Draw populated-place and mountain names from the local
+                    // index above every offline layer, satellite and terrain
+                    // included, using local glyphs only (no network).
+                    runCatching {
+                        val style = JSONObject(baseStyle)
+                        if (!style.has("glyphs")) {
+                            offlineMapPackageManager.localGlyphsDirectory()?.let { glyphsDir ->
+                                style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
+                            }
+                        }
+                        if (style.has("glyphs")) {
+                            val features = JSONObject(offlinePlaceDatabase.mapLabelFeaturesJson())
+                            if (features.optJSONArray("features")?.length()?.let { it > 0 } == true) {
+                                style.getJSONObject("sources").put(
+                                    "offline-place-labels",
+                                    JSONObject().put("type", "geojson").put("data", features)
+                                )
+                                val layers = style.getJSONArray("layers")
+                                for (bucket in listOf(5, 7, 9, 11, 12)) {
+                                    layers.put(
+                                        JSONObject().put("id", "offline-place-labels-$bucket")
+                                            .put("type", "symbol")
+                                            .put("source", "offline-place-labels")
+                                            .put("minzoom", bucket.toDouble()).put("maxzoom", 22.0)
+                                            .put("filter", JSONArray().put("==")
+                                                .put(JSONArray().put("get").put("minZoom")).put(bucket))
+                                            .put("layout", JSONObject()
+                                                .put("text-field", JSONArray().put("get").put("name"))
+                                                .put("text-font", JSONArray().put("Noto Sans Regular"))
+                                                .put("text-size", JSONArray().put("interpolate")
+                                                    .put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
+                                                    .put(bucket.toDouble()).put(12.0)
+                                                    .put(16.0).put(16.0).put(20.0).put(18.0))
+                                                .put("symbol-sort-key", JSONArray().put("get").put("priority"))
+                                                .put("text-anchor", "center")
+                                                .put("text-allow-overlap", false)
+                                                .put("text-ignore-placement", false)
+                                                .put("text-padding", 3))
+                                            .put("paint", JSONObject()
+                                                .put("text-color", "#1F2A33")
+                                                .put("text-halo-color", "#FFFFFF")
+                                                .put("text-halo-width", 1.6))
+                                    )
+                                }
+                            }
+                        }
+                        style.toString()
+                    }.getOrDefault(baseStyle)
+                }
             }
             if (offlineStyleJson == null) {
                 activeOfflineMapPackageId = null

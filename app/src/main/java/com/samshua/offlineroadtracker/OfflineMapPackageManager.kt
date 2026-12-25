@@ -465,6 +465,13 @@ internal class OfflineMapPackageManager(context: Context) {
         }.getOrDefault(emptyMap())
     }
 
+    /** Local glyphs from any installed package, so satellite/terrain can draw labels offline. */
+    fun localGlyphsDirectory(): File? = synchronized(packageLock) {
+        root.listFiles()?.filter { it.isDirectory }
+            ?.map { File(it, "glyphs") }
+            ?.firstOrNull { dir -> dir.walkTopDown().any { it.isFile && it.name.endsWith(".pbf") } }
+    }
+
     fun buildOfflineStyleJson(packageId: String): String? = synchronized(packageLock) {
         buildOfflineStyleJsonLocked(packageId)
     }
@@ -482,6 +489,7 @@ internal class OfflineMapPackageManager(context: Context) {
                 .sortedBy { if (it.optString("role") == "raster") 0 else 1 }
             val sources = JSONObject()
             val layers = JSONArray()
+            val labelLayersCollected = mutableListOf<Pair<Int, JSONObject>>()
             val sourceRecords = manifest.getJSONArray("sources")
             val sourceById = (0 until sourceRecords.length()).associate { index ->
                 val record = sourceRecords.getJSONObject(index)
@@ -509,7 +517,12 @@ internal class OfflineMapPackageManager(context: Context) {
                     "raster" -> layers.put(
                         JSONObject().put("id", "offline-raster-layer").put("type", "raster")
                             .put("source", sourceId)
-                            .put("paint", JSONObject().put("raster-opacity", 1.0))
+                            .put("paint", JSONObject().put("raster-opacity", 1.0)
+                            .put("raster-resampling", "linear")
+                            .put("raster-fade-duration", 0)
+                            .put("raster-contrast", 0.06)
+                            .put("raster-saturation", 0.10)
+                            .put("raster-brightness-min", 0.02))
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
@@ -582,12 +595,64 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("paint", JSONObject().put("line-color", roadColorExpression)
                                     .put("line-width", widthExpression).put("line-opacity", 1.0)))
                         } else {
-                            val lineLayer = JSONObject()
-                                .put("id", "offline-vector-lines-$assetIndex").put("type", "line")
-                                .put("source", sourceId).put("source-layer", sourceLayer)
-                                .put("paint", JSONObject().put("line-color", "#D18B36")
-                                    .put("line-width", 2.0).put("line-opacity", 0.95))
-                            layers.put(lineLayer)
+                            // Places, buildings and landmarks: draw every native
+                            // geometry (polygon fill, line, point) with a colour
+                            // per layer kind, appearing at its useful zoom.
+                            val (fillColor, lineColor, pointColor, minZoom) = when (sourceLayer) {
+                                "buildings" -> listOf("#D9C6AC", "#B49B78", "#B49B78", 11.0)
+                                "populated_places" -> listOf("#F3E2C7", "#D9B98A", "#8A5A2B", 5.0)
+                                "airports" -> listOf("#D7DEE8", "#7E93AD", "#33506E", 7.0)
+                                "sea_ports" -> listOf("#CFE6F2", "#5E93B5", "#1F5E82", 7.0)
+                                "railways" -> listOf("#E8E2D8", "#4A4A4A", "#4A4A4A", 8.0)
+                                "cultural_places" -> listOf("#EADCF2", "#9A6BB5", "#6B3E8A", 10.0)
+                                "health_facilities" -> listOf("#F8DCDC", "#C45555", "#A52A2A", 11.0)
+                                "education_facilities" -> listOf("#DCE9F8", "#5B84B8", "#2F5E8F", 11.0)
+                                "financial_services" -> listOf("#DDF0DD", "#5E9A5E", "#2E6B2E", 12.0)
+                                "points_of_interest" -> listOf("#FBE8CF", "#D18B36", "#9A5A14", 11.0)
+                                else -> listOf("#EFE6D8", "#D18B36", "#9A5A14", 8.0)
+                            }
+                            layers.put(
+                                JSONObject().put("id", "offline-vector-polygons-$assetIndex")
+                                    .put("type", "fill").put("source", sourceId)
+                                    .put("source-layer", sourceLayer).put("minzoom", minZoom)
+                                    .put("filter", JSONArray().put("==")
+                                        .put(JSONArray().put("geometry-type")).put("Polygon"))
+                                    .put("paint", JSONObject()
+                                        .put("fill-color", fillColor)
+                                        .put("fill-opacity", if (sourceLayer == "buildings") 0.9 else 0.55)
+                                        .put("fill-outline-color", lineColor))
+                            )
+                            val linePaint = JSONObject().put("line-color", lineColor)
+                                .put("line-width", if (sourceLayer == "railways") 1.8 else 1.4)
+                                .put("line-opacity", 0.95)
+                            if (sourceLayer == "railways") {
+                                linePaint.put("line-dasharray", JSONArray().put(3).put(2))
+                            }
+                            layers.put(
+                                JSONObject().put("id", "offline-vector-lines-$assetIndex").put("type", "line")
+                                    .put("source", sourceId).put("source-layer", sourceLayer)
+                                    .put("minzoom", minZoom)
+                                    .put("filter", JSONArray().put("==")
+                                        .put(JSONArray().put("geometry-type")).put("LineString"))
+                                    .put("paint", linePaint)
+                            )
+                            if (sourceLayer != "buildings") {
+                                layers.put(
+                                    JSONObject().put("id", "offline-vector-points-$assetIndex")
+                                        .put("type", "circle").put("source", sourceId)
+                                        .put("source-layer", sourceLayer).put("minzoom", minZoom)
+                                        .put("filter", JSONArray().put("==")
+                                            .put(JSONArray().put("geometry-type")).put("Point"))
+                                        .put("paint", JSONObject()
+                                            .put("circle-radius", JSONArray().put("interpolate")
+                                                .put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
+                                                .put(minZoom).put(2.2).put(16.0).put(4.5))
+                                            .put("circle-color", pointColor)
+                                            .put("circle-stroke-color", "#FFFFFF")
+                                            .put("circle-stroke-width", 1.0)
+                                            .put("circle-opacity", 0.95))
+                                )
+                            }
                         }
                         if (isWaterwayLayer) {
                             layers.put(
@@ -618,7 +683,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("source", sourceId)
                                     .put("source-layer", label.getString("sourceLayer"))
                                     .put("minzoom", label.getDouble("minZoom"))
-                                    .put("maxzoom", label.getDouble("maxZoom"))
+                                    .put("maxzoom", maxOf(label.getDouble("maxZoom"), 22.0))
                                     .put("layout", JSONObject()
                                         .put("text-field", label.optString("fallbackField").takeIf { it.isNotBlank() }?.let {
                                             JSONArray().put("coalesce")
@@ -626,7 +691,11 @@ internal class OfflineMapPackageManager(context: Context) {
                                                 .put(JSONArray().put("get").put(it))
                                         } ?: JSONArray().put("get").put(label.getString("field")))
                                         .put("text-font", JSONArray().put(label.getString("fontStack")))
-                                        .put("text-size", label.getDouble("textSize"))
+                                        .put("text-size", JSONArray().put("interpolate").put(JSONArray().put("linear"))
+                                        .put(JSONArray().put("zoom"))
+                                        .put(label.getDouble("minZoom")).put(label.getDouble("textSize"))
+                                        .put(16.0).put(label.getDouble("textSize") + 3.0)
+                                        .put(20.0).put(label.getDouble("textSize") + 5.0))
                                         .put("symbol-sort-key", label.getInt("priority"))
                                         .put("symbol-placement", label.optString("placement", "point"))
                                         .put("text-rotation-alignment", label.optString("rotationAlignment",
@@ -646,24 +715,35 @@ internal class OfflineMapPackageManager(context: Context) {
                                     labelLayer.put("filter", JSONArray().put("==")
                                         .put(JSONArray().put("geometry-type")).put(geometryType))
                                 }
-                                layers.put(labelLayer)
+                                labelLayersCollected.add(label.getInt("priority") to labelLayer)
                             }
                         }
                     }
                     "raster-dem" -> layers.put(
                         JSONObject().put("id", "offline-terrain-hillshade").put("type", "hillshade")
                             .put("source", sourceId)
-                            .put("paint", JSONObject().put("hillshade-exaggeration", 0.45))
+                            .put("paint", JSONObject().put("hillshade-exaggeration", 0.65)
+                            .put("hillshade-shadow-color", "#5B4A36")
+                            .put("hillshade-highlight-color", "#FFF6E0")
+                            .put("hillshade-accent-color", "#8A6D4B")
+                            .put("hillshade-illumination-direction", 315))
                     )
                 }
             }
+            // All labels render above all geometry, most important first,
+            // so place names win collisions over minor labels.
+            labelLayersCollected.sortedBy { it.first }.forEach { layers.put(it.second) }
             // Always provide a visible base canvas. Without a background layer,
             // MapLibre paints the empty areas black; this is especially noticeable
             // for vector packages whose first tiles start at zoom 8.
             val backgroundLayer = JSONObject()
                 .put("id", "offline-map-background")
                 .put("type", "background")
-                .put("paint", JSONObject().put("background-color", "#E9E6DF"))
+                .put("paint", JSONObject().put("background-color", when (installed.layerType) {
+                    "satellite", "hybrid" -> "#20242A"
+                    "terrain" -> "#E7DFCE"
+                    else -> "#EFEADF"
+                }))
             val renderedLayers = JSONArray().put(backgroundLayer)
             for (index in 0 until layers.length()) renderedLayers.put(layers.getJSONObject(index))
             val style = JSONObject().put("version", 8)
@@ -705,7 +785,7 @@ internal class OfflineMapPackageManager(context: Context) {
         }
 
         val assets = manifest.optJSONArray("assets") ?: throw IllegalArgumentException("قائمة الملفات مفقودة")
-        require(assets.length() in 1..8) { "عدد ملفات الخرائط غير صالح" }
+        require(assets.length() in 1..20) { "عدد ملفات الخرائط غير صالح" }
         val roles = mutableSetOf<String>()
         val files = mutableSetOf<String>()
         for (i in 0 until assets.length()) {
@@ -838,13 +918,13 @@ internal class OfflineMapPackageManager(context: Context) {
             assets.getJSONObject(it).optString("role") == "vector"
         }
         when (type) {
-            "road" -> require(roles == setOf("vector") && vectorAssetCount in 1..8 && assets.length() in 1..8) {
+            "road" -> require(roles == setOf("vector") && vectorAssetCount in 1..20 && assets.length() in 1..20) {
                 "حزمة الطرق تتطلب ملف MVT متجهاً واحداً أو أكثر"
             }
             "satellite" -> require(roles == setOf("raster") && assets.length() == 1) {
                 "حزمة الأقمار الصناعية تتطلب ملف صور نقطية واحداً"
             }
-            "hybrid" -> require(roles == setOf("vector", "raster") && vectorAssetCount >= 1 && assets.length() in 2..8) {
+            "hybrid" -> require(roles == setOf("vector", "raster") && vectorAssetCount >= 1 && assets.length() in 2..20) {
                 "حزمة Hybrid تتطلب ملف صور واحداً وملف MVT متجهاً واحداً أو أكثر"
             }
             "terrain" -> require(roles == setOf("raster-dem") && assets.length() == 1) {

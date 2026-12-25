@@ -7,6 +7,7 @@ import io
 import json
 import struct
 import zlib
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Callable
@@ -24,12 +25,34 @@ def download_asset(url: str, allowed_hosts: set[str] = HOT_HOSTS,
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.hostname not in allowed_hosts:
         raise ValueError(f"Refusing untrusted data asset URL: {url}")
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        final = urlparse(response.geturl())
-        if final.scheme != "https" or final.hostname not in allowed_hosts:
-            raise ValueError(f"Data asset redirected to an untrusted host: {response.geturl()}")
-        raw = response.read(max_bytes + 1)
+    raw = b""
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(request, timeout=120) as response:
+                final = urlparse(response.geturl())
+                if final.scheme != "https" or final.hostname not in allowed_hosts:
+                    raise ValueError(f"Data asset redirected to an untrusted host: {response.geturl()}")
+                chunks = []
+                total = 0
+                while total <= max_bytes:
+                    chunk = response.read(min(1024 * 1024, max_bytes + 1 - total))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                raw = b"".join(chunks)
+                declared = response.headers.get("Content-Length")
+                if declared is not None and declared.isdigit() and len(raw) != int(declared):
+                    raise ConnectionError(
+                        f"Truncated download: {len(raw)} of {declared} bytes")
+            break
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            last_error = exc
+            if attempt == 2:
+                raise
+            time.sleep(2 * (attempt + 1))
     if len(raw) > max_bytes:
         raise ValueError(f"Data asset exceeds {max_bytes} bytes: {url}")
     if not raw:

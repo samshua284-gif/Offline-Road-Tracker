@@ -93,6 +93,271 @@
       ]
     },
     {
+      "id": "hot-osm-oman-points-of-interest",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_points_of_interest",
+      "layer": "points_of_interest",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "amenity",
+        "man_made"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area."
+      ]
+    },
+    {
+      "id": "hot-osm-oman-financial-services",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_financial_services",
+      "layer": "financial_services",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "amenity"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area."
+      ]
+    },
+    {
+      "id": "hot-osm-oman-education-facilities",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_education_facilities",
+      "layer": "education_facilities",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "amenity"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area."
+      ]
+    },
+    {
+      "id": "hot-osm-oman-health-facilities",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_health_facilities",
+      "layer": "health_facilities",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "amenity",
+        "healthcare"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area."
+      ]
+    },
+    {
+      "id": "hot-osm-oman-cultural-places",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_cultural_places",
+      "layer": "cultural_places",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "amenity",
+        "tourism",
+        "historic"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area."
+      ]
+    },
+    {
+      "id": "hot-osm-oman-railways",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_railways",
+      "layer": "railways",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "railway"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area."
+      ]
+    },
+    {
+      "id": "hot-osm-oman-sea-ports",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_sea_ports",
+      "layer": "sea_ports",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "harbour",
+        "port"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area."
+      ]
+    },
+    {
+      "id": "hot-osm-oman-airports",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_airports",
+      "layer": "airports",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "aeroway"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area."
+      ]
+    },
+    {
+      "id": "hot-osm-oman-buildings",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_buildings",
+      "layer": "buildings",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "building"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area."
+      ]
+    },
+    {
+      "id": "hot-osm-oman-roads",
+      "publisher": "Humanitarian OpenStreetMap Team",
+      "upstream": "OpenStreetMap contributors",
+      "catalog": "https://production-raw-data-api.s3.amazonaws.com/ISO3/catalog.json",
+      "collectionId": "hotosm_omn_roads",
+      "layer": "roads",
+      "expectedFormats": [
+        "geoparquet",
+        "pmtiles"
+      ],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "selectedTags": [
+        "highway"
+      ],
+      "nameFields": [
+        "name",
+        "name_ar",
+        "name_en"
+      ],
+      "caveats": [
+        "Crowdsourced coverage is incomplete and varies by area."
+      ]
+    },
+    {
       "id": "geonames-oman",
       "publisher": "GeoNames",
       "catalog": "https://download.geonames.org/export/dump/",
@@ -153,7 +418,7 @@
       "license": "Copernicus Sentinel Data - free, full and open",
       "licenseUrl": "https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice",
       "attribution": "Contains modified Copernicus Sentinel data [year]",
-      "groundSampleDistanceMetres": 60,
+      "groundSampleDistanceMetres": 30,
       "selectionPolicy": "Greedy maximum marginal footprint area in EPSG:6933 within Oman search bbox; cloud cover and acquisition recency break ties. Multiple scenes may be selected per MGRS tile when they add coverage. Pixel-level cloud masking and compositing remain mandatory.",
       "caveats": [
         "10 m is the native resolution of visible RGB bands, not sub-metre imagery.",
@@ -219,8 +484,18 @@
     {
       "id": "road",
       "sourceIds": [
+        "hot-osm-oman-roads",
         "hot-osm-oman-waterways",
-        "hot-osm-oman-populated-places"
+        "hot-osm-oman-populated-places",
+        "hot-osm-oman-buildings",
+        "hot-osm-oman-airports",
+        "hot-osm-oman-sea-ports",
+        "hot-osm-oman-railways",
+        "hot-osm-oman-cultural-places",
+        "hot-osm-oman-health-facilities",
+        "hot-osm-oman-education-facilities",
+        "hot-osm-oman-financial-services",
+        "hot-osm-oman-points-of-interest"
       ],
       "composition": "vector PMTiles",
       "offline": true
@@ -231,17 +506,27 @@
         "sentinel-2-oman"
       ],
       "composition": "cloud-screened true-colour raster mosaic",
-      "targetResolutionMetres": 60,
+      "targetResolutionMetres": 30,
       "offline": true,
       "nativeResolutionMetres": 10,
-      "processingNote": "Sentinel-2 visible bands have 10 m native sampling; this published package is resampled to 60 m for national coverage and storage limits."
+      "processingNote": "Sentinel-2 visible bands have 10 m native sampling; this published package is resampled to 30 m for national coverage and storage limits."
     },
     {
       "id": "hybrid",
       "sourceIds": [
         "sentinel-2-oman",
+        "hot-osm-oman-roads",
         "hot-osm-oman-waterways",
-        "hot-osm-oman-populated-places"
+        "hot-osm-oman-populated-places",
+        "hot-osm-oman-buildings",
+        "hot-osm-oman-airports",
+        "hot-osm-oman-sea-ports",
+        "hot-osm-oman-railways",
+        "hot-osm-oman-cultural-places",
+        "hot-osm-oman-health-facilities",
+        "hot-osm-oman-education-facilities",
+        "hot-osm-oman-financial-services",
+        "hot-osm-oman-points-of-interest"
       ],
       "composition": "satellite raster beneath vector overlays",
       "offline": true

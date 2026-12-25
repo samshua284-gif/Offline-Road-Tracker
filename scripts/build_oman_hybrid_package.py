@@ -98,8 +98,8 @@ def build(road_path,sat_path,out_path):
             name=item["file"]; dest="assets/"+name
             if dest in payload: raise ValueError("Asset filename collision")
             payload[dest]=files[dest]; assets.append(item)
-    if sum(x["role"]=="vector" for x in assets)<1 or sum(x["role"]=="raster" for x in assets)!=1 or len(assets)>8:
-        raise ValueError("Hybrid requires one raster and one or more vector assets (maximum eight total)")
+    if sum(x["role"]=="vector" for x in assets)<1 or sum(x["role"]=="raster" for x in assets)!=1 or len(assets)>20:
+        raise ValueError("Hybrid requires one raster and one or more vector assets (maximum twenty total)")
     glyphs=road["glyphs"]
     for item in glyphs["files"]:
         name=item["file"]
@@ -112,7 +112,7 @@ def build(road_path,sat_path,out_path):
            (str(sat.get("dataUpdatedAt") or sat["version"]),parse_update(sat.get("dataUpdatedAt") or sat["version"]))],
           key=lambda item:item[1])[0],
       "region":"OM","layerType":"hybrid","sources":sources,"assets":assets,"glyphs":glyphs,
-      "dataQuality":{"composition":"Sentinel-2 true-colour raster beneath HOT/OSM vector roads and waterways",
+      "dataQuality":{"composition":"Sentinel-2 true-colour raster beneath HOT/OSM vector roads, places, buildings and landmarks",
        "roadPackageId":road.get("packageId"),"satellitePackageId":sat.get("packageId"),
        "roadDataQuality":road.get("dataQuality",{}),"satelliteDataQuality":sat.get("dataQuality",{}),
        "coverageNote":"Hybrid coverage is limited by source package coverage; satellite transparency and verified road labels are preserved."}}

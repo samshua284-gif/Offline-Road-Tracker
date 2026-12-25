@@ -83,7 +83,7 @@ class OmanSatellitePackageTests(unittest.TestCase):
         header[7] = 3
         header[72:80] = (7).to_bytes(8, "little")
         header[99] = 2
-        header[100:102] = bytes([5, 11])
+        header[100:102] = bytes([5, 12])
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "satellite.pmtiles"
             path.write_bytes(header)
@@ -99,7 +99,7 @@ class OmanSatellitePackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "satellite.pmtiles"
             path.write_bytes(header)
-            with self.assertRaisesRegex(ValueError, "must include zooms 5-11"):
+            with self.assertRaisesRegex(ValueError, "must include zooms 5-12"):
                 validate_pmtiles(path)
 
     def test_rejects_vector_pmtiles_as_satellite(self):
@@ -108,7 +108,7 @@ class OmanSatellitePackageTests(unittest.TestCase):
         header[7] = 3
         header[72:80] = (7).to_bytes(8, "little")
         header[99] = 1
-        header[100:102] = bytes([5, 11])
+        header[100:102] = bytes([5, 12])
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "satellite.pmtiles"
             path.write_bytes(header)

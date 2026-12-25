@@ -205,12 +205,12 @@ def build(args: argparse.Namespace) -> dict:
     cog_paths = [str(work / "dem-cogs" / tile["file"]) for tile in dem_tiles]
     run(["gdalbuildvrt", "-resolution", "highest", str(vrt), *cog_paths])
     run(["gdalwarp", "-overwrite", "-cutline", str(boundary_path), "-crop_to_cutline",
-         "-dstalpha", "-t_srs", "EPSG:3857", "-tr", "70", "70", "-r", "bilinear",
+         "-dstalpha", "-t_srs", "EPSG:3857", "-tr", "35", "35", "-r", "bilinear",
          "-multi", "-wo", "NUM_THREADS=2", "-co", "COMPRESS=DEFLATE",
          "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(vrt), str(clipped)])
     quality = encode_terrarium_geotiff(clipped, encoded)
     run(["gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
-         "-co", "MINZOOM=5", "-co", "MAXZOOM=11", "-co", "RESAMPLING=bilinear",
+         "-co", "MINZOOM=5", "-co", "MAXZOOM=12", "-co", "RESAMPLING=bilinear",
          str(encoded), str(mbtiles)])
     run(["pmtiles", "convert", str(mbtiles), str(pmtiles)])
     tile_info = validate_pmtiles(pmtiles)
@@ -240,7 +240,7 @@ def build(args: argparse.Namespace) -> dict:
                     "encoding": "terrarium"}],
         "dataQuality": {
             "elevationModelType": "DSM", "nativeResolutionMetres": 30,
-            "processingResolutionMetres": 70, "verticalUnits": "metres",
+            "processingResolutionMetres": 35, "verticalUnits": "metres",
             "boundarySource": boundary_url, "boundarySha256": boundary_manifest["boundarySha256"],
             "sourceTileCount": len(dem_manifest["tiles"]), "sourceBytes": source_total,
             "validPixelCount": quality["validPixelCount"],

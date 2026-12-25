@@ -19,7 +19,7 @@ def fake_pmtiles(layer, fields):
 
 def fixture(collection_id, size):
     expected=EXPECTED_COLLECTIONS[collection_id]
-    classification="highway" if collection_id=="hotosm_omn_roads" else "waterway"
+    classification=expected["classification"]
     return {"collectionId":collection_id,"license":"ODbL-1.0",
         "availabilityStatus":"published_assets_found","itemId":collection_id+"-osm",
         "itemDatetime":"2026-11-04T00:00:00Z","assets":{"pmtiles":{
@@ -27,7 +27,7 @@ def fixture(collection_id, size):
 
 def inspection(collection_id):
     expected=EXPECTED_COLLECTIONS[collection_id]
-    classification="highway" if collection_id=="hotosm_omn_roads" else "waterway"
+    classification=expected["classification"]
     return {"format":"PMTiles","version":3,"tileType":"mvt","minZoom":0,"maxZoom":12,
         "vectorLayers":[{"id":expected["layer"],"fields":["id",classification,"name","name_ar","name_en"]}],
         "metadata":{"tilestats":{"layers":[{"layer":expected["layer"],"count":123}]}}}
@@ -45,17 +45,18 @@ class OmanRoadPackageTests(unittest.TestCase):
             x=inspection(collection_id); x["vectorLayers"][0]["fields"]=["id"]
             with self.assertRaisesRegex(ValueError,"classification"): validate_vector_inspection(x,collection_id)
 
-    def test_manifest_records_two_licensed_sources_and_distinct_label_layers(self):
+    def test_manifest_records_all_licensed_sources_and_distinct_label_layers(self):
         collections={}; data={}
         for key in EXPECTED_COLLECTIONS:
             raw=fake_pmtiles(EXPECTED_COLLECTIONS[key]["layer"],
-                ["id","highway" if key=="hotosm_omn_roads" else "waterway","name","name_ar","name_en"])
+                ["id",EXPECTED_COLLECTIONS[key]["classification"],"name","name_ar","name_en"])
             c=fixture(key,len(raw)); a=c["assets"]["pmtiles"]
             collections[key]=c; data[key]=(a,raw,inspection(key))
         glyph={r:b"glyph-"+r.encode() for r in GLYPH_RANGES}
         manifest=make_manifest(collections,data,glyph)
-        self.assertEqual(len(manifest["assets"]),2)
-        self.assertEqual({a["sourceLayer"] for a in manifest["assets"]},{"roads","waterways"})
+        self.assertEqual(len(manifest["assets"]),len(EXPECTED_COLLECTIONS))
+        self.assertEqual({a["sourceLayer"] for a in manifest["assets"]},
+            {e["layer"] for e in EXPECTED_COLLECTIONS.values()})
         self.assertEqual({s["license"] for s in manifest["sources"]},{"ODbL-1.0","SIL Open Font License 1.1"})
         water=next(a for a in manifest["assets"] if a["sourceLayer"]=="waterways")
         labels = {label["geometryType"]: label for label in water["labelLayers"]}
@@ -66,13 +67,14 @@ class OmanRoadPackageTests(unittest.TestCase):
         for label in labels.values():
             self.assertEqual(label["field"], "name_ar")
             self.assertEqual(label["fallbackField"], "name_en")
+            self.assertEqual(label["maxZoom"], 22)
         self.assertEqual(len(manifest["glyphs"]["files"]),len(GLYPH_RANGES))
 
-    def test_writes_both_vector_assets_to_importer_compatible_zip(self):
+    def test_writes_all_vector_assets_to_importer_compatible_zip(self):
         collections={}; data={}
         for key in EXPECTED_COLLECTIONS:
             raw=fake_pmtiles(EXPECTED_COLLECTIONS[key]["layer"],
-                ["id","highway" if key=="hotosm_omn_roads" else "waterway","name","name_ar","name_en"])
+                ["id",EXPECTED_COLLECTIONS[key]["classification"],"name","name_ar","name_en"])
             c=fixture(key,len(raw)); collections[key]=c
             data[key]=(c["assets"]["pmtiles"],raw,inspection(key))
         glyph={r:b"glyph-"+r.encode() for r in GLYPH_RANGES}
@@ -82,11 +84,12 @@ class OmanRoadPackageTests(unittest.TestCase):
             with zipfile.ZipFile(p) as z:
                 self.assertIn("assets/oman-roads.pmtiles",z.namelist())
                 self.assertIn("assets/oman-waterways.pmtiles",z.namelist())
-                self.assertEqual(json.loads(z.read("manifest.json"))["assets"][1]["sourceLayer"],"waterways")
+                self.assertEqual({a["sourceLayer"] for a in json.loads(z.read("manifest.json"))["assets"]},
+                {e["layer"] for e in EXPECTED_COLLECTIONS.values()})
 
-    def test_build_downloads_only_the_two_verified_releases(self):
+    def test_build_downloads_only_the_verified_releases(self):
         raws={key:fake_pmtiles(EXPECTED_COLLECTIONS[key]["layer"],
-            ["id","highway" if key=="hotosm_omn_roads" else "waterway","name","name_ar","name_en"])
+            ["id",EXPECTED_COLLECTIONS[key]["classification"],"name","name_ar","name_en"])
             for key in EXPECTED_COLLECTIONS}
         collections=[fixture(key,len(raws[key])) for key in EXPECTED_COLLECTIONS]
         urls=[]
@@ -98,7 +101,7 @@ class OmanRoadPackageTests(unittest.TestCase):
                 discover=lambda _ : collections,downloader=download,
                 glyph_downloader=lambda url,*_:b"glyph-"+url.rsplit("/",1)[-1].encode())
             self.assertEqual(set(result["collections"]),set(EXPECTED_COLLECTIONS))
-            self.assertEqual(len(urls),2)
+            self.assertEqual(len(urls),len(EXPECTED_COLLECTIONS))
             with zipfile.ZipFile(Path(tmp)/"p.zip") as archive:
                 self.assertIn("assets/oman-waterways.pmtiles",archive.namelist())
 

@@ -16,17 +16,17 @@ An Android GPS trip recorder and offline-map application, built with Kotlin, Jet
 
 ### Road
 
-The Oman road-package workflow resolves current HOT Oman road and waterways releases, verifies their PMTiles v3 structure and source metadata, downloads pinned Arabic-capable glyph files, and creates an importable package with release provenance, SHA-256 digests, license information, and attribution.
+The Oman road-package workflow resolves current HOT Oman releases for roads, waterways, populated places, buildings, airports, sea ports, railways, cultural places, health and education facilities, financial services, and points of interest; verifies their PMTiles v3 structure and source metadata; downloads pinned Arabic-capable glyph files; and creates an importable package with release provenance, SHA-256 digests, license information, and attribution.
 
-The package contains source-backed road and waterway labels where the published source data includes the required name fields. OSM/HOT coverage is crowdsourced and may be incomplete; it is not an official government map.
+The package draws every layer's native geometry (polygon fill, line, point) and source-backed Arabic/English labels where the published source data includes the required name fields. Labels remain visible when zooming beyond the tile maximum (overzoom to zoom 22) instead of disappearing, and place labels win label collisions. Populated-place and mountain names from the local search index are also drawn above all four offline layers, including satellite and terrain, using local glyphs only. OSM/HOT coverage is crowdsourced and may be incomplete; it is not an official government map.
 
 ### Terrain
 
-The Copernicus DEM ingestion script downloads source-authentic GLO-30 or GLO-90 COG tiles intersecting a requested bounding box, verifies TIFF content and SHA-256 digests, and writes a provenance manifest. This is a source-ingestion step, not yet a complete country terrain package or an installed terrain map.
+The terrain package clips Copernicus DEM GLO-30 to Oman, encodes it as Terrarium raster-DEM PMTiles at 35 m processing resolution to zoom 12, and renders hillshade offline. Copernicus DEM is a digital surface model (DSM), not bare-earth terrain.
 
 ### Satellite and Hybrid
 
-The package format and importer define distinct requirements for Satellite (raster) and Hybrid (raster plus vector). A complete, licensed country-wide imagery production and download pipeline is still required before these layers can be described as ready for offline country use.
+Satellite is a cloud-screened Sentinel-2 true-colour mosaic clipped to Oman at 30 m processing resolution to zoom 12 (native visible-band sampling is 10 m; no finer detail is claimed). Hybrid composes that raster beneath the full road vector package (roads, places, buildings, landmarks and their labels).
 
 ## Four distinct map types
 
@@ -71,7 +71,7 @@ The debug APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. GitHu
 - Complete country-wide offline package production and automatic download/verification/local installation for all four layers.
 - Complete a licensed Satellite imagery mosaic pipeline and the corresponding Hybrid composition.
 - Complete DEM country coverage, terrain derivatives, and installation as an offline Terrain package.
-- Expand verified offline geographic-name coverage from GeoNames point features to authoritative local names and source-backed line/polygon geometry; GeoNames point records are not converted into fabricated lines or areas.
+- Expand verified offline geographic-name coverage to authoritative local names; GeoNames point records are not converted into fabricated lines or areas.
 - Validate the full download, install, map rendering, search, and trip-recording workflow on physical Android devices.
 
 A successful CI build verifies compilation and the configured automated checks; it does not by itself establish physical-device or full offline-map coverage.

@@ -249,6 +249,60 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
     }
 
     /**
+     * GeoJSON point labels drawn on every offline layer (road, satellite,
+     * hybrid, terrain): populated places by their source place class and
+     * named mountains. Waterways are excluded here because the vector
+     * packages already draw their line labels; duplicating them would stack.
+     * Each feature carries minZoom (first zoom it appears) and priority.
+     */
+    fun mapLabelFeaturesJson(limit: Int = 20000): String {
+        val features = JSONArray()
+        val db = readableDatabase
+        db.rawQuery(
+            """SELECT name, name_ar, latitude, longitude, category FROM places
+               WHERE category LIKE 'place:%' OR category LIKE 'mountain:%'
+               ORDER BY CASE
+                   WHEN category = 'place:city' THEN 0
+                   WHEN category = 'place:town' THEN 1
+                   WHEN category LIKE 'mountain:%' THEN 2
+                   WHEN category = 'place:village' THEN 3
+                   WHEN category = 'place:hamlet' THEN 4
+                   ELSE 5 END, name
+               LIMIT ?""".trimIndent(),
+            arrayOf(limit.coerceIn(1, 50000).toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val lat = cursor.getDouble(2)
+                val lon = cursor.getDouble(3)
+                if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+                val category = cursor.getString(4) ?: ""
+                val (minZoom, priority, textSize) = when (category) {
+                    "place:city" -> Triple(5, 1, 15.0)
+                    "place:town" -> Triple(7, 2, 13.0)
+                    "place:village" -> Triple(9, 4, 12.0)
+                    "place:hamlet" -> Triple(11, 6, 11.0)
+                    "place:isolated_dwelling" -> Triple(12, 7, 10.0)
+                    else -> Triple(9, 3, 11.0) // mountains and other named relief
+                }
+                val arabic = cursor.getString(1)?.takeIf { it.isNotBlank() }
+                val props = JSONObject()
+                    .put("name", arabic ?: cursor.getString(0) ?: "")
+                    .put("category", category)
+                    .put("minZoom", minZoom)
+                    .put("priority", priority)
+                    .put("textSize", textSize)
+                if (props.getString("name").isBlank()) continue
+                features.put(
+                    JSONObject().put("type", "Feature").put("properties", props)
+                        .put("geometry", JSONObject().put("type", "Point")
+                            .put("coordinates", JSONArray().put(lon).put(lat)))
+                )
+            }
+        }
+        return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
+    }
+
+    /**
      * Imports a legacy UTF-8 TSV file or a checksum-verified ZIP dataset package.
      * ZIP validation completes before the existing index is transactionally replaced.
      */
