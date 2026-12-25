@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Build a verified, country-clipped Oman Copernicus DEM raster-dem PMTiles package."""
+from __future__ import annotations
+import argparse, datetime as dt, hashlib, json, os, subprocess, urllib.request, zipfile
+from pathlib import Path
+from urllib.parse import urlparse
+
+API = "https://www.geoboundaries.org/api/current/gbOpen/OMN/ADM0/"
+ATTRIBUTION = "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+BOUNDARY_ATTRIBUTION = "geoBoundaries (gbOpen), Oman ADM0; cite geoBoundaries and the boundary source metadata."
+MAX_SOURCE_BYTES = 2 * 1024 * 1024 * 1024
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def fetch_json(url: str) -> dict:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname != "www.geoboundaries.org":
+        raise ValueError("Boundary metadata URL must use the official geoBoundaries HTTPS host")
+    request = urllib.request.Request(url, headers={"User-Agent": "OfflineRoadTracker/1.0"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        raw = response.read(8 * 1024 * 1024 + 1)
+    if len(raw) > 8 * 1024 * 1024:
+        raise ValueError("Boundary metadata exceeds its size limit")
+    value = json.loads(raw.decode("utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("geoBoundaries metadata must be an object")
+    return value
+
+
+def fetch_bytes(url: str, destination: Path, limit: int = 256 * 1024 * 1024) -> bytes:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in {"github.com", "raw.githubusercontent.com", "www.geoboundaries.org"}:
+        raise ValueError("Boundary asset must use a trusted geoBoundaries/GitHub HTTPS host")
+    request = urllib.request.Request(url, headers={"User-Agent": "OfflineRoadTracker/1.0"})
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(destination.suffix + ".part")
+    total = 0
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response, temporary.open("wb") as out:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
+                    raise ValueError("Source asset exceeds configured size limit")
+                out.write(chunk)
+        temporary.replace(destination)
+        return destination.read_bytes()
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def normalized_boundary(metadata: dict, output: Path) -> tuple[dict, dict, str]:
+    url = metadata.get("gjDownloadURL")
+    if not isinstance(url, str):
+        raise ValueError("geoBoundaries metadata does not publish a GeoJSON download URL")
+    raw_path = output.with_name("oman-boundary-source.geojson")
+    raw = fetch_bytes(url, raw_path, 128 * 1024 * 1024)
+    document = json.loads(raw.decode("utf-8"))
+    if document.get("type") != "FeatureCollection" or not isinstance(document.get("features"), list):
+        raise ValueError("Oman boundary is not a GeoJSON FeatureCollection")
+    candidates = []
+    for feature in document["features"]:
+        props = feature.get("properties") or {}
+        codes = [str(props.get(k, "")).strip().upper() for k in
+                 ("shapeISO", "ISO_A3", "ISO3", "boundaryISO", "iso_a3")]
+        if "OMN" in codes:
+            candidates.append(feature)
+    if len(candidates) != 1:
+        raise ValueError(f"Expected exactly one Oman ADM0 feature identified as OMN; found {len(candidates)}")
+    props = dict(candidates[0].get("properties") or {})
+    props["ISO_A2"] = "OM"
+    candidates[0]["properties"] = props
+    normalized = {"type": "FeatureCollection", "features": [candidates[0]]}
+    encoded = (json.dumps(normalized, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    output.write_bytes(encoded)
+    license_text = str(metadata.get("license") or metadata.get("licenseDetail") or "geoBoundaries gbOpen; verify per-boundary license metadata")
+    source = {
+        "id": "geoboundaries-oman-adm0",
+        "publisher": "William & Mary geoLab — geoBoundaries",
+        "dataset": "geoBoundaries Open Oman ADM0",
+        "release": str(metadata.get("boundaryID") or metadata.get("buildDate") or metadata.get("boundaryYearRepresented") or "current API snapshot"),
+        "sourceUrl": API,
+        "retrievedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "license": license_text,
+        "licenseUrl": "https://www.geoboundaries.org/api",
+        "attribution": BOUNDARY_ATTRIBUTION,
+        "authorityLevel": "global_reference",
+    }
+    manifest = {
+        "schemaVersion": 1, "countryCode": "OM", "countryName": "Oman",
+        "boundaryFile": output.name, "boundarySha256": hashlib.sha256(encoded).hexdigest(),
+        "crs": "EPSG:4326", "source": source,
+    }
+    return normalized, manifest, url
+
+
+def encode_terrarium_geotiff(source_path: Path, output_path: Path) -> dict:
+    import numpy as np
+    import rasterio
+    with rasterio.open(source_path) as src:
+        if src.crs is None or src.crs.to_string() != "EPSG:3857":
+            raise ValueError("Clipped DEM must be in EPSG:3857 before tile encoding")
+        if src.count < 2:
+            raise ValueError("Clipped DEM must contain elevation and alpha mask bands")
+        elevation = src.read(1).astype("float64")
+        alpha = src.read(2)
+        valid = (alpha > 0) & np.isfinite(elevation)
+        if src.nodata is not None:
+            valid &= elevation != src.nodata
+        if not np.any(valid):
+            raise ValueError("Oman clipped DEM contains no valid elevation samples")
+        minimum, maximum = float(elevation[valid].min()), float(elevation[valid].max())
+        if minimum < -32768 or maximum >= 32768:
+            raise ValueError("Elevation values exceed Terrarium encoding limits")
+        packed = np.zeros(elevation.shape, dtype=np.uint32)
+        packed[valid] = np.rint((elevation[valid] + 32768.0) * 256.0).astype(np.uint32)
+        rgba = np.zeros((4, elevation.shape[0], elevation.shape[1]), dtype=np.uint8)
+        rgba[0] = ((packed >> 16) & 255).astype(np.uint8)
+        rgba[1] = ((packed >> 8) & 255).astype(np.uint8)
+        rgba[2] = (packed & 255).astype(np.uint8)
+        rgba[3] = np.where(valid, 255, 0).astype(np.uint8)
+        profile = src.profile.copy()
+        profile.update(driver="GTiff", count=4, dtype="uint8", nodata=None,
+                       compress="DEFLATE", tiled=True, blockxsize=256, blockysize=256,
+                       photometric="RGB", interleave="pixel")
+        with rasterio.open(output_path, "w", **profile) as dst:
+            dst.write(rgba)
+            dst.colorinterp = (rasterio.enums.ColorInterp.red, rasterio.enums.ColorInterp.green,
+                               rasterio.enums.ColorInterp.blue, rasterio.enums.ColorInterp.alpha)
+        return {"minElevationMetres": minimum, "maxElevationMetres": maximum,
+                "validPixelCount": int(valid.sum()), "width": int(src.width), "height": int(src.height)}
+
+
+def validate_pmtiles(path: Path) -> dict:
+    with path.open("rb") as stream:
+        header = stream.read(127)
+    if len(header) < 127 or header[:7] != b"PMTiles" or header[7] != 3:
+        raise ValueError("Terrain output is not a PMTiles v3 archive")
+    u64 = lambda offset: int.from_bytes(header[offset:offset + 8], "little")
+    if header[99] != 2 or u64(72) < 1:
+        raise ValueError("Terrain PMTiles must contain non-empty raster tiles")
+    if not (header[100] <= header[101] <= 22):
+        raise ValueError("Terrain PMTiles zoom range is invalid")
+    return {"tileType": header[99], "minZoom": header[100], "maxZoom": header[101],
+            "tileCount": u64(72)}
+
+
+def run(command: list[str]) -> None:
+    subprocess.run(command, check=True)
+
+
+def build(args: argparse.Namespace) -> dict:
+    out = Path(args.output).resolve()
+    work = out.parent / "terrain-work"
+    work.mkdir(parents=True, exist_ok=True)
+    metadata = fetch_json(API)
+    boundary_path = work / "oman-boundary.geojson"
+    _, boundary_manifest, boundary_url = normalized_boundary(metadata, boundary_path)
+    from country_boundary import load_country_boundary
+    boundary_bytes = boundary_path.read_bytes()
+    boundary = load_country_boundary(boundary_bytes, boundary_manifest, "OM", "ISO_A2")
+    west, south, east, north = boundary.bounds
+
+    from download_copernicus_dem_tiles import BASES, fetch as fetch_cog, parse_tile_list
+    base, resolution_code = BASES["glo30"]
+    with urllib.request.urlopen(base + "/tileList.txt", timeout=60) as response:
+        listing = response.read(32 * 1024 * 1024 + 1)
+    if len(listing) > 32 * 1024 * 1024:
+        raise ValueError("Copernicus GLO-30 tile index exceeds 32 MiB")
+    from shapely.geometry import box
+    candidates = parse_tile_list(listing.decode("utf-8-sig"), resolution_code)
+    selected = [tile for tile in candidates if boundary.intersects(
+        box(tile["west"], tile["south"], tile["east"], tile["north"]))]
+    if not selected or len(selected) > 128:
+        raise ValueError(f"Expected 1..128 GLO-30 tiles intersecting Oman boundary; found {len(selected)}")
+    cog_dir = work / "dem-cogs"
+    cog_dir.mkdir(parents=True, exist_ok=True)
+    dem_tiles = []
+    for tile in selected:
+        name = tile["name"]
+        source_url = f"{base}/{name}/{name}.tif"
+        destination = cog_dir / f"{name}.tif"
+        size, digest = fetch_cog(source_url, destination, 512 * 1024 * 1024)
+        dem_tiles.append({**tile, "file": destination.name, "url": source_url,
+                          "bytes": size, "sha256": digest})
+    dem_manifest = {"dataset": "Copernicus DEM GLO-30", "tiles": dem_tiles}
+    source_total = sum(int(tile["bytes"]) for tile in dem_tiles)
+    if source_total > MAX_SOURCE_BYTES:
+        raise ValueError("Downloaded DEM source tiles exceed the 2 GiB safety budget")
+
+    vrt = work / "oman-dem.vrt"
+    clipped = work / "oman-dem-3857.tif"
+    encoded = work / "oman-terrain-terrarium.tif"
+    mbtiles = work / "oman-terrain.mbtiles"
+    pmtiles = work / "oman-terrain.pmtiles"
+    cog_paths = [str(work / "dem-cogs" / tile["file"]) for tile in dem_tiles]
+    run(["gdalbuildvrt", "-resolution", "highest", str(vrt), *cog_paths])
+    run(["gdalwarp", "-overwrite", "-cutline", str(boundary_path), "-crop_to_cutline",
+         "-dstalpha", "-t_srs", "EPSG:3857", "-tr", "70", "70", "-r", "bilinear",
+         "-multi", "-wo", "NUM_THREADS=2", "-co", "COMPRESS=DEFLATE",
+         "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(vrt), str(clipped)])
+    quality = encode_terrarium_geotiff(clipped, encoded)
+    run(["gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
+         "-co", "MINZOOM=5", "-co", "MAXZOOM=11", "-co", "RESAMPLING=bilinear",
+         str(encoded), str(mbtiles)])
+    run(["pmtiles", "convert", str(mbtiles), str(pmtiles)])
+    tile_info = validate_pmtiles(pmtiles)
+    if pmtiles.stat().st_size > MAX_SOURCE_BYTES:
+        raise ValueError("Terrain PMTiles exceeds the 2 GiB package limit")
+
+    source_release = str(metadata.get("boundaryYearRepresented") or metadata.get("buildDate") or "Copernicus DEM 2021 public AWS distribution")
+    manifest = {
+        "packageSchemaVersion": 1, "packageId": "oman-terrain-copernicus-glo30",
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d"),
+        "region": "OM", "layerType": "terrain",
+        "sources": [
+            {"id": "copernicus-dem-glo30", "name": "Copernicus DEM GLO-30",
+             "url": "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com/",
+             "release": "Copernicus DEM 2021 public AWS distribution",
+             "license": "Copernicus DEM GLO-30 public terms",
+             "licenseUrl": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+             "attribution": ATTRIBUTION},
+            {"id": "geoboundaries-oman-adm0", "name": "geoBoundaries Open Oman ADM0",
+             "url": API, "release": source_release,
+             "license": boundary_manifest["source"]["license"],
+             "licenseUrl": boundary_manifest["source"]["licenseUrl"],
+             "attribution": BOUNDARY_ATTRIBUTION},
+        ],
+        "assets": [{"file": "oman-terrain.pmtiles", "role": "raster-dem",
+                    "sourceId": "copernicus-dem-glo30", "sha256": sha256(pmtiles),
+                    "encoding": "terrarium"}],
+        "dataQuality": {
+            "elevationModelType": "DSM", "nativeResolutionMetres": 30,
+            "processingResolutionMetres": 70, "verticalUnits": "metres",
+            "boundarySource": boundary_url, "boundarySha256": boundary_manifest["boundarySha256"],
+            "sourceTileCount": len(dem_manifest["tiles"]), "sourceBytes": source_total,
+            "validPixelCount": quality["validPixelCount"],
+            "minElevationMetres": quality["minElevationMetres"],
+            "maxElevationMetres": quality["maxElevationMetres"],
+            "rasterWidth": quality["width"], "rasterHeight": quality["height"],
+            "tileType": tile_info["tileType"], "minZoom": tile_info["minZoom"],
+            "maxZoom": tile_info["maxZoom"], "tileCount": tile_info["tileCount"],
+            "coverageNote": "Clipped to the geoBoundaries Oman ADM0 polygon. Copernicus DEM is a digital surface model (DSM), not bare-earth terrain."
+        }
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    temporary = out.with_suffix(out.suffix + ".tmp")
+    try:
+        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+            archive.write(pmtiles, "assets/oman-terrain.pmtiles")
+        with zipfile.ZipFile(temporary) as archive:
+            if archive.testzip() is not None:
+                raise ValueError("Terrain package ZIP failed CRC verification")
+            stored = json.loads(archive.read("manifest.json"))
+            data = archive.read("assets/oman-terrain.pmtiles")
+            if hashlib.sha256(data).hexdigest() != stored["assets"][0]["sha256"]:
+                raise ValueError("Terrain PMTiles checksum differs from package manifest")
+        temporary.replace(out)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {"package": str(out), "packageBytes": out.stat().st_size,
+            "sourceTileCount": len(dem_manifest["tiles"]), "tileInfo": tile_info,
+            "quality": quality, "sha256": sha256(out)}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    print(json.dumps(build(args), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
