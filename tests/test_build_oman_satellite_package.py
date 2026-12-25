@@ -7,9 +7,12 @@ from unittest.mock import patch
 
 from rasterio.transform import from_origin
 from rasterio.windows import Window
+from rasterio.io import MemoryFile
+import numpy as np
 
 from scripts.build_oman_satellite_package import (
     CLOUD_CLASSES, prepare_scenes, validate_asset_url, validate_pmtiles, window_transform,
+    write_rgba_block,
 )
 
 
@@ -19,6 +22,20 @@ class OmanSatellitePackageTests(unittest.TestCase):
         actual = window_transform(Window(10, 20, 5, 6), base)
         expected = from_origin(200, 0, 10, 10)
         self.assertEqual(actual, expected)
+
+    def test_writes_rgb_and_alpha_to_four_band_raster(self):
+        profile = {
+            "driver": "GTiff", "width": 4, "height": 3, "count": 4,
+            "dtype": "uint8", "crs": "EPSG:3857",
+            "transform": from_origin(0, 30, 10, 10),
+        }
+        rgb = np.full((3, 3, 4), 120, dtype=np.uint8)
+        alpha = np.full((3, 4), 255, dtype=np.uint8)
+        with MemoryFile() as memory:
+            with memory.open(**profile) as dataset:
+                write_rgba_block(dataset, rgb, alpha, Window(0, 0, 4, 3))
+                self.assertTrue(np.all(dataset.read((1, 2, 3)) == 120))
+                self.assertTrue(np.all(dataset.read(4) == 255))
 
     def test_cloud_and_shadow_classes_are_excluded(self):
         self.assertTrue({0, 1, 3, 7, 8, 9, 10, 11}.issubset(CLOUD_CLASSES))

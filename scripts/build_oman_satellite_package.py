@@ -49,6 +49,15 @@ def sha256(path: Path) -> str:
             digest.update(chunk)
     return digest.hexdigest()
 
+def write_rgba_block(dst, rgb: np.ndarray, alpha: np.ndarray, window: Window) -> None:
+    """Write three RGB bands and the separate alpha band into a four-band raster."""
+    if rgb.ndim != 3 or rgb.shape[0] != 3:
+        raise ValueError("RGB block must have exactly three bands")
+    if alpha.shape != rgb.shape[1:]:
+        raise ValueError("Alpha block dimensions must match RGB")
+    dst.write(rgb, indexes=(1, 2, 3), window=window)
+    dst.write(alpha, indexes=4, window=window)
+
 
 def validate_asset_url(value: str) -> str:
     parsed = urlparse(value)
@@ -209,8 +218,7 @@ def build(args: argparse.Namespace) -> dict:
                             rgb[:, valid] = values[:, valid]
                             alpha[valid] = 255
                         clear_pixels += int((alpha > 0).sum())
-                        dst.write(rgb, window=window)
-                        dst.write(alpha, 4, window=window)
+                        write_rgba_block(dst, rgb, alpha, window)
                         dst.update_tags(
                             AREA_OR_POINT="Area",
                             CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,7,8,9,10,11 excluded",
