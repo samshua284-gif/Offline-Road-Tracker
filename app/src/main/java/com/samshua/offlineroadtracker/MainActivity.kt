@@ -1668,6 +1668,35 @@ private fun RoadTrackerApp(
                     Text(mapCatalogStatus, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { catalogRefreshToken++ }) { Text("تحديث الفهرس") }
                 }
+                val countryBundle = publishedMapCatalog?.countryBundle
+                OutlinedButton(
+                    onClick = {
+                        val bundle = countryBundle ?: return@OutlinedButton
+                        runCatching {
+                            OfflineAssetDownloadWorker.enqueueCountryBundle(
+                                context = context,
+                                sourceUrl = bundle.url,
+                                sha256 = bundle.sha256,
+                                region = bundle.region
+                            )
+                        }.onSuccess {
+                            mapPackageStatus = "بدأ تنزيل عُمان كاملة • ${bundle.version} • تثبيت الطبقات الأربع تلقائياً"
+                        }.onFailure { error ->
+                            mapPackageStatus = "تعذر بدء تنزيل الدولة: ${error.message ?: "تحقق من اتصال الشبكة"}"
+                        }
+                    },
+                    enabled = !mapPackageImportRunning && countryBundle != null,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                ) {
+                    Text(if (countryBundle == null) "تنزيل عُمان كاملة • الحزمة غير منشورة"
+                        else "تنزيل عُمان كاملة وتثبيت الطبقات الأربع • ${countryBundle.version}")
+                }
+                Text(
+                    countryBundle?.let { "حزمة الدولة • SHA-256 موثق • ${it.sizeBytes / (1024L * 1024L)} MB" }
+                        ?: "سيظهر تنزيل الدولة بعد نشر حزمة الطبقات الأربع.",
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.bodySmall
+                )
                 val packagesWithUpdates = publishedMapCatalog?.packages.orEmpty().filter { published ->
                     installedMapPackages.any { installed -> isPublishedMapPackageNewer(published, installed) }
                 }
