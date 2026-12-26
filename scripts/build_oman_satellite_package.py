@@ -1,4 +1,4 @@
-# Rebuild clearer satellite pack (30 m, zoom 12) for merged download.
+# Clearer satellite pack (20 m, zoom 13, JPEG) for merged download (1.19.0).
 #!/usr/bin/env python3
 """Build a cloud-screened, Oman-clipped Sentinel-2 true-colour raster PMTiles package.
 
@@ -31,12 +31,12 @@ from shapely.geometry import box, mapping, shape
 from shapely.ops import transform as transform_geometry
 from pyproj import Transformer
 
-RESOLUTION_METRES = 30  # clearer pack: 30 m to zoom 12 (was 60 m / zoom 11 installed)
-BLOCK_SIZE = 512
+RESOLUTION_METRES = 20  # clearer pack: 20 m to zoom 13 (installed pack was 60 m / zoom 11)
+BLOCK_SIZE = 1024
 MIN_TILE_ZOOM = 5
-MAX_TILE_ZOOM = 12
-OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64, 128)
-MAX_OUTPUT_PIXELS = 650_000_000
+MAX_TILE_ZOOM = 13
+OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64, 128, 256)
+MAX_OUTPUT_PIXELS = 3_000_000_000
 MAX_PACKAGE_BYTES = 1024 * 1024 * 1024
 DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT = 90.0
 CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
@@ -77,8 +77,8 @@ def validate_pmtiles(path: Path) -> dict:
     if len(header) != 127 or header[:7] != b"PMTiles" or header[7] != 3:
         raise ValueError("Satellite output is not a PMTiles v3 archive")
     tile_count = int.from_bytes(header[72:80], "little")
-    if header[99] != 2 or tile_count < 1:
-        raise ValueError("Satellite PMTiles must contain PNG raster tiles")
+    if header[99] != 3 or tile_count < 1:
+        raise ValueError("Satellite PMTiles must contain JPEG raster tiles")
     if not (header[100] <= header[101] <= 22):
         raise ValueError("Satellite PMTiles zoom range is invalid")
     if header[100] != MIN_TILE_ZOOM or header[101] != MAX_TILE_ZOOM:
@@ -183,7 +183,7 @@ def build(args: argparse.Namespace) -> dict:
                     raise ValueError(f"Unexpected Sentinel asset bands for {scene['itemId']}")
                 visual_vrt = WarpedVRT(
                     visual, crs="EPSG:3857", transform=grid_transform,
-                    width=width, height=height, resampling=Resampling.bilinear,
+                    width=width, height=height, resampling=Resampling.average,
                     src_nodata=0, nodata=0,
                 )
                 scl_vrt = WarpedVRT(
@@ -192,7 +192,7 @@ def build(args: argparse.Namespace) -> dict:
                     src_nodata=0, nodata=0,
                 )
                 projected_footprint = transform_geometry(to_mercator, scene["footprint"])
-                opened.append((scene, visual, scl, visual_vrt, scl_vrt, projected_footprint))
+                opened.append((scene, visual, scl, visual_vrt, scl_vrt, projected_footprint, projected_footprint.bounds))
 
             with rasterio.open(mosaic, "w", **profile) as dst:
                 for row in range(0, height, BLOCK_SIZE):
@@ -210,7 +210,11 @@ def build(args: argparse.Namespace) -> dict:
                         alpha = np.zeros((h, w), dtype=np.uint8)
                         block_bounds = rasterio.windows.bounds(window, grid_transform)
                         block_geom = box(*block_bounds)
-                        for scene, _visual, _scl, visual_vrt, scl_vrt, footprint in opened:
+                        for scene, _visual, _scl, visual_vrt, scl_vrt, footprint, fb in opened:
+                            # Cheap bbox rejection before the shapely test:
+                            # most scenes miss most blocks of the country grid.
+                            if fb[2] < block_bounds[0] or fb[0] > block_bounds[2] or fb[3] < block_bounds[1] or fb[1] > block_bounds[3]:
+                                continue
                             if not footprint.intersects(block_geom):
                                 continue
                             remaining = inside & (alpha == 0)
@@ -234,7 +238,7 @@ def build(args: argparse.Namespace) -> dict:
                             CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,7,8,9,10,11 excluded",
                         )
     finally:
-        for _scene, visual, scl, visual_vrt, scl_vrt, _footprint in opened:
+        for _scene, visual, scl, visual_vrt, scl_vrt, _footprint, _fb in opened:
             visual_vrt.close()
             scl_vrt.close()
             visual.close()
@@ -249,14 +253,19 @@ def build(args: argparse.Namespace) -> dict:
             f"{args.minimum_clear_coverage:.2f}%; refusing package"
         )
 
+    # JPEG quality 88 keeps the zoom-13 pack inside the 1 GiB package limit
+    # where PNG at this resolution would exceed it several times over;
+    # explicit zoom bounds pin the full 5-13 pyramid. Average resampling is
+    # the correct area sampling for zoom-out overviews: cubic/linear double
+    # smoothing was part of the zoom-out blur reported in the field.
     subprocess.run([
-        "gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
-        "-co", "RESAMPLING=CUBIC", str(mosaic), str(mbtiles),
+        "gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=JPEG",
+        "-co", "QUALITY=88", "-co", f"MINZOOM={MIN_TILE_ZOOM}",
+        "-co", f"MAXZOOM={MAX_TILE_ZOOM}",
+        "-co", "RESAMPLING=AVERAGE", str(mosaic), str(mbtiles),
     ], check=True)
-    # Raster MBTiles starts at its native-resolution zoom. Build power-of-two
-    # overviews explicitly so PMTiles contains the complete 5-12 zoom pyramid.
     subprocess.run([
-        "gdaladdo", "-r", "cubic", str(mbtiles),
+        "gdaladdo", "-r", "average", str(mbtiles),
         *(str(factor) for factor in OVERVIEW_FACTORS),
     ], check=True)
     subprocess.run(["pmtiles", "convert", str(mbtiles), str(pmtiles)], check=True)
@@ -288,7 +297,7 @@ def build(args: argparse.Namespace) -> dict:
         "assets": [{
             "file": "oman-satellite.pmtiles", "role": "raster",
             "sourceId": "sentinel-2-l2a", "sha256": sha256(pmtiles),
-            "encoding": "PNG", "tileType": tile_info["tileType"],
+            "encoding": "JPEG", "tileType": tile_info["tileType"],
         }],
         "dataQuality": {
             "nativeResolutionMetres": 10,

@@ -15,14 +15,14 @@ class ClarityTest(unittest.TestCase):
     def test_landmarks_stronger_over_imagery(self):
         self.assertIn("offline-vector-outlines-", KT)
         self.assertIn("if (onImagery) 0.72", KT)
-        self.assertIn("if (onImagery) 3.4 else 2.2", KT)
+        self.assertIn("if (onImagery) 4.2 else 2.8", KT)
         self.assertIn("maxOf(label.optDouble(\"haloWidth\", 1.25), 2.0)", KT)
-        self.assertIn('"raster-contrast", 0.0', KT)
+        self.assertIn('"raster-contrast", 0.04', KT)
         self.assertIn('if (installed.layerType == "hybrid") -0.12 else -0.08', KT)
     def test_clearer_packs_triggered(self):
-        self.assertIn("RESOLUTION_METRES = 30", SAT); self.assertIn("MAX_TILE_ZOOM = 12", SAT)
-        self.assertIn("RESAMPLING=CUBIC", SAT)
-        self.assertIn('"classification": "building", "minZoom": 12', ROAD)
+        self.assertIn("RESOLUTION_METRES = 20", SAT); self.assertIn("MAX_TILE_ZOOM = 13", SAT)
+        self.assertIn("RESAMPLING=AVERAGE", SAT)
+        self.assertIn('"classification": "building", "minZoom": 10', ROAD)
     def test_version(self):
-        self.assertIn("versionCode = 19", GRADLE); self.assertIn('versionName = "1.18.0"', GRADLE)
+        self.assertIn("versionCode = 20", GRADLE); self.assertIn('versionName = "1.19.0"', GRADLE)
 if __name__ == "__main__": unittest.main()
