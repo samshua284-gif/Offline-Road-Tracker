@@ -250,12 +250,12 @@ def build(args: argparse.Namespace) -> dict:
 
     subprocess.run([
         "gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
-        "-co", "RESAMPLING=BILINEAR", str(mosaic), str(mbtiles),
+        "-co", "RESAMPLING=CUBIC", str(mosaic), str(mbtiles),
     ], check=True)
     # Raster MBTiles starts at its native-resolution zoom. Build power-of-two
     # overviews explicitly so PMTiles contains the complete 5-12 zoom pyramid.
     subprocess.run([
-        "gdaladdo", "-r", "average", str(mbtiles),
+        "gdaladdo", "-r", "cubic", str(mbtiles),
         *(str(factor) for factor in OVERVIEW_FACTORS),
     ], check=True)
     subprocess.run(["pmtiles", "convert", str(mbtiles), str(pmtiles)], check=True)

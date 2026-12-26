@@ -26,7 +26,7 @@ The terrain package clips Copernicus DEM GLO-30 to Oman, encodes it as Terrarium
 
 ### Satellite and Hybrid
 
-Satellite is a cloud-screened Sentinel-2 true-colour mosaic clipped to Oman at 30 m processing resolution to zoom 12 (native visible-band sampling is 10 m; no finer detail is claimed). Hybrid composes that raster beneath the full road vector package (roads, places, buildings, landmarks and their labels).
+Satellite is a cloud-screened Sentinel-2 true-colour mosaic clipped to Oman at 30 m processing resolution to zoom 12 (native visible-band sampling is 10 m; no finer detail is claimed). Hybrid composes that raster beneath the full road vector package (roads, places, buildings, landmarks and their labels). In the app, the installed road package's places, buildings and landmarks are also drawn above satellite, hybrid and terrain with stronger outlines, points and label halos, so landmarks stay clear over imagery even with an older hybrid package; all four layers work offline.
 
 ## Four distinct map types
 

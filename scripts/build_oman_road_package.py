@@ -16,7 +16,7 @@ ATTRIBUTION = "© OpenStreetMap contributors"
 EXPECTED_COLLECTIONS = {
     "hotosm_omn_buildings": {"layer": "buildings", "file": "oman-buildings.pmtiles",
         "sourceId": "hot-osm-oman-buildings", "labelId": "building-names",
-        "classification": "building", "minZoom": 13, "textSize": 10, "priority": 50, "symbolSpacing": 220},
+        "classification": "building", "minZoom": 12, "textSize": 11, "priority": 50, "symbolSpacing": 220},
     "hotosm_omn_populated_places": {"layer": "populated_places", "file": "oman-populated-places.pmtiles",
         "sourceId": "hot-osm-oman-populated-places", "labelId": "place-names",
         "classification": "place", "minZoom": 5, "textSize": 13, "priority": 5, "symbolSpacing": 180},
@@ -49,7 +49,7 @@ EXPECTED_COLLECTIONS = {
         "classification": "amenity", "minZoom": 12, "textSize": 10, "priority": 44, "symbolSpacing": 240},
     "hotosm_omn_points_of_interest": {"layer": "points_of_interest", "file": "oman-points-of-interest.pmtiles",
         "sourceId": "hot-osm-oman-points-of-interest", "labelId": "poi-names",
-        "classification": "amenity", "minZoom": 11, "textSize": 11, "priority": 40, "symbolSpacing": 240},
+        "classification": "amenity", "minZoom": 10, "textSize": 11, "priority": 40, "symbolSpacing": 240},
 }
 MAX_VECTOR_ASSET = 64 * 1024 * 1024
 MAX_GLYPH_FILE = 16 * 1024 * 1024
@@ -155,7 +155,7 @@ def make_manifest(collections: dict[str, dict[str, Any]],
             "rotationAlignment": "map", "maxAngle": 35,
             "symbolSpacing": expected["symbolSpacing"], "textPadding": 2,
             "textColor": "#28536B" if collection_id == "hotosm_omn_waterways" else "#3D3A35",
-            "haloColor": "#FFFFFF", "haloWidth": 1.3
+            "haloColor": "#FFFFFF", "haloWidth": 1.6
         }
         if collection_id in {"hotosm_omn_waterways", "hotosm_omn_roads", "hotosm_omn_railways"}:
             label_layers = [

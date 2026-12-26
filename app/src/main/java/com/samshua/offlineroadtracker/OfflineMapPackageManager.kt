@@ -476,7 +476,7 @@ internal class OfflineMapPackageManager(context: Context) {
         buildOfflineStyleJsonLocked(packageId)
     }
 
-    private fun buildOfflineStyleJsonLocked(packageId: String): String? {
+    private fun buildOfflineStyleJsonLocked(packageId: String, overImagery: Boolean = false): String? {
         if (!packageId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) return null
         val directory = File(root, packageId).canonicalFile
         if (!directory.isDirectory || !directory.path.startsWith(root.canonicalPath + File.separator)) return null
@@ -534,13 +534,15 @@ internal class OfflineMapPackageManager(context: Context) {
                             .put("paint", JSONObject().put("raster-opacity", 1.0)
                             .put("raster-resampling", "linear")
                             .put("raster-fade-duration", 0)
-                            .put("raster-contrast", 0.06)
-                            .put("raster-saturation", 0.10)
-                            .put("raster-brightness-min", 0.02))
+                            .put("raster-contrast", 0.14)
+                            .put("raster-saturation", 0.18)
+                            .put("raster-brightness-min", 0.03)
+                            .put("raster-brightness-max", 0.99))
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
                         val sourceLayer = asset.getString("sourceLayer")
+                        val onImagery = overImagery || installed.layerType in setOf("satellite", "hybrid", "terrain")
                         if (isWaterwayLayer) {
                             // The verified HOT waterways MVT contains Point, LineString,
                             // and Polygon features. Render each native geometry explicitly.
@@ -613,7 +615,7 @@ internal class OfflineMapPackageManager(context: Context) {
                             // geometry (polygon fill, line, point) with a colour
                             // per layer kind, appearing at its useful zoom.
                             val (fillColor, lineColor, pointColor, minZoom) = when (sourceLayer) {
-                                "buildings" -> listOf("#D9C6AC", "#B49B78", "#B49B78", 11.0)
+                                "buildings" -> listOf("#E8D3AC", "#8A6A42", "#8A6A42", 10.0)
                                 "populated_places" -> listOf("#F3E2C7", "#D9B98A", "#8A5A2B", 5.0)
                                 "airports" -> listOf("#D7DEE8", "#7E93AD", "#33506E", 7.0)
                                 "sea_ports" -> listOf("#CFE6F2", "#5E93B5", "#1F5E82", 7.0)
@@ -622,7 +624,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                 "health_facilities" -> listOf("#F8DCDC", "#C45555", "#A52A2A", 11.0)
                                 "education_facilities" -> listOf("#DCE9F8", "#5B84B8", "#2F5E8F", 11.0)
                                 "financial_services" -> listOf("#DDF0DD", "#5E9A5E", "#2E6B2E", 12.0)
-                                "points_of_interest" -> listOf("#FBE8CF", "#D18B36", "#9A5A14", 11.0)
+                                "points_of_interest" -> listOf("#FBE8CF", "#B96F1E", "#7A4308", 10.0)
                                 else -> listOf("#EFE6D8", "#D18B36", "#9A5A14", 8.0)
                             }
                             layers.put(
@@ -633,11 +635,21 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put(JSONArray().put("geometry-type")).put("Polygon"))
                                     .put("paint", JSONObject()
                                         .put("fill-color", fillColor)
-                                        .put("fill-opacity", if (sourceLayer == "buildings") 0.9 else 0.55)
+                                        .put("fill-opacity", if (onImagery) 0.95 else if (sourceLayer == "buildings") 0.9 else 0.55)
                                         .put("fill-outline-color", lineColor))
                             )
+                            layers.put(
+                                JSONObject().put("id", "offline-vector-outlines-$assetIndex")
+                                    .put("type", "line").put("source", sourceId)
+                                    .put("source-layer", sourceLayer).put("minzoom", minZoom)
+                                    .put("filter", JSONArray().put("==")
+                                        .put(JSONArray().put("geometry-type")).put("Polygon"))
+                                    .put("paint", JSONObject().put("line-color", lineColor)
+                                        .put("line-width", if (onImagery) 1.6 else 1.0)
+                                        .put("line-opacity", 0.95))
+                            )
                             val linePaint = JSONObject().put("line-color", lineColor)
-                                .put("line-width", if (sourceLayer == "railways") 1.8 else 1.4)
+                                .put("line-width", if (sourceLayer == "railways") 1.8 else if (onImagery) 1.8 else 1.4)
                                 .put("line-opacity", 0.95)
                             if (sourceLayer == "railways") {
                                 linePaint.put("line-dasharray", JSONArray().put(3).put(2))
@@ -660,11 +672,11 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("paint", JSONObject()
                                             .put("circle-radius", JSONArray().put("interpolate")
                                                 .put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
-                                                .put(minZoom).put(2.2).put(16.0).put(4.5))
+                                                .put(minZoom).put(if (onImagery) 3.4 else 2.2).put(16.0).put(if (onImagery) 6.0 else 4.5))
                                             .put("circle-color", pointColor)
                                             .put("circle-stroke-color", "#FFFFFF")
-                                            .put("circle-stroke-width", 1.0)
-                                            .put("circle-opacity", 0.95))
+                                            .put("circle-stroke-width", if (onImagery) 1.6 else 1.0)
+                                            .put("circle-opacity", 0.98))
                                 )
                             }
                         }
@@ -724,7 +736,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("paint", JSONObject()
                                         .put("text-color", label.optString("textColor", "#34312B"))
                                         .put("text-halo-color", label.optString("haloColor", "#FFFFFF"))
-                                        .put("text-halo-width", label.optDouble("haloWidth", 1.25)))
+                                        .put("text-halo-width", if (onImagery) maxOf(label.optDouble("haloWidth", 1.25), 2.0) else label.optDouble("haloWidth", 1.25)))
                                 label.optString("geometryType").takeIf { it.isNotBlank() }?.let { geometryType ->
                                     labelLayer.put("filter", JSONArray().put("==")
                                         .put(JSONArray().put("geometry-type")).put(geometryType))
@@ -773,28 +785,36 @@ internal class OfflineMapPackageManager(context: Context) {
             // remained and the map looked incomplete. Draw the installed
             // road package (roads, buildings, landmarks and their labels,
             // overzoomed to 24) above the relief/imagery, fully offline.
-            if (installed.layerType == "terrain" || installed.layerType == "satellite") {
+            if (installed.layerType in setOf("terrain", "satellite", "hybrid")) {
                 runCatching {
                     val roadPackage = listInstalledLocked()
                         .filter { it.layerType == "road" && it.packageId != packageId }
                         .sortedBy { if (it.region == installed.region) 0 else 1 }
                         .firstOrNull()
                     val roadStyle = roadPackage?.let {
-                        buildOfflineStyleJsonLocked(it.packageId)
+                        buildOfflineStyleJsonLocked(it.packageId, overImagery = true)
                     }?.let { JSONObject(it) }
                     if (roadStyle != null) {
                         val roadSources = roadStyle.getJSONObject("sources")
                         val roadSourceKeys = roadSources.keys()
                         while (roadSourceKeys.hasNext()) {
                             val key = roadSourceKeys.next()
-                            if (!sources.has(key)) sources.put(key, roadSources.getJSONObject(key))
+                            sources.put("overlay-$key", roadSources.getJSONObject(key))
                         }
                         val roadLayers = roadStyle.getJSONArray("layers")
                         for (index in 0 until roadLayers.length()) {
                             val layer = roadLayers.getJSONObject(index)
-                            if (layer.optString("type") != "background") {
-                                renderedLayers.put(layer)
+                            if (layer.optString("type") == "background") continue
+                            // Hybrid already carries roads/waterways; overlay
+                            // only places, buildings and landmarks so they
+                            // stay clear even with an older hybrid package.
+                            if (installed.layerType == "hybrid" &&
+                                layer.optString("source-layer") in setOf("roads", "waterways")) continue
+                            layer.put("id", "overlay-" + layer.optString("id"))
+                            if (layer.has("source")) {
+                                layer.put("source", "overlay-" + layer.optString("source"))
                             }
+                            renderedLayers.put(layer)
                         }
                         if (!style.has("glyphs") && roadStyle.has("glyphs")) {
                             style.put("glyphs", roadStyle.getString("glyphs"))

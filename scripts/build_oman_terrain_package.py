@@ -204,6 +204,7 @@ def build(args: argparse.Namespace) -> dict:
     pmtiles = work / "oman-terrain.pmtiles"
     cog_paths = [str(work / "dem-cogs" / tile["file"]) for tile in dem_tiles]
     run(["gdalbuildvrt", "-resolution", "highest", str(vrt), *cog_paths])
+    # Bilinear resampling preserves DEM elevation values (35 m, zoom 12 pack).
     run(["gdalwarp", "-overwrite", "-cutline", str(boundary_path), "-crop_to_cutline",
          "-dstalpha", "-t_srs", "EPSG:3857", "-tr", "35", "35", "-r", "bilinear",
          "-multi", "-wo", "NUM_THREADS=2", "-co", "COMPRESS=DEFLATE",
