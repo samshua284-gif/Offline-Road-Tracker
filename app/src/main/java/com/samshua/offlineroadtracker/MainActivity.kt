@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -748,7 +749,7 @@ private fun RoadTrackerApp(
         }
     }
 
-    fun searchMapLocation() {
+    fun searchMapLocation(autoSelectSingle: Boolean = true) {
         val query = searchText.trim()
         offlineSearchResults = emptyList()
         if (query.isEmpty()) {
@@ -786,7 +787,8 @@ private fun RoadTrackerApp(
                 offlineSearchResults = matches
                 when (matches.size) {
                     0 -> searchStatus = "لا توجد نتيجة محلية لهذا الاسم. نزّل حزمة بيانات الأماكن أولاً أو جرّب اسماً آخر."
-                    1 -> selectOfflinePlace(matches.first())
+                    1 -> if (autoSelectSingle) selectOfflinePlace(matches.first())
+                         else searchStatus = "عُثر على نتيجة محلية واحدة؛ اضغطها للانتقال إليها."
                     else -> searchStatus = "عُثر على ${matches.size} نتائج محلية؛ اختر المكان الصحيح من القائمة."
                 }
             }
@@ -929,6 +931,33 @@ private fun RoadTrackerApp(
         }
     }
 
+    fun hideSearch() {
+        showSearch = false
+        offlineSearchResults = emptyList()
+        searchStatus = ""
+    }
+    // Back closes the open panel/search first; it exits the app only at
+    // the root map with nothing open.
+    BackHandler(enabled = showSearch || showLayers || showSettings ||
+        showAccuracySettings || showSavedPlaces || selectedMapCoordinate != null) {
+        when {
+            showSearch -> hideSearch()
+            showLayers -> showLayers = false
+            showAccuracySettings -> showAccuracySettings = false
+            showSavedPlaces -> showSavedPlaces = false
+            showSettings -> showSettings = false
+            else -> selectedMapCoordinate = null
+        }
+    }
+    // Live results while typing, so the exact label appears as soon as
+    // its name is typed, without waiting for the keyboard search key.
+    LaunchedEffect(searchText, showSearch) {
+        if (showSearch && searchText.trim().length >= 2) {
+            delay(350)
+            searchMapLocation(autoSelectSingle = false)
+        }
+    }
+
     MaterialTheme {
         Scaffold { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
@@ -953,6 +982,11 @@ private fun RoadTrackerApp(
                             keyboardActions = KeyboardActions(
                                 onSearch = { searchMapLocation() },
                                 onDone = { searchMapLocation() }),
+                            leadingIcon = {
+                                IconButton(onClick = { hideSearch() }) {
+                                    Icon(Icons.Default.Close, contentDescription = "إخفاء البحث")
+                                }
+                            },
                             trailingIcon = {
                                 IconButton(onClick = { searchMapLocation() }) {
                                     Icon(Icons.Default.Search, contentDescription = "بحث عن مكان أو إحداثيات")
@@ -1038,7 +1072,7 @@ private fun RoadTrackerApp(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             FilledTonalButton(
-                                onClick = { if (showSearch && searchText.isNotBlank()) searchMapLocation() else showSearch = !showSearch },
+                                onClick = { if (showSearch) hideSearch() else showSearch = true },
                                 modifier = Modifier.size(52.dp),
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(0.dp),
@@ -1072,7 +1106,7 @@ private fun RoadTrackerApp(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 8.dp))
                     }
-                    if (offlineSearchResults.size > 1) {
+                    if (offlineSearchResults.isNotEmpty()) {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(

@@ -91,3 +91,24 @@ class TerrainReliefZoomOut115Test(unittest.TestCase):
         script = (ROOT / "scripts/build_oman_terrain_package.py").read_text(encoding="utf-8")
         self.assertIn('"MINZOOM=0"', script)
         self.assertIn('"MAXZOOM=12"', script)
+
+
+class SearchExactHideBack115Test(unittest.TestCase):
+    def test_exact_phrase_first_always(self):
+        db = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker"
+              / "OfflinePlaceSearchDatabase.kt").read_text(encoding="utf-8")
+        self.assertIn("Exact normalized phrase first, always", db)
+        self.assertLess(db.index("Exact normalized phrase first"),
+                        db.index("places_fts MATCH"))
+        self.assertIn("matchedPlaces.none { it.first == cursor.getLong(9) }", db)
+
+    def test_hide_search_and_back_closes_panels_first(self):
+        main = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker"
+                / "MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn("fun hideSearch()", main)
+        self.assertIn("BackHandler(enabled = showSearch", main)
+        self.assertIn("showSearch -> hideSearch()", main)
+        self.assertIn('contentDescription = "إخفاء البحث"', main)
+        self.assertIn("if (showSearch) hideSearch() else showSearch = true", main)
+        self.assertIn("LaunchedEffect(searchText, showSearch)", main)
+        self.assertIn("searchMapLocation(autoSelectSingle = false)", main)

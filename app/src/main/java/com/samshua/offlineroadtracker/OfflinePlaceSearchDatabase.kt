@@ -219,6 +219,33 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         }
         val db = readableDatabase
         val matchedPlaces = mutableListOf<Pair<Long, OfflinePlaceResult>>()
+        // Exact normalized phrase first, always: a label that exists on
+        // the map must appear in results ahead of loose full-text matches
+        // (field report: the exact name was missing while other places
+        // showed). Full-text matches follow, de-duplicated by id.
+        db.rawQuery(
+            """SELECT p.name, p.latitude, p.longitude, p.category, p.country_code,
+                      p.name_ar, p.name_source, p.source_id, p.alternate_names, p.id, p.name_language
+               FROM places p
+               WHERE p.normalized_name LIKE '%' || ? || '%'
+               ORDER BY CASE WHEN p.normalized_name LIKE ? || '%' THEN 0 ELSE 1 END,
+                        length(p.name), p.name
+               LIMIT ?""".trimIndent(),
+            arrayOf(normalized, normalized, limit.coerceIn(1, 50).toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val lat = cursor.getDouble(1); val lon = cursor.getDouble(2)
+                if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                    matchedPlaces.add(cursor.getLong(9) to OfflinePlaceResult(
+                        cursor.getString(0), lat, lon,
+                        cursor.getString(3) ?: "", cursor.getString(4) ?: "",
+                        cursor.getString(5)?.takeIf { it.isNotBlank() },
+                        cursor.getString(6) ?: "", cursor.getString(7) ?: "",
+                        cursor.getString(8) ?: "",
+                        nameLanguage = cursor.getString(10) ?: ""))
+                }
+            }
+        }
         db.rawQuery(
             """SELECT p.name, p.latitude, p.longitude, p.category, p.country_code,
                       p.name_ar, p.name_source, p.source_id, p.alternate_names, p.id, p.name_language
@@ -233,7 +260,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 val lat = cursor.getDouble(1)
                 val lon = cursor.getDouble(2)
                 if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
-                    matchedPlaces.add(
+                    if (matchedPlaces.none { it.first == cursor.getLong(9) }) matchedPlaces.add(
                         cursor.getLong(9) to OfflinePlaceResult(
                             cursor.getString(0), lat, lon,
                             cursor.getString(3) ?: "", cursor.getString(4) ?: "",
@@ -280,8 +307,9 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 }
             }
         }
-        val alternateNamesByPlace = readAlternateNameRecords(db, matchedPlaces.map { it.first })
-        return matchedPlaces.map { (placeId, place) ->
+        val capped = matchedPlaces.take(limit.coerceIn(1, 50))
+        val alternateNamesByPlace = readAlternateNameRecords(db, capped.map { it.first })
+        return capped.map { (placeId, place) ->
             place.copy(alternateNameRecords = alternateNamesByPlace[placeId].orEmpty())
         }
     }
