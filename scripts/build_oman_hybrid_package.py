@@ -89,9 +89,13 @@ def hybrid_version(road_version,sat_version):
     # Carry the road pack revision (4th dotted part) so a hybrid rebuilt with
     # the landmarks road pack outranks the previous hybrid of the same date.
     base=max(str(road_version),str(sat_version))
-    parts=str(road_version).split(".")
-    if len(parts)>3 and parts[3].isdigit() and len(base.split("."))==3:
-        return base+"."+parts[3]
+    # Carry the highest revision (4th dotted part) from either source pack
+    # (road landmarks revision, satellite highlight-rolloff revision) so a
+    # rebuilt hybrid always outranks the previous hybrid of the same date.
+    revisions=[int(v.split(".")[3]) for v in (str(road_version),str(sat_version))
+               if len(v.split("."))>3 and v.split(".")[3].isdigit()]
+    if revisions:
+        return ".".join(base.split(".")[:3])+"."+str(max(revisions))
     return base
 
 def build(road_path,sat_path,out_path):

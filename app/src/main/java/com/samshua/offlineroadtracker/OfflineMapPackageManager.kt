@@ -573,10 +573,10 @@ internal class OfflineMapPackageManager(context: Context) {
                                 // turned desert rock fiery like a volcano.
                                 // Hybrid stays slightly more muted under
                                 // its vector geometry.
-                                .put("raster-contrast", 0.08)
-                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.08 else -0.04)
+                                .put("raster-contrast", -0.04)
+                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.14 else -0.10)
                                 .put("raster-brightness-min", 0.0)
-                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.88 else 0.86))
+                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.74 else 0.76))
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
@@ -674,7 +674,19 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put(JSONArray().put("geometry-type")).put("Polygon"))
                                     .put("paint", JSONObject()
                                         .put("fill-color", fillColor)
-                                        .put("fill-opacity", if (reliefBase) 0.12 else if (onImagery) 0.72 else if (sourceLayer == "buildings") 0.82 else 0.38)
+                                        .put("fill-opacity", when {
+                                            // City/place boundary polygons must never
+                                            // paint pale white squares over imagery or
+                                            // relief (field screenshot): near-transparent
+                                            // fill, outline and labels carry the place.
+                                            sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08
+                                            reliefBase && sourceLayer == "buildings" -> 0.20
+                                            reliefBase -> 0.08
+                                            onImagery && sourceLayer == "buildings" -> 0.55
+                                            onImagery -> 0.28
+                                            sourceLayer == "buildings" -> 0.82
+                                            else -> 0.38
+                                        })
                                         .put("fill-outline-color", lineColor))
                             )
                             layers.put(

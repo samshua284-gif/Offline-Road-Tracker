@@ -1,4 +1,4 @@
-"""1.20.0: dedicated anti-blur step, landmarks clear zoom in/out, four layers."""
+"""1.21.0: dedicated anti-blur step, landmarks clear zoom in/out, four layers."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KT = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text(encoding="utf-8")
@@ -51,6 +51,6 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn("arabicAlternate", DB)
         self.assertIn("alternate_names FROM places", DB)
     def test_version(self):
-        self.assertIn("versionCode = 21", GRADLE)
-        self.assertIn('versionName = "1.20.0"', GRADLE)
+        self.assertIn("versionCode = 23", GRADLE)
+        self.assertIn('versionName = "1.22.0"', GRADLE)
 if __name__ == "__main__": unittest.main()

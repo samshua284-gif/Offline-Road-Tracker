@@ -36,8 +36,8 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn('.put("minzoom", 0.0).put("maxzoom", 24.0)', MANAGER_KT)
 
     def test_version_and_engine(self):
-        self.assertIn("versionCode = 22", GRADLE)
-        self.assertIn('versionName = "1.21.0"', GRADLE)
+        self.assertIn("versionCode = 23", GRADLE)
+        self.assertIn('versionName = "1.22.0"', GRADLE)
         self.assertIn("org.maplibre.gl:android-sdk:13.8.1", GRADLE)
 
     def test_relief_visible_when_zoomed_out(self):
@@ -85,7 +85,7 @@ class TerrainReliefZoomOut115Test(unittest.TestCase):
     def test_overlay_fills_do_not_cover_relief(self):
         self.assertIn("reliefBase: Boolean = false", MANAGER_KT)
         self.assertIn('reliefBase = installed.layerType == "terrain"', MANAGER_KT)
-        self.assertIn("if (reliefBase) 0.12", MANAGER_KT)
+        self.assertIn("reliefBase -> 0.08", MANAGER_KT)
 
     def test_terrain_pack_tiles_from_zoom_zero(self):
         script = (ROOT / "scripts/build_oman_terrain_package.py").read_text(encoding="utf-8")
@@ -129,7 +129,7 @@ class TerrainZoomOut117Test(unittest.TestCase):
         script=(ROOT/"scripts/build_oman_terrain_package.py").read_text(encoding="utf-8")
         self.assertIn('"RESAMPLING=nearest"', script)
         self.assertIn('"MINZOOM=0"', script)
-        self.assertIn('if (reliefBase) 0.12', MANAGER_KT)
+        self.assertIn('reliefBase -> 0.08', MANAGER_KT)
 
 
 class NamesOnMap117Test(unittest.TestCase):

@@ -1,4 +1,4 @@
-# Clearer satellite pack (20 m, zoom 13, JPEG) for merged download (1.19.0).
+# Clearer satellite pack (20 m, zoom 13, JPEG) for merged download (1.22.0: highlight rolloff).
 #!/usr/bin/env python3
 """Build a cloud-screened, Oman-clipped Sentinel-2 true-colour raster PMTiles package.
 
@@ -229,7 +229,12 @@ def build(args: argparse.Namespace) -> dict:
                             valid &= np.all(values > 0, axis=0)
                             if not valid.any():
                                 continue
-                            rgb[:, valid] = values[:, valid]
+                            # Highlight rolloff: Sentinel-2 visual desert is
+                            # blown white in the field; compress only the top
+                            # of the range (255->191, 200->177, 128->120) so
+                            # sand/rock detail survives, shadows untouched.
+                            tone = values[:, valid].astype(np.float32)
+                            rgb[:, valid] = np.clip(tone * (1.0 - 0.25 * (tone / 255.0) ** 2), 0, 255).astype(np.uint8)
                             alpha[valid] = 255
                         clear_pixels += int((alpha > 0).sum())
                         write_rgba_block(dst, rgb, alpha, window)
@@ -277,7 +282,7 @@ def build(args: argparse.Namespace) -> dict:
     manifest = {
         "packageSchemaVersion": 1,
         "packageId": "oman-satellite-sentinel2",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d"),
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".1",  # revision: highlight-rolloff pack, merged download must update bright packs
         "dataUpdatedAt": latest or dt.datetime.now(dt.timezone.utc).isoformat(),
         "region": "OM", "layerType": "satellite",
         "sources": [{
