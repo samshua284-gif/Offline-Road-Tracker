@@ -515,7 +515,15 @@ internal class OfflineMapPackageManager(context: Context) {
                 // nothing, and geometry, landmarks and labels all vanish on
                 // zoom. With it, MapLibre overzooms the deepest tiles.
                 pmtilesZoomRange(file)?.let { (tileMinZoom, tileMaxZoom) ->
-                    source.put("minzoom", tileMinZoom).put("maxzoom", tileMaxZoom)
+                    // DEM relief must render at every camera zoom: an
+                    // installed terrain pack whose tiles start above the
+                    // camera zoom left a flat background on zoom-out
+                    // (field video). Declaring minzoom 0 for raster-dem
+                    // keeps color-relief/hillshade requesting relief at
+                    // low zooms instead of switching off below the pack
+                    // minimum; maxzoom still overzooms the deepest tile.
+                    source.put("minzoom", if (role == "raster-dem") 0 else tileMinZoom)
+                        .put("maxzoom", tileMaxZoom)
                 }
                 // DEM tiles are really 256px. Declaring 512 (1.3.0) made
                 // MapLibre cover the camera with a DEM tile one zoom level
@@ -651,7 +659,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put(JSONArray().put("geometry-type")).put("Polygon"))
                                     .put("paint", JSONObject()
                                         .put("fill-color", fillColor)
-                                        .put("fill-opacity", if (reliefBase) 0.22 else if (onImagery) 0.72 else if (sourceLayer == "buildings") 0.82 else 0.38)
+                                        .put("fill-opacity", if (reliefBase) 0.12 else if (onImagery) 0.72 else if (sourceLayer == "buildings") 0.82 else 0.38)
                                         .put("fill-outline-color", lineColor))
                             )
                             layers.put(
@@ -798,9 +806,9 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put(JSONArray().put("elevation"))
                                         .put(-10.0).put("#EDE3C8")
                                         .put(0.0).put("#E7D9B8")
-                                        .put(100.0).put("#DEC79E")
-                                        .put(300.0).put("#D2B183")
-                                        .put(600.0).put("#BE9868")
+                                        .put(100.0).put("#D8B985")
+                                        .put(300.0).put("#C49A63")
+                                        .put(600.0).put("#A87E4C")
                                         .put(1000.0).put("#A67E55")
                                         .put(1500.0).put("#8C6842")
                                         .put(2500.0).put("#70502F")
@@ -808,7 +816,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("color-relief-opacity", JSONArray()
                                         .put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(0.0).put(0.92).put(10.0).put(0.9)
+                                        .put(0.0).put(1.0).put(10.0).put(0.97)
                                         .put(13.0).put(0.84).put(16.0).put(0.78)))
                         )
                         layers.put(
@@ -816,8 +824,8 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("source", sourceId)
                                 .put("minzoom", 0.0).put("maxzoom", 24.0)
                                 .put("paint", hillshadePaint(listOf(
-                                    0.0 to 0.65, 5.0 to 0.62, 9.0 to 0.55,
-                                    12.0 to 0.45, 15.0 to 0.36, 24.0 to 0.32)))
+                                    0.0 to 1.15, 5.0 to 1.05, 9.0 to 0.85,
+                                    12.0 to 0.55, 15.0 to 0.40, 24.0 to 0.34)))
                         )
                     }
                 }
