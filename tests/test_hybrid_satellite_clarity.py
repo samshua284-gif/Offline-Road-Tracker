@@ -17,7 +17,7 @@ class ClarityTest(unittest.TestCase):
         self.assertIn("if (onImagery) 0.95", KT)
         self.assertIn("if (onImagery) 3.4 else 2.2", KT)
         self.assertIn("maxOf(label.optDouble(\"haloWidth\", 1.25), 2.0)", KT)
-        self.assertIn('if (installed.layerType == "hybrid") 0.05 else 0.14', KT)
+        self.assertIn('if (installed.layerType == "hybrid") 0.10 else 0.20', KT)
     def test_clearer_packs_triggered(self):
         self.assertIn("RESOLUTION_METRES = 30", SAT); self.assertIn("MAX_TILE_ZOOM = 12", SAT)
         self.assertIn("RESAMPLING=CUBIC", SAT)

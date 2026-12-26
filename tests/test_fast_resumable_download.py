@@ -36,6 +36,10 @@ class FastDownloadTest(unittest.TestCase):
         db = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDatabase.kt").read_text(encoding="utf-8")
         self.assertIn("keptByName", db)
         self.assertNotIn('family + "|" + nameKey', db)
+    def test_satellite_buildings_landmarks_visible(self):
+        kt = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text(encoding="utf-8")
+        self.assertIn('"buildings", "points_of_interest", "populated_places"', kt)
+        self.assertIn('"#E8D3AC", "#8A6A42", "#8A6A42", 9.0', kt)
     def test_segment_bounds_cover_file_exactly(self):
         for total in (375_255_975, 8 * 1024 * 1024, 100_000_001):
             n = 6; size = total // n

@@ -538,8 +538,8 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("raster-opacity", if (installed.layerType == "hybrid") 0.88 else 1.0)
                                 .put("raster-resampling", "linear")
                                 .put("raster-fade-duration", 0)
-                                .put("raster-contrast", if (installed.layerType == "hybrid") 0.05 else 0.14)
-                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.08 else 0.18)
+                                .put("raster-contrast", if (installed.layerType == "hybrid") 0.10 else 0.20)
+                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.02 else 0.24)
                                 .put("raster-brightness-min", 0.03)
                                 .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.94 else 0.99))
                     )
@@ -619,16 +619,16 @@ internal class OfflineMapPackageManager(context: Context) {
                             // geometry (polygon fill, line, point) with a colour
                             // per layer kind, appearing at its useful zoom.
                             val (fillColor, lineColor, pointColor, minZoom) = when (sourceLayer) {
-                                "buildings" -> listOf("#E8D3AC", "#8A6A42", "#8A6A42", 10.0)
+                                "buildings" -> listOf("#E8D3AC", "#8A6A42", "#8A6A42", 9.0)
                                 "populated_places" -> listOf("#F3E2C7", "#D9B98A", "#8A5A2B", 5.0)
                                 "airports" -> listOf("#D7DEE8", "#7E93AD", "#33506E", 7.0)
                                 "sea_ports" -> listOf("#CFE6F2", "#5E93B5", "#1F5E82", 7.0)
                                 "railways" -> listOf("#E8E2D8", "#4A4A4A", "#4A4A4A", 8.0)
-                                "cultural_places" -> listOf("#EADCF2", "#9A6BB5", "#6B3E8A", 10.0)
-                                "health_facilities" -> listOf("#F8DCDC", "#C45555", "#A52A2A", 11.0)
-                                "education_facilities" -> listOf("#DCE9F8", "#5B84B8", "#2F5E8F", 11.0)
-                                "financial_services" -> listOf("#DDF0DD", "#5E9A5E", "#2E6B2E", 12.0)
-                                "points_of_interest" -> listOf("#FBE8CF", "#B96F1E", "#7A4308", 10.0)
+                                "cultural_places" -> listOf("#EADCF2", "#9A6BB5", "#6B3E8A", 9.0)
+                                "health_facilities" -> listOf("#F8DCDC", "#C45555", "#A52A2A", 10.0)
+                                "education_facilities" -> listOf("#DCE9F8", "#5B84B8", "#2F5E8F", 10.0)
+                                "financial_services" -> listOf("#DDF0DD", "#5E9A5E", "#2E6B2E", 11.0)
+                                "points_of_interest" -> listOf("#FBE8CF", "#B96F1E", "#7A4308", 9.0)
                                 else -> listOf("#EFE6D8", "#D18B36", "#9A5A14", 8.0)
                             }
                             layers.put(
@@ -818,9 +818,16 @@ internal class OfflineMapPackageManager(context: Context) {
                             val layer = roadLayers.getJSONObject(index)
                             if (layer.optString("type") == "background") continue
                             if (layer.optString("source-layer") in ownSourceLayers) continue
-                            // Satellite: labels only over pure imagery.
+                            // Satellite: pure imagery plus buildings,
+                            // landmarks and places geometry and all labels;
+                            // roads/waterways geometry stays hybrid-only.
                             if (installed.layerType == "satellite" &&
-                                layer.optString("type") != "symbol") continue
+                                layer.optString("type") != "symbol" &&
+                                layer.optString("source-layer") !in setOf(
+                                    "buildings", "points_of_interest", "populated_places",
+                                    "airports", "sea_ports", "cultural_places",
+                                    "health_facilities", "education_facilities",
+                                    "financial_services")) continue
                             layer.put("id", "overlay-" + layer.optString("id"))
                             if (layer.has("source")) {
                                 layer.put("source", "overlay-" + layer.optString("source"))

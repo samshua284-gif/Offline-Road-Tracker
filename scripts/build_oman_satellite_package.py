@@ -1,3 +1,4 @@
+# Rebuild clearer satellite pack (30 m, zoom 12) for merged download.
 #!/usr/bin/env python3
 """Build a cloud-screened, Oman-clipped Sentinel-2 true-colour raster PMTiles package.
 
