@@ -11,9 +11,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class NamesAllLayersTest(unittest.TestCase):
     def test_version_and_seed(self):
-        self.assertIn("versionCode = 19", GRADLE)
-        self.assertIn('versionName = "1.18.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.18.0")', MAIN)
+        self.assertIn("versionCode = 20", GRADLE)
+        self.assertIn('versionName = "1.19.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.19.0")', MAIN)
         self.assertIn("PLACES_SEED_VERSION = 121", MAIN)
     def test_sources_cover_wadi_shaab_mountain_road_street(self):
         for code in ('"WAD"', '"GRGE"', '"VAL"', '"MT"', '"RDGE"', '"PASS"'):
@@ -27,7 +27,7 @@ class NamesAllLayersTest(unittest.TestCase):
     def test_labels_on_all_layers(self):
         for fam in ("mountain:", "valley:", "relief:", "waterway:", "place:"):
             self.assertIn(fam, DB)
-        self.assertIn("listOf(5, 6, 7, 8, 9, 10, 11, 12)", MAIN)
+        self.assertIn("listOf(4, 5, 6, 7, 8, 9, 10, 11, 12)", MAIN)
     def test_satellite_pure_hybrid_geometry(self):
         self.assertIn('installed.layerType == "satellite"', KT)
         self.assertIn('layer.optString("type") != "symbol"', KT)

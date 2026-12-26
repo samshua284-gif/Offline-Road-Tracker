@@ -399,16 +399,16 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 keptByName.getOrPut(key) { mutableListOf() }.add(row.lat to row.lon)
             }
             val (minZoom, priority, textSize) = when {
-                row.category == "place:city" -> Triple(5, 1, 15.0)
+                row.category == "place:city" -> Triple(4, 1, 15.0)
                 row.category == "place:town" -> Triple(6, 2, 13.0)
-                row.category.startsWith("mountain:") -> Triple(7, 3, 11.5)
-                row.category.startsWith("valley:") -> Triple(8, 8, 11.0)
-                row.category == "place:village" -> Triple(8, 4, 12.0)
-                row.category.startsWith("waterway:") -> Triple(8, 9, 11.0)
-                row.category == "place:hamlet" -> Triple(10, 6, 11.0)
-                row.category == "place:isolated_dwelling" -> Triple(11, 7, 10.0)
-                row.category.startsWith("relief:") -> Triple(7, 10, 11.0)
-                else -> Triple(9, 11, 11.0)
+                row.category.startsWith("mountain:") -> Triple(6, 3, 11.5)
+                row.category.startsWith("valley:") -> Triple(7, 8, 11.0)
+                row.category == "place:village" -> Triple(7, 4, 12.0)
+                row.category.startsWith("waterway:") -> Triple(7, 9, 11.0)
+                row.category == "place:hamlet" -> Triple(9, 6, 11.0)
+                row.category == "place:isolated_dwelling" -> Triple(10, 7, 10.0)
+                row.category.startsWith("relief:") -> Triple(6, 10, 11.0)
+                else -> Triple(8, 11, 11.0)
             }
             val color = when (family) {
                 "waterway", "valley" -> "#1D5F7A"

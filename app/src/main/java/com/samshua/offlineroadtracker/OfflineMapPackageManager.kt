@@ -535,16 +535,21 @@ internal class OfflineMapPackageManager(context: Context) {
                         source.put("bounds", JSONArray(bounds))
                     }
                 }
-                // DEM tiles are really 256px. Declaring 512 (1.3.0) made
-                // MapLibre cover the camera with a DEM tile one zoom level
-                // coarser than the camera, so on zoom-out the relief slope
-                // was computed from an ever smoother tile and the terrain
-                // features faded away (field video, still in 1.14.0).
-                // Declaring the true 256 keeps the covering DEM zoom on
-                // the camera zoom; the declared source maxzoom still
-                // overzooms the deepest tile when zooming in past it.
-                if (role == "raster") source.put("tileSize", 256)
-                if (role == "raster-dem") source.put("tileSize", 256)
+                // Clarity at every zoom (1.19.0, field report: blur on
+                // zoom-out hides the real landmarks in all four layers).
+                // Raster and DEM tiles are really 256px; declaring half
+                // that size makes MapLibre cover the screen with tiles one
+                // zoom level deeper than the true-size declaration did, so
+                // imagery and relief are downscaled by the GPU instead of
+                // upscaled, and slope detail survives zooming out. Vector
+                // tiles default to a 512 declaration (camera-zoom tiles,
+                // heavily generalised when zoomed out, landmarks dropped);
+                // declaring 256 pulls one zoom level deeper of geometry
+                // and labels at the same camera zoom. The declared source
+                // maxzoom still caps requests at the pack's deepest tile.
+                if (role == "raster") source.put("tileSize", 128)
+                if (role == "raster-dem") source.put("tileSize", 128)
+                if (role == "vector") source.put("tileSize", 256)
                 if (role == "raster-dem") source.put("encoding", asset.getString("encoding"))
                 sources.put(sourceId, source)
 
@@ -649,16 +654,16 @@ internal class OfflineMapPackageManager(context: Context) {
                             // geometry (polygon fill, line, point) with a colour
                             // per layer kind, appearing at its useful zoom.
                             val (fillColor, lineColor, pointColor, minZoom) = when (sourceLayer) {
-                                "buildings" -> listOf("#D9C2A3", "#A98A68", "#8A6A42", 9.0)
+                                "buildings" -> listOf("#D9C2A3", "#A98A68", "#8A6A42", 8.0)
                                 "populated_places" -> listOf("#F3E2C7", "#D9B98A", "#8A5A2B", 5.0)
-                                "airports" -> listOf("#D7DEE8", "#7E93AD", "#33506E", 7.0)
-                                "sea_ports" -> listOf("#CFE6F2", "#5E93B5", "#1F5E82", 7.0)
-                                "railways" -> listOf("#E8E2D8", "#4A4A4A", "#4A4A4A", 8.0)
-                                "cultural_places" -> listOf("#EADCF2", "#9A6BB5", "#6B3E8A", 9.0)
-                                "health_facilities" -> listOf("#F8DCDC", "#C45555", "#A52A2A", 10.0)
-                                "education_facilities" -> listOf("#DCE9F8", "#5B84B8", "#2F5E8F", 10.0)
-                                "financial_services" -> listOf("#DDF0DD", "#5E9A5E", "#2E6B2E", 11.0)
-                                "points_of_interest" -> listOf("#FBE8CF", "#B96F1E", "#7A4308", 9.0)
+                                "airports" -> listOf("#D7DEE8", "#7E93AD", "#33506E", 6.0)
+                                "sea_ports" -> listOf("#CFE6F2", "#5E93B5", "#1F5E82", 6.0)
+                                "railways" -> listOf("#E8E2D8", "#4A4A4A", "#4A4A4A", 7.0)
+                                "cultural_places" -> listOf("#EADCF2", "#9A6BB5", "#6B3E8A", 8.0)
+                                "health_facilities" -> listOf("#F8DCDC", "#C45555", "#A52A2A", 9.0)
+                                "education_facilities" -> listOf("#DCE9F8", "#5B84B8", "#2F5E8F", 9.0)
+                                "financial_services" -> listOf("#DDF0DD", "#5E9A5E", "#2E6B2E", 10.0)
+                                "points_of_interest" -> listOf("#FBE8CF", "#B96F1E", "#7A4308", 8.0)
                                 else -> listOf("#EFE6D8", "#D18B36", "#9A5A14", 8.0)
                             }
                             layers.put(
@@ -679,7 +684,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("filter", JSONArray().put("==")
                                         .put(JSONArray().put("geometry-type")).put("Polygon"))
                                     .put("paint", JSONObject().put("line-color", lineColor)
-                                        .put("line-width", if (onImagery) 1.1 else 0.8)
+                                        .put("line-width", if (onImagery) 1.4 else 1.0)
                                         .put("line-opacity", 0.95))
                             )
                             val linePaint = JSONObject().put("line-color", lineColor)
@@ -706,7 +711,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("paint", JSONObject()
                                             .put("circle-radius", JSONArray().put("interpolate")
                                                 .put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
-                                                .put(minZoom).put(if (onImagery) 3.4 else 2.2).put(16.0).put(if (onImagery) 6.0 else 4.5))
+                                                .put(minZoom).put(if (onImagery) 4.2 else 2.8).put(16.0).put(if (onImagery) 6.5 else 5.0))
                                             .put("circle-color", pointColor)
                                             .put("circle-stroke-color", "#FFFFFF")
                                             .put("circle-stroke-width", if (onImagery) 1.6 else 1.0)
