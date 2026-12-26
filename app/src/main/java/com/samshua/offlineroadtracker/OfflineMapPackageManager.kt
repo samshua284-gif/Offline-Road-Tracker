@@ -538,7 +538,7 @@ internal class OfflineMapPackageManager(context: Context) {
                             // hybrid imagery is muted under its vector
                             // geometry so the two never look the same.
                             .put("paint", JSONObject()
-                                .put("raster-opacity", if (installed.layerType == "hybrid") 0.88 else 1.0)
+                                .put("raster-opacity", if (installed.layerType == "hybrid") 0.94 else 1.0)
                                 .put("raster-resampling", "linear")
                                 .put("raster-fade-duration", 0)
                                 // Natural colour: satellite imagery is shown
@@ -546,10 +546,10 @@ internal class OfflineMapPackageManager(context: Context) {
                                 // boost — that turned desert rock fiery like
                                 // a volcano); hybrid is only slightly muted
                                 // under its vector geometry.
-                                .put("raster-contrast", if (installed.layerType == "hybrid") -0.02 else 0.0)
-                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.12 else 0.0)
+                                .put("raster-contrast", 0.0)
+                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.05 else 0.0)
                                 .put("raster-brightness-min", 0.0)
-                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.96 else 1.0))
+                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.99 else 1.0))
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
@@ -565,9 +565,9 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("filter", JSONArray().put("==")
                                         .put(JSONArray().put("geometry-type")).put("Polygon"))
                                     .put("paint", JSONObject()
-                                        .put("fill-color", "#78B9D5")
-                                        .put("fill-opacity", 0.28)
-                                        .put("fill-outline-color", "#3188B8"))
+                                        .put("fill-color", "#A8C8D8")
+                                        .put("fill-opacity", 0.45)
+                                        .put("fill-outline-color", "#5E8CA8"))
                             )
                         }
                         if (isWaterwayLayer) {
@@ -576,7 +576,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("source", sourceId).put("source-layer", sourceLayer)
                                 .put("filter", JSONArray().put("==")
                                     .put(JSONArray().put("geometry-type")).put("LineString"))
-                                .put("paint", JSONObject().put("line-color", "#3188B8")
+                                .put("paint", JSONObject().put("line-color", "#5E8CA8")
                                     .put("line-width", 2.4).put("line-opacity", 0.95))
                             layers.put(lineLayer)
                         } else if (sourceLayer == "roads") {
@@ -627,7 +627,7 @@ internal class OfflineMapPackageManager(context: Context) {
                             // geometry (polygon fill, line, point) with a colour
                             // per layer kind, appearing at its useful zoom.
                             val (fillColor, lineColor, pointColor, minZoom) = when (sourceLayer) {
-                                "buildings" -> listOf("#E8D3AC", "#8A6A42", "#8A6A42", 9.0)
+                                "buildings" -> listOf("#D9C2A3", "#A98A68", "#8A6A42", 9.0)
                                 "populated_places" -> listOf("#F3E2C7", "#D9B98A", "#8A5A2B", 5.0)
                                 "airports" -> listOf("#D7DEE8", "#7E93AD", "#33506E", 7.0)
                                 "sea_ports" -> listOf("#CFE6F2", "#5E93B5", "#1F5E82", 7.0)
@@ -647,7 +647,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put(JSONArray().put("geometry-type")).put("Polygon"))
                                     .put("paint", JSONObject()
                                         .put("fill-color", fillColor)
-                                        .put("fill-opacity", if (reliefBase) 0.30 else if (onImagery) 0.95 else if (sourceLayer == "buildings") 0.9 else 0.55)
+                                        .put("fill-opacity", if (reliefBase) 0.22 else if (onImagery) 0.72 else if (sourceLayer == "buildings") 0.82 else 0.38)
                                         .put("fill-outline-color", lineColor))
                             )
                             layers.put(
@@ -657,7 +657,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("filter", JSONArray().put("==")
                                         .put(JSONArray().put("geometry-type")).put("Polygon"))
                                     .put("paint", JSONObject().put("line-color", lineColor)
-                                        .put("line-width", if (onImagery) 1.6 else 1.0)
+                                        .put("line-width", if (onImagery) 1.1 else 0.8)
                                         .put("line-opacity", 0.95))
                             )
                             val linePaint = JSONObject().put("line-color", lineColor)
@@ -701,7 +701,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put(JSONArray().put("geometry-type")).put("Point"))
                                     .put("paint", JSONObject()
                                         .put("circle-radius", 2.5)
-                                        .put("circle-color", "#3188B8")
+                                        .put("circle-color", "#5E8CA8")
                                         .put("circle-stroke-color", "#FFFFFF")
                                         .put("circle-stroke-width", 0.8)
                                         .put("circle-opacity", 0.9))
@@ -750,7 +750,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("text-padding", maxOf(label.optInt("textPadding", 1), 4)))
                                     .put("paint", JSONObject()
                                         .put("text-color", label.optString("textColor", "#34312B"))
-                                        .put("text-halo-color", label.optString("haloColor", "#FFFFFF"))
+                                        .put("text-halo-color", label.optString("haloColor", "#FFF8EC"))
                                         .put("text-halo-width", if (onImagery) maxOf(label.optDouble("haloWidth", 1.25), 2.0) else label.optDouble("haloWidth", 1.25)))
                                 label.optString("geometryType").takeIf { it.isNotBlank() }?.let { geometryType ->
                                     labelLayer.put("filter", JSONArray().put("==")
@@ -774,9 +774,9 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("interpolate").put(JSONArray().put("linear"))
                                 .put(JSONArray().put("zoom"))
                                 .also { expr -> stops.forEach { (z, v) -> expr.put(z).put(v) } })
-                            .put("hillshade-shadow-color", "#2A1D10")
-                            .put("hillshade-highlight-color", "#FFFFFF")
-                            .put("hillshade-accent-color", "#54381A")
+                            .put("hillshade-shadow-color", "#6B543A")
+                            .put("hillshade-highlight-color", "#F2E4C8")
+                            .put("hillshade-accent-color", "#8A6F4D")
                             .put("hillshade-illumination-direction", 315)
                             .put("hillshade-illumination-anchor", "map")
                         // Elevation tint under the hillshade: mountain masses
@@ -792,35 +792,28 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("color-relief-color", JSONArray()
                                         .put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("elevation"))
-                                        .put(-10.0).put("#E8E0C8")
-                                        .put(0.0).put("#E3D7B4")
-                                        .put(100.0).put("#DCC79A")
-                                        .put(300.0).put("#CFAF7E")
-                                        .put(600.0).put("#BE9663")
-                                        .put(1000.0).put("#A67C4E")
-                                        .put(1500.0).put("#8A6238")
-                                        .put(2500.0).put("#6E4A28")
-                                        .put(3000.0).put("#5A3A20"))
+                                        .put(-10.0).put("#EDE3C8")
+                                        .put(0.0).put("#E7D9B8")
+                                        .put(100.0).put("#DEC79E")
+                                        .put(300.0).put("#D2B183")
+                                        .put(600.0).put("#BE9868")
+                                        .put(1000.0).put("#A67E55")
+                                        .put(1500.0).put("#8C6842")
+                                        .put(2500.0).put("#70502F")
+                                        .put(3000.0).put("#5C4128"))
                                     .put("color-relief-opacity", JSONArray()
                                         .put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(0.0).put(0.95).put(10.0).put(0.9)
-                                        .put(13.0).put(0.55).put(16.0).put(0.35)))
+                                        .put(0.0).put(0.92).put(10.0).put(0.9)
+                                        .put(13.0).put(0.84).put(16.0).put(0.78)))
                         )
                         layers.put(
                             JSONObject().put("id", "offline-terrain-hillshade").put("type", "hillshade")
                                 .put("source", sourceId)
                                 .put("minzoom", 0.0).put("maxzoom", 24.0)
                                 .put("paint", hillshadePaint(listOf(
-                                    0.0 to 1.0, 5.0 to 1.0, 9.0 to 1.0,
-                                    12.0 to 0.95, 15.0 to 0.8, 24.0 to 0.8)))
-                        )
-                        layers.put(
-                            JSONObject().put("id", "offline-terrain-hillshade-boost").put("type", "hillshade")
-                                .put("source", sourceId)
-                                .put("minzoom", 0.0).put("maxzoom", 12.0)
-                                .put("paint", hillshadePaint(listOf(
-                                    0.0 to 0.9, 8.0 to 0.9, 10.0 to 0.55, 12.0 to 0.0)))
+                                    0.0 to 0.65, 5.0 to 0.62, 9.0 to 0.55,
+                                    12.0 to 0.45, 15.0 to 0.36, 24.0 to 0.32)))
                         )
                     }
                 }
@@ -836,8 +829,8 @@ internal class OfflineMapPackageManager(context: Context) {
                 .put("type", "background")
                 .put("paint", JSONObject().put("background-color", when (installed.layerType) {
                     "satellite", "hybrid" -> "#20242A"
-                    "terrain" -> "#D8C69C"
-                    else -> "#EFEADF"
+                    "terrain" -> "#E7D9B8"
+                    else -> "#F2EDE3"
                 }))
             val renderedLayers = JSONArray().put(backgroundLayer)
             for (index in 0 until layers.length()) renderedLayers.put(layers.getJSONObject(index))
@@ -1067,7 +1060,7 @@ internal class OfflineMapPackageManager(context: Context) {
                     "إعدادات أولوية أو موضع أو تكبير أو نص التسميات غير صالحة"
                 }
                 require(label.optString("textColor", "#34312B").matches(Regex("#[A-Fa-f0-9]{6}")) &&
-                    label.optString("haloColor", "#FFFFFF").matches(Regex("#[A-Fa-f0-9]{6}"))) {
+                    label.optString("haloColor", "#FFF8EC").matches(Regex("#[A-Fa-f0-9]{6}"))) {
                     "ألوان التسميات غير صالحة"
                 }
             }

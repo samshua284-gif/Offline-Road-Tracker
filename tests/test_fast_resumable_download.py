@@ -8,8 +8,8 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class FastDownloadTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 16", GRADLE)
-        self.assertIn('versionName = "1.15.0"', GRADLE)
+        self.assertIn("versionCode = 17", GRADLE)
+        self.assertIn('versionName = "1.16.0"', GRADLE)
         self.assertIn('Text("الإصدار 1.15.0")', MAIN)
     def test_parallel_ranges(self):
         self.assertIn("PARALLEL_CONNECTIONS = 6", DL)
@@ -39,7 +39,7 @@ class FastDownloadTest(unittest.TestCase):
     def test_satellite_buildings_landmarks_visible(self):
         kt = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text(encoding="utf-8")
         self.assertIn('"buildings", "points_of_interest", "populated_places"', kt)
-        self.assertIn('"#E8D3AC", "#8A6A42", "#8A6A42", 9.0', kt)
+        self.assertIn('"#D9C2A3", "#A98A68", "#8A6A42", 9.0', kt)
     def test_segment_bounds_cover_file_exactly(self):
         for total in (375_255_975, 8 * 1024 * 1024, 100_000_001):
             n = 6; size = total // n

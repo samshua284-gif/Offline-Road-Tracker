@@ -36,8 +36,8 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn('.put("minzoom", 0.0).put("maxzoom", 24.0)', MANAGER_KT)
 
     def test_version_and_engine(self):
-        self.assertIn("versionCode = 16", GRADLE)
-        self.assertIn('versionName = "1.15.0"', GRADLE)
+        self.assertIn("versionCode = 17", GRADLE)
+        self.assertIn('versionName = "1.16.0"', GRADLE)
         self.assertIn("org.maplibre.gl:android-sdk:13.8.1", GRADLE)
 
     def test_relief_visible_when_zoomed_out(self):
@@ -45,10 +45,10 @@ class TerrainOverlayTest(unittest.TestCase):
         # exaggeration interpolates by zoom, strongest zoomed out, with a
         # low-zoom booster layer and deep shadow colours.
         self.assertIn('"interpolate"', MANAGER_KT)
-        self.assertIn("0.0 to 1.0, 5.0 to 1.0, 9.0 to 1.0", MANAGER_KT)
-        self.assertIn("offline-terrain-hillshade-boost", MANAGER_KT)
-        self.assertIn("10.0 to 0.55, 12.0 to 0.0", MANAGER_KT)
-        self.assertIn('"hillshade-shadow-color", "#2A1D10"', MANAGER_KT)
+        self.assertIn("0.0 to 0.65, 5.0 to 0.62, 9.0 to 0.55", MANAGER_KT)
+        self.assertNotIn("offline-terrain-hillshade-boost", MANAGER_KT)
+        self.assertIn("12.0 to 0.45, 15.0 to 0.36, 24.0 to 0.32", MANAGER_KT)
+        self.assertIn('"hillshade-shadow-color", "#6B543A"', MANAGER_KT)
         self.assertNotIn('"hillshade-exaggeration", 0.65', MANAGER_KT)
 
     def test_labels_once_and_search_fallback(self):
@@ -80,12 +80,12 @@ class TerrainReliefZoomOut115Test(unittest.TestCase):
         self.assertIn('JSONArray().put("elevation")', MANAGER_KT)
         self.assertLess(MANAGER_KT.index("offline-terrain-color-relief"),
                         MANAGER_KT.index("offline-terrain-hillshade"))
-        self.assertIn('.put(0.0).put(0.95).put(10.0).put(0.9)', MANAGER_KT)
+        self.assertIn('.put(0.0).put(0.92).put(10.0).put(0.9)', MANAGER_KT)
 
     def test_overlay_fills_do_not_cover_relief(self):
         self.assertIn("reliefBase: Boolean = false", MANAGER_KT)
         self.assertIn('reliefBase = installed.layerType == "terrain"', MANAGER_KT)
-        self.assertIn("if (reliefBase) 0.30", MANAGER_KT)
+        self.assertIn("if (reliefBase) 0.22", MANAGER_KT)
 
     def test_terrain_pack_tiles_from_zoom_zero(self):
         script = (ROOT / "scripts/build_oman_terrain_package.py").read_text(encoding="utf-8")

@@ -11,8 +11,8 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class NamesAllLayersTest(unittest.TestCase):
     def test_version_and_seed(self):
-        self.assertIn("versionCode = 16", GRADLE)
-        self.assertIn('versionName = "1.15.0"', GRADLE)
+        self.assertIn("versionCode = 17", GRADLE)
+        self.assertIn('versionName = "1.16.0"', GRADLE)
         self.assertIn('Text("الإصدار 1.15.0")', MAIN)
         self.assertIn("PLACES_SEED_VERSION = 121", MAIN)
     def test_sources_cover_wadi_shaab_mountain_road_street(self):
@@ -31,7 +31,7 @@ class NamesAllLayersTest(unittest.TestCase):
     def test_satellite_pure_hybrid_geometry(self):
         self.assertIn('installed.layerType == "satellite"', KT)
         self.assertIn('layer.optString("type") != "symbol"', KT)
-        self.assertIn('if (installed.layerType == "hybrid") 0.88 else 1.0', KT)
+        self.assertIn('if (installed.layerType == "hybrid") 0.94 else 1.0', KT)
         self.assertIn("ownSourceLayers", KT)  # never draw a layer twice
 if __name__ == "__main__":
     unittest.main()
