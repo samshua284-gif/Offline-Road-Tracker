@@ -33,9 +33,20 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn('.put("minzoom", 0.0).put("maxzoom", 24.0)', MANAGER_KT)
 
     def test_version_and_engine(self):
-        self.assertIn("versionCode = 14", GRADLE)
-        self.assertIn('versionName = "1.13.0"', GRADLE)
+        self.assertIn("versionCode = 15", GRADLE)
+        self.assertIn('versionName = "1.14.0"', GRADLE)
         self.assertIn("org.maplibre.gl:android-sdk:13.8.1", GRADLE)
+
+    def test_relief_visible_when_zoomed_out(self):
+        # Fixed exaggeration faded out on zoom-out (field video): now
+        # exaggeration interpolates by zoom, strongest zoomed out, with a
+        # low-zoom booster layer and deep shadow colours.
+        self.assertIn('"interpolate"', MANAGER_KT)
+        self.assertIn("0.0 to 1.0, 5.0 to 1.0, 9.0 to 0.95", MANAGER_KT)
+        self.assertIn("offline-terrain-hillshade-boost", MANAGER_KT)
+        self.assertIn("10.0 to 0.55, 12.0 to 0.0", MANAGER_KT)
+        self.assertIn('"hillshade-shadow-color", "#3E2F1E"', MANAGER_KT)
+        self.assertNotIn('"hillshade-exaggeration", 0.65', MANAGER_KT)
 
 
 if __name__ == "__main__":

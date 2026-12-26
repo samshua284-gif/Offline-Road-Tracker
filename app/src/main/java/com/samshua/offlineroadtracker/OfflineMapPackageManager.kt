@@ -538,10 +538,15 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("raster-opacity", if (installed.layerType == "hybrid") 0.88 else 1.0)
                                 .put("raster-resampling", "linear")
                                 .put("raster-fade-duration", 0)
-                                .put("raster-contrast", if (installed.layerType == "hybrid") 0.10 else 0.20)
-                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.02 else 0.24)
-                                .put("raster-brightness-min", 0.03)
-                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.94 else 0.99))
+                                // Natural colour: satellite imagery is shown
+                                // exactly as captured (no contrast/saturation
+                                // boost — that turned desert rock fiery like
+                                // a volcano); hybrid is only slightly muted
+                                // under its vector geometry.
+                                .put("raster-contrast", if (installed.layerType == "hybrid") -0.02 else 0.0)
+                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.12 else 0.0)
+                                .put("raster-brightness-min", 0.0)
+                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.96 else 1.0))
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
@@ -752,16 +757,40 @@ internal class OfflineMapPackageManager(context: Context) {
                             }
                         }
                     }
-                    "raster-dem" -> layers.put(
-                        JSONObject().put("id", "offline-terrain-hillshade").put("type", "hillshade")
-                            .put("source", sourceId)
-                            .put("minzoom", 0.0).put("maxzoom", 24.0)
-                            .put("paint", JSONObject().put("hillshade-exaggeration", 0.65)
-                            .put("hillshade-shadow-color", "#5B4A36")
-                            .put("hillshade-highlight-color", "#FFF6E0")
-                            .put("hillshade-accent-color", "#8A6D4B")
-                            .put("hillshade-illumination-direction", 315))
-                    )
+                    "raster-dem" -> {
+                        // Relief must stay visible at every zoom. A fixed
+                        // exaggeration fades away as the map zooms out (the
+                        // slope per screen pixel shrinks), so exaggeration
+                        // is strongest zoomed out and eases zoomed in, the
+                        // shadow/accent colours are deep enough to read on
+                        // the pale terrain background, and a second booster
+                        // hillshade reinforces low zooms, fading to zero by
+                        // zoom 12 so nothing cuts off abruptly.
+                        fun hillshadePaint(stops: List<Pair<Double, Double>>) = JSONObject()
+                            .put("hillshade-exaggeration", JSONArray()
+                                .put("interpolate").put(JSONArray().put("linear"))
+                                .put(JSONArray().put("zoom"))
+                                .also { expr -> stops.forEach { (z, v) -> expr.put(z).put(v) } })
+                            .put("hillshade-shadow-color", "#3E2F1E")
+                            .put("hillshade-highlight-color", "#FFFFFF")
+                            .put("hillshade-accent-color", "#6B4F2A")
+                            .put("hillshade-illumination-direction", 315)
+                        layers.put(
+                            JSONObject().put("id", "offline-terrain-hillshade").put("type", "hillshade")
+                                .put("source", sourceId)
+                                .put("minzoom", 0.0).put("maxzoom", 24.0)
+                                .put("paint", hillshadePaint(listOf(
+                                    0.0 to 1.0, 5.0 to 1.0, 9.0 to 0.95,
+                                    12.0 to 0.85, 15.0 to 0.7, 24.0 to 0.7)))
+                        )
+                        layers.put(
+                            JSONObject().put("id", "offline-terrain-hillshade-boost").put("type", "hillshade")
+                                .put("source", sourceId)
+                                .put("minzoom", 0.0).put("maxzoom", 12.0)
+                                .put("paint", hillshadePaint(listOf(
+                                    0.0 to 0.9, 8.0 to 0.9, 10.0 to 0.55, 12.0 to 0.0)))
+                        )
+                    }
                 }
             }
             // All labels render above all geometry, most important first,
@@ -775,7 +804,7 @@ internal class OfflineMapPackageManager(context: Context) {
                 .put("type", "background")
                 .put("paint", JSONObject().put("background-color", when (installed.layerType) {
                     "satellite", "hybrid" -> "#20242A"
-                    "terrain" -> "#E7DFCE"
+                    "terrain" -> "#DFD2B4"
                     else -> "#EFEADF"
                 }))
             val renderedLayers = JSONArray().put(backgroundLayer)

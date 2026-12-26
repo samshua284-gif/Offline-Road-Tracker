@@ -1,4 +1,4 @@
-"""1.13.0: real Oman names from several sources, deduped, all layers;
+"""1.14.0: real Oman names from several sources, deduped, all layers;
 hybrid and satellite distinguished."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -11,9 +11,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class NamesAllLayersTest(unittest.TestCase):
     def test_version_and_seed(self):
-        self.assertIn("versionCode = 14", GRADLE)
-        self.assertIn('versionName = "1.13.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.13.0")', MAIN)
+        self.assertIn("versionCode = 15", GRADLE)
+        self.assertIn('versionName = "1.14.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.14.0")', MAIN)
         self.assertIn("PLACES_SEED_VERSION = 121", MAIN)
     def test_sources_cover_wadi_shaab_mountain_road_street(self):
         for code in ('"WAD"', '"GRGE"', '"VAL"', '"MT"', '"RDGE"', '"PASS"'):

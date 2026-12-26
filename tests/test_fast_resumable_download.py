@@ -1,4 +1,4 @@
-"""1.13.0: download was fast then slow — parallel ranges, resume, big buffers."""
+"""1.14.0: download was fast then slow — parallel ranges, resume, big buffers."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DL = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/AtomicFileDownloader.kt").read_text(encoding="utf-8")
@@ -8,9 +8,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class FastDownloadTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 14", GRADLE)
-        self.assertIn('versionName = "1.13.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.13.0")', MAIN)
+        self.assertIn("versionCode = 15", GRADLE)
+        self.assertIn('versionName = "1.14.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.14.0")', MAIN)
     def test_parallel_ranges(self):
         self.assertIn("PARALLEL_CONNECTIONS = 6", DL)
         self.assertIn('"bytes=0-0"', DL)               # probe learns size + ranges
