@@ -282,7 +282,7 @@ def build(args: argparse.Namespace) -> dict:
     manifest = {
         "packageSchemaVersion": 1,
         "packageId": "oman-satellite-sentinel2",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".1",  # revision: highlight-rolloff pack, merged download must update bright packs
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".2",  # revision: 20m zoom13 highlight-rolloff pack, merged download must update 60m zoom11 packs
         "dataUpdatedAt": latest or dt.datetime.now(dt.timezone.utc).isoformat(),
         "region": "OM", "layerType": "satellite",
         "sources": [{
