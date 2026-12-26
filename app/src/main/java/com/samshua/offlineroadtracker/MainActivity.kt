@@ -1892,6 +1892,22 @@ private fun RoadTrackerApp(
                     style = MaterialTheme.typography.titleSmall,
                     color = if (installedOmanLayers == 4) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
+                // Installed pack versions, so the exact data on the phone
+                // is visible instead of guessed when a layer misbehaves.
+                val layerNamesAr = mapOf(
+                    "road" to "الطرق", "satellite" to "القمر الصناعي",
+                    "hybrid" to "الهجين", "terrain" to "التضاريس"
+                )
+                installedMapPackages
+                    .filter { it.region == "OM" && it.layerType in layerNamesAr }
+                    .sortedBy { it.layerType }
+                    .forEach { pack ->
+                        Text(
+                            "${layerNamesAr[pack.layerType]}: ${pack.version}",
+                            modifier = Modifier.padding(horizontal = 24.dp),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 val visibleDownloadWorkInfos = offlineDownloadWorkInfos
                     .filter { workInfo ->
                         workInfo.tags.any { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) } ||
@@ -2239,7 +2255,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.24.0")
+                        Text("الإصدار 1.25.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

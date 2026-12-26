@@ -36,8 +36,8 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn('.put("minzoom", 0.0).put("maxzoom", 24.0)', MANAGER_KT)
 
     def test_version_and_engine(self):
-        self.assertIn("versionCode = 25", GRADLE)
-        self.assertIn('versionName = "1.24.0"', GRADLE)
+        self.assertIn("versionCode = 26", GRADLE)
+        self.assertIn('versionName = "1.25.0"', GRADLE)
         self.assertIn("org.maplibre.gl:android-sdk:13.8.1", GRADLE)
 
     def test_relief_visible_when_zoomed_out(self):
@@ -90,7 +90,7 @@ class TerrainReliefZoomOut115Test(unittest.TestCase):
     def test_terrain_pack_tiles_from_zoom_zero(self):
         script = (ROOT / "scripts/build_oman_terrain_package.py").read_text(encoding="utf-8")
         self.assertIn('"MINZOOM=0"', script)
-        self.assertIn('"MAXZOOM=13"', script)
+        self.assertIn('"MAXZOOM=12"', script); self.assertIn("gdaladdo", script)
 
 
 class SearchExactHideBack115Test(unittest.TestCase):

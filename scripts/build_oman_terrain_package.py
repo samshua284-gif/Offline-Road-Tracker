@@ -198,6 +198,11 @@ def render_shaded_relief(source_path: Path, output_path: Path) -> dict:
                     colour = np.interp(elev_core, ramp_elev, ramp_rgb[:, band])
                     rgba[band] = np.clip(colour * shade[core], 0, 255).astype("uint8")
                 rgba[3] = np.where(valid[core], 255, 0).astype("uint8")
+                # JPEG relief tiles carry no alpha: paint outside-Oman with
+                # the app terrain background so tile edges stay invisible.
+                outside = ~valid[core]
+                for band, bg in enumerate((231, 217, 184)):
+                    rgba[band][outside] = bg
                 dst.write(rgba, window=Window(0, row, src.width, height))
             dst.colorinterp = (rasterio.enums.ColorInterp.red, rasterio.enums.ColorInterp.green,
                                rasterio.enums.ColorInterp.blue, rasterio.enums.ColorInterp.alpha)
@@ -210,7 +215,7 @@ def validate_pmtiles(path: Path) -> dict:
     if len(header) < 127 or header[:7] != b"PMTiles" or header[7] != 3:
         raise ValueError("Terrain output is not a PMTiles v3 archive")
     u64 = lambda offset: int.from_bytes(header[offset:offset + 8], "little")
-    if header[99] != 2 or u64(72) < 1:
+    if header[99] not in (2, 3) or u64(72) < 1:
         raise ValueError("Terrain PMTiles must contain non-empty raster tiles")
     if not (header[100] <= header[101] <= 22):
         raise ValueError("Terrain PMTiles zoom range is invalid")
@@ -277,25 +282,41 @@ def build(args: argparse.Namespace) -> dict:
          "-multi", "-wo", "NUM_THREADS=2", "-co", "COMPRESS=DEFLATE",
          "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(vrt), str(clipped)])
     quality = encode_terrarium_geotiff(clipped, encoded)
+    # Strict pyramid (field failure, every version): the published pack
+    # contained zoom-12 tiles ONLY (PMTiles header min=max=12), so relief
+    # existed at full zoom-in and vanished on zoom-out. gdal_translate
+    # MBTILES writes only the base zoom; the overview pyramid must be
+    # built explicitly with gdaladdo, exactly as the satellite pack does
+    # (its header proves min 5 / max 11). Base zoom 12 matches the 30 m
+    # native grid; zoom 13 would quadruple PNG DEM size for no new data.
     run(["gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
-         "-co", "MINZOOM=0", "-co", "MAXZOOM=13", "-co", "RESAMPLING=nearest",
+         "-co", "MINZOOM=0", "-co", "MAXZOOM=12", "-co", "RESAMPLING=nearest",
          str(encoded), str(mbtiles)])
+    run(["gdaladdo", "-r", "nearest", str(mbtiles),
+         *(str(2 ** level) for level in range(1, 13))])
     run(["pmtiles", "convert", str(mbtiles), str(pmtiles)])
     tile_info = validate_pmtiles(pmtiles)
-    if tile_info["minZoom"] != 0 or tile_info["maxZoom"] < 13:
+    if tile_info["tileType"] != 2:
+        raise ValueError("Terrain DEM tiles must stay lossless PNG")
+    if tile_info["minZoom"] != 0 or tile_info["maxZoom"] < 12:
         raise ValueError("Terrain pack must contain tiles from zoom 0 so relief survives zoom-out")
     relief_tif = work / "oman-terrain-relief.tif"
     relief_mbtiles = work / "oman-terrain-relief.mbtiles"
     relief_pmtiles = work / "oman-terrain-relief.pmtiles"
     render_shaded_relief(clipped, relief_tif)
     # Colour raster: averaging overviews is correct here (unlike the
-    # Terrarium-encoded DEM, which must keep nearest samples).
-    run(["gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
-         "-co", "MINZOOM=0", "-co", "MAXZOOM=13", "-co", "RESAMPLING=average",
+    # Terrarium-encoded DEM, which must keep nearest samples). JPEG keeps
+    # the relief pyramid small; outside-Oman is painted the app terrain
+    # background colour in render_shaded_relief, so no alpha is needed.
+    run(["gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=JPEG",
+         "-co", "QUALITY=85",
+         "-co", "MINZOOM=0", "-co", "MAXZOOM=12", "-co", "RESAMPLING=average",
          str(relief_tif), str(relief_mbtiles)])
+    run(["gdaladdo", "-r", "average", str(relief_mbtiles),
+         *(str(2 ** level) for level in range(1, 13))])
     run(["pmtiles", "convert", str(relief_mbtiles), str(relief_pmtiles)])
     relief_info = validate_pmtiles(relief_pmtiles)
-    if relief_info["minZoom"] != 0 or relief_info["maxZoom"] < 13:
+    if relief_info["minZoom"] != 0 or relief_info["maxZoom"] < 12:
         raise ValueError("Terrain relief raster must contain tiles from zoom 0")
     if pmtiles.stat().st_size > MAX_SOURCE_BYTES:
         raise ValueError("Terrain PMTiles exceeds the 2 GiB package limit")
@@ -303,7 +324,7 @@ def build(args: argparse.Namespace) -> dict:
     source_release = str(metadata.get("boundaryYearRepresented") or metadata.get("buildDate") or "Copernicus DEM 2021 public AWS distribution")
     manifest = {
         "packageSchemaVersion": 1, "packageId": "oman-terrain-copernicus-glo30",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".2",  # revision: pre-rendered shaded relief raster under DEM, merged download must update old packs
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".3",  # revision: full zoom 0-12 tile pyramid (gdaladdo) + JPEG relief, merged download must update zoom-12-only packs
         "region": "OM", "layerType": "terrain",
         "sources": [
             {"id": "copernicus-dem-glo30", "name": "Copernicus DEM GLO-30",
@@ -327,7 +348,7 @@ def build(args: argparse.Namespace) -> dict:
         ],
         "dataQuality": {
             "elevationModelType": "DSM", "nativeResolutionMetres": 30,
-            "processingResolutionMetres": 30, "verticalUnits": "metres",
+            "processingResolutionMetres": 30, "tilePyramid": "zoom 0-12 explicit gdaladdo overviews", "verticalUnits": "metres",
             "boundarySource": boundary_url, "boundarySha256": boundary_manifest["boundarySha256"],
             "sourceTileCount": len(dem_manifest["tiles"]), "sourceBytes": source_total,
             "validPixelCount": quality["validPixelCount"],

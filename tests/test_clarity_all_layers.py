@@ -35,7 +35,7 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn('header[99] != 3', SAT)
     def test_terrain_pack_native_grid_deeper_zoom(self):
         self.assertIn('"-tr", "30", "30"', TER)
-        self.assertIn('"MAXZOOM=13"', TER)
+        self.assertIn('"MAXZOOM=12"', TER); self.assertIn("gdaladdo", TER)
         self.assertIn('"processingResolutionMetres": 30', TER)
         self.assertIn("Window(0, row, src.width, height)", TER)  # strip encode, bounded memory
     def test_road_labels_lower_zooms_and_revision(self):
@@ -51,6 +51,6 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn("arabicAlternate", DB)
         self.assertIn("alternate_names FROM places", DB)
     def test_version(self):
-        self.assertIn("versionCode = 25", GRADLE)
-        self.assertIn('versionName = "1.24.0"', GRADLE)
+        self.assertIn("versionCode = 26", GRADLE)
+        self.assertIn('versionName = "1.25.0"', GRADLE)
 if __name__ == "__main__": unittest.main()
