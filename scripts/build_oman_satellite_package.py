@@ -30,7 +30,7 @@ from shapely.geometry import box, mapping, shape
 from shapely.ops import transform as transform_geometry
 from pyproj import Transformer
 
-RESOLUTION_METRES = 30
+RESOLUTION_METRES = 30  # clearer pack: 30 m to zoom 12 (was 60 m / zoom 11 installed)
 BLOCK_SIZE = 512
 MIN_TILE_ZOOM = 5
 MAX_TILE_ZOOM = 12
