@@ -627,7 +627,7 @@ private fun RoadTrackerApp(
                                         .put("maxzoom", 24)
                                 )
                                 val layers = style.getJSONArray("layers")
-                                for (bucket in listOf(5, 7, 8, 9, 10, 11, 12)) {
+                                for (bucket in listOf(5, 6, 7, 8, 9, 10, 11, 12)) {
                                     layers.put(
                                         JSONObject().put("id", "offline-place-labels-$bucket")
                                             .put("type", "symbol")
@@ -646,9 +646,9 @@ private fun RoadTrackerApp(
                                                         .put(16.0).put(3.0).put(20.0).put(5.0)))
                                                 .put("symbol-sort-key", JSONArray().put("get").put("priority"))
                                                 .put("text-anchor", "center")
-                                                .put("text-allow-overlap", false)
+                                                .put("text-allow-overlap", bucket <= 8)
                                                 .put("text-ignore-placement", false)
-                                                .put("text-padding", 8))
+                                                .put("text-padding", 2))
                                             .put("paint", JSONObject()
                                                 .put("text-color", JSONArray().put("get").put("color"))
                                                 .put("text-halo-color", "#FFFFFF")
@@ -2230,7 +2230,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.15.0")
+                        Text("الإصدار 1.17.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

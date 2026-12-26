@@ -340,10 +340,10 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                        val source: String, val lat: Double, val lon: Double)
         val rows = mutableListOf<Row>()
         readableDatabase.rawQuery(
+            // Every searchable name also draws on the map in all four
+            // layers — names must not live only in search results
+            // (field report). No category filter here.
             """SELECT name, name_ar, latitude, longitude, category, name_source FROM places
-               WHERE category LIKE 'place:%' OR category LIKE 'mountain:%'
-                  OR category LIKE 'valley:%' OR category LIKE 'relief:%'
-                  OR category LIKE 'waterway:%'
                ORDER BY name""".trimIndent(), null
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -400,15 +400,15 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             }
             val (minZoom, priority, textSize) = when {
                 row.category == "place:city" -> Triple(5, 1, 15.0)
-                row.category == "place:town" -> Triple(7, 2, 13.0)
-                row.category.startsWith("mountain:") -> Triple(8, 3, 11.5)
-                row.category.startsWith("valley:") -> Triple(9, 8, 11.0)
-                row.category == "place:village" -> Triple(9, 4, 12.0)
-                row.category.startsWith("waterway:") -> Triple(9, 9, 11.0)
-                row.category == "place:hamlet" -> Triple(11, 6, 11.0)
-                row.category == "place:isolated_dwelling" -> Triple(12, 7, 10.0)
-                row.category.startsWith("relief:") -> Triple(8, 10, 11.0)
-                else -> Triple(10, 11, 11.0)
+                row.category == "place:town" -> Triple(6, 2, 13.0)
+                row.category.startsWith("mountain:") -> Triple(7, 3, 11.5)
+                row.category.startsWith("valley:") -> Triple(8, 8, 11.0)
+                row.category == "place:village" -> Triple(8, 4, 12.0)
+                row.category.startsWith("waterway:") -> Triple(8, 9, 11.0)
+                row.category == "place:hamlet" -> Triple(10, 6, 11.0)
+                row.category == "place:isolated_dwelling" -> Triple(11, 7, 10.0)
+                row.category.startsWith("relief:") -> Triple(7, 10, 11.0)
+                else -> Triple(9, 11, 11.0)
             }
             val color = when (family) {
                 "waterway", "valley" -> "#1D5F7A"

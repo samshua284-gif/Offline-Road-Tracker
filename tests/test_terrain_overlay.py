@@ -57,7 +57,7 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn("<= 0.30", db)
         self.assertIn("normalized_name LIKE", db)
         self.assertIn('removePrefix("ال")', db)
-        self.assertIn('.put("text-padding", 8))', main)
+        self.assertIn('.put("text-padding", 2))', main)
 
     def test_search_box_top_and_keys_search(self):
         main=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -130,3 +130,12 @@ class TerrainZoomOut117Test(unittest.TestCase):
         self.assertIn('"RESAMPLING=nearest"', script)
         self.assertIn('"MINZOOM=0"', script)
         self.assertIn('if (reliefBase) 0.12', MANAGER_KT)
+
+
+class NamesOnMap117Test(unittest.TestCase):
+    def test_all_searchable_names_draw_on_map(self):
+        db=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDatabase.kt").read_text(encoding="utf-8")
+        main=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertNotIn("WHERE category LIKE 'place:%'", db)
+        self.assertIn("listOf(5, 6, 7, 8, 9, 10, 11, 12)", main)
+        self.assertIn('.put("text-padding", 2))', main)
