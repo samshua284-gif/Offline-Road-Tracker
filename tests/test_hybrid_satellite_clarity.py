@@ -20,9 +20,9 @@ class ClarityTest(unittest.TestCase):
         self.assertIn('"raster-contrast", if (installed.layerType == "terrain") 0.0 else -0.04', KT)
         self.assertIn('"hybrid" -> -0.14; else -> -0.10', KT)
     def test_clearer_packs_triggered(self):
-        self.assertIn("RESOLUTION_METRES = 20", SAT); self.assertIn("MAX_TILE_ZOOM = 13", SAT)
+        self.assertIn("RESOLUTION_METRES = 10", SAT); self.assertIn("MAX_TILE_ZOOM = 14", SAT)
         self.assertIn("RESAMPLING=AVERAGE", SAT)
         self.assertIn('"classification": "building", "minZoom": 10', ROAD)
     def test_version(self):
-        self.assertIn("versionCode = 27", GRADLE); self.assertIn('versionName = "1.26.0"', GRADLE)
+        self.assertIn("versionCode = 28", GRADLE); self.assertIn('versionName = "1.27.0"', GRADLE)
 if __name__ == "__main__": unittest.main()

@@ -25,13 +25,13 @@ class ClarityAllLayersTest(unittest.TestCase):
     def test_satellite_pack_can_actually_build(self):
         # Root cause the clearer pack never published: the Oman grid at
         # 30 m exceeds the old 650M pixel cap, so the build refused itself.
-        self.assertIn("RESOLUTION_METRES = 20", SAT)
-        self.assertIn("MAX_TILE_ZOOM = 13", SAT)
-        self.assertIn("MAX_OUTPUT_PIXELS = 3_000_000_000", SAT)
+        self.assertIn("RESOLUTION_METRES = 10", SAT)
+        self.assertIn("MAX_TILE_ZOOM = 14", SAT)
+        self.assertIn("MAX_OUTPUT_PIXELS = 12_000_000_000", SAT)
         self.assertIn("TILE_FORMAT=JPEG", SAT)
-        self.assertIn("QUALITY=80", SAT)
+        self.assertIn("QUALITY=85", SAT)
         self.assertIn("RESAMPLING=AVERAGE", SAT)
-        self.assertIn("Resampling.average", SAT)
+        self.assertIn("Resampling.cubic", SAT)
         self.assertIn('header[99] != 3', SAT)
     def test_terrain_pack_native_grid_deeper_zoom(self):
         self.assertIn('"-tr", "30", "30"', TER)
@@ -51,6 +51,6 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn("arabicAlternate", DB)
         self.assertIn("alternate_names FROM places", DB)
     def test_version(self):
-        self.assertIn("versionCode = 27", GRADLE)
-        self.assertIn('versionName = "1.26.0"', GRADLE)
+        self.assertIn("versionCode = 28", GRADLE)
+        self.assertIn('versionName = "1.27.0"', GRADLE)
 if __name__ == "__main__": unittest.main()

@@ -1,4 +1,4 @@
-"""1.26.0 strict pack fixes.
+"""1.27.0 strict pack fixes.
 
 Field failure every version: terrain vanishes zoom-out, hybrid/satellite
 blurry. Proven from published packs: terrain PMTiles header min=max=12
@@ -19,9 +19,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class StrictPackPyramids(unittest.TestCase):
     def test_version_1_25_0(self):
-        self.assertIn("versionCode = 27", GRADLE)
-        self.assertIn('versionName = "1.26.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.26.0")', MAIN)
+        self.assertIn("versionCode = 28", GRADLE)
+        self.assertIn('versionName = "1.27.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.27.0")', MAIN)
 
     def test_terrain_builds_explicit_overview_pyramid_to_zoom0(self):
         # gdal_translate MBTILES alone writes only the base zoom; the
@@ -62,11 +62,11 @@ class StrictPackPyramids(unittest.TestCase):
 
     def test_satellite_ci_tests_match_jpeg_zoom13_script(self):
         self.assertIn("header[99] = 3", SAT_TESTS)
-        self.assertIn("bytes([5, 13])", SAT_TESTS)
-        self.assertIn("must include zooms 5-13", SAT_TESTS)
+        self.assertIn("bytes([5, 14])", SAT_TESTS)
+        self.assertIn("must include zooms 5-14", SAT_TESTS)
         self.assertNotIn("header[99] = 2", SAT_TESTS)
-        self.assertIn("RESOLUTION_METRES = 20", SATELLITE)
-        self.assertIn("MAX_TILE_ZOOM = 13", SATELLITE)
+        self.assertIn("RESOLUTION_METRES = 10", SATELLITE)
+        self.assertIn("MAX_TILE_ZOOM = 14", SATELLITE)
         self.assertIn('"gdaladdo"', SATELLITE)
 
     def test_settings_show_installed_pack_versions(self):

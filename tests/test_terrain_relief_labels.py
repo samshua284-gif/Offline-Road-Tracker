@@ -1,4 +1,4 @@
-"""1.26.0: terrain relief flicker on zoom (field video), repeated polygon labels."""
+"""1.27.0: terrain relief flicker on zoom (field video), repeated polygon labels."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 KT = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text()
@@ -8,8 +8,8 @@ TERRAIN = (ROOT/"scripts/build_oman_terrain_package.py").read_text()
 ROAD = (ROOT/"scripts/build_oman_road_package.py").read_text()
 class TerrainReliefLabels(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 27", GRADLE); self.assertIn('versionName = "1.26.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.26.0")', MAIN)
+        self.assertIn("versionCode = 28", GRADLE); self.assertIn('versionName = "1.27.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.27.0")', MAIN)
     def test_prerendered_relief_raster_in_pack(self):
         self.assertIn("def render_shaded_relief", TERRAIN)
         self.assertIn('"file": "oman-terrain-relief.pmtiles", "role": "raster"', TERRAIN)

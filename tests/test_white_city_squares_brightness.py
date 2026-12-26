@@ -1,4 +1,4 @@
-"""1.26.0: white city squares hybrid/terrain, satellite still bright."""
+"""1.27.0: white city squares hybrid/terrain, satellite still bright."""
 import pathlib, unittest
 R=pathlib.Path(__file__).resolve().parents[1]
 KT=(R/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text()
@@ -8,8 +8,8 @@ SAT=(R/"scripts/build_oman_satellite_package.py").read_text()
 HYB=(R/"scripts/build_oman_hybrid_package.py").read_text()
 class T(unittest.TestCase):
   def test_version(self):
-    self.assertIn("versionCode = 27",GRADLE);self.assertIn('versionName = "1.26.0"',GRADLE)
-    self.assertIn('Text("الإصدار 1.26.0")',MAIN)
+    self.assertIn("versionCode = 28",GRADLE);self.assertIn('versionName = "1.27.0"',GRADLE)
+    self.assertIn('Text("الإصدار 1.27.0")',MAIN)
   def test_no_white_city_squares(self):
     self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08',KT)
     self.assertIn('onImagery && sourceLayer == "buildings" -> 0.55',KT)
@@ -20,7 +20,7 @@ class T(unittest.TestCase):
     self.assertIn('"raster-contrast", if (installed.layerType == "terrain") 0.0 else -0.04',KT)
   def test_satellite_pack_highlight_rolloff_merged(self):
     self.assertIn("tone * (1.0 - 0.25 * (tone / 255.0) ** 2)",SAT)
-    self.assertIn('strftime("%Y.%m.%d") + ".2"',SAT)
+    self.assertIn('strftime("%Y.%m.%d") + ".4"',SAT)
     # rolloff math: highlights compressed, shadows near-untouched
     f=lambda x: x*(1-0.25*(x/255)**2)
     self.assertAlmostEqual(f(255),191.25,places=1)

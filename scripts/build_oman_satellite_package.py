@@ -1,4 +1,4 @@
-# Clearer satellite pack (20 m, zoom 13, JPEG) for merged download (1.22.0: highlight rolloff).
+# Native-resolution satellite pack (10 m, zoom 14, JPEG) for merged download (1.27.0).
 #!/usr/bin/env python3
 """Build a cloud-screened, Oman-clipped Sentinel-2 true-colour raster PMTiles package.
 
@@ -31,13 +31,13 @@ from shapely.geometry import box, mapping, shape
 from shapely.ops import transform as transform_geometry
 from pyproj import Transformer
 
-RESOLUTION_METRES = 20  # clearer pack: 20 m to zoom 13 (installed pack was 60 m / zoom 11)
+RESOLUTION_METRES = 10  # Sentinel-2 visual native 10 m; 20 m averaging was the field blur
 BLOCK_SIZE = 1024
 MIN_TILE_ZOOM = 5
-MAX_TILE_ZOOM = 13
-OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64, 128, 256)
-MAX_OUTPUT_PIXELS = 3_000_000_000
-MAX_PACKAGE_BYTES = 1280 * 1024 * 1024  # 20 m pack is ~9x the 60 m pixels; q80 + this cap keep the build publishable
+MAX_TILE_ZOOM = 14  # z14 pixel ~9.6 m matches native 10 m; z13 overzoom blurred towns
+OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64, 128, 256, 512)
+MAX_OUTPUT_PIXELS = 12_000_000_000  # Oman bbox at native 10 m
+MAX_PACKAGE_BYTES = 1280 * 1024 * 1024  # native 10 m pack; strict cap, build fails rather than publish oversize
 DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT = 90.0
 CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
 ALLOWED_ASSET_HOSTS = {
@@ -183,7 +183,7 @@ def build(args: argparse.Namespace) -> dict:
                     raise ValueError(f"Unexpected Sentinel asset bands for {scene['itemId']}")
                 visual_vrt = WarpedVRT(
                     visual, crs="EPSG:3857", transform=grid_transform,
-                    width=width, height=height, resampling=Resampling.average,
+                    width=width, height=height, resampling=Resampling.cubic,
                     src_nodata=0, nodata=0,
                 )
                 scl_vrt = WarpedVRT(
@@ -258,14 +258,14 @@ def build(args: argparse.Namespace) -> dict:
             f"{args.minimum_clear_coverage:.2f}%; refusing package"
         )
 
-    # JPEG quality 88 keeps the zoom-13 pack inside the 1 GiB package limit
+    # JPEG quality 85 keeps native detail in the zoom-14 pack
     # where PNG at this resolution would exceed it several times over;
-    # explicit zoom bounds pin the full 5-13 pyramid. Average resampling is
+    # explicit zoom bounds pin the full 5-14 pyramid. Average resampling is
     # the correct area sampling for zoom-out overviews: cubic/linear double
     # smoothing was part of the zoom-out blur reported in the field.
     subprocess.run([
         "gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=JPEG",
-        "-co", "QUALITY=80", "-co", f"MINZOOM={MIN_TILE_ZOOM}",
+        "-co", "QUALITY=85", "-co", f"MINZOOM={MIN_TILE_ZOOM}",
         "-co", f"MAXZOOM={MAX_TILE_ZOOM}",
         "-co", "RESAMPLING=AVERAGE", str(mosaic), str(mbtiles),
     ], check=True)
@@ -276,13 +276,13 @@ def build(args: argparse.Namespace) -> dict:
     subprocess.run(["pmtiles", "convert", str(mbtiles), str(pmtiles)], check=True)
     tile_info = validate_pmtiles(pmtiles)
     if pmtiles.stat().st_size > MAX_PACKAGE_BYTES:
-        raise ValueError("Satellite PMTiles exceeds the 1 GiB package limit")
+        raise ValueError("Satellite PMTiles exceeds the strict package size limit")
 
     latest = max((scene["datetime"] for scene in scenes), default="")
     manifest = {
         "packageSchemaVersion": 1,
         "packageId": "oman-satellite-sentinel2",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".2",  # revision: 20m zoom13 highlight-rolloff pack, merged download must update 60m zoom11 packs
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".4",  # revision: native 10m zoom14 pack; merged download must replace 20m zoom13, hybrid inherits .4
         "dataUpdatedAt": latest or dt.datetime.now(dt.timezone.utc).isoformat(),
         "region": "OM", "layerType": "satellite",
         "sources": [{
