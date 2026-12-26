@@ -1900,7 +1900,11 @@ private fun RoadTrackerApp(
                             } else if (workInfo.state == WorkInfo.State.RUNNING && total > 0L) {
                                 val fraction = (downloaded.toFloat() / total).coerceIn(0f, 1f)
                                 LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                                Text("${(fraction * 100).toInt()}% • ${downloaded / 1024} / ${total / 1024} KB",
+                                val speedBps = workInfo.progress.getLong(
+                                    OfflineAssetDownloadWorker.KEY_PROGRESS_SPEED_BPS, 0L)
+                                val speedText = if (speedBps > 0L)
+                                    " • السرعة المقاسة ${speedBps / 1024} KB/s" else ""
+                                Text("${(fraction * 100).toInt()}% • ${downloaded / 1024} / ${total / 1024} KB$speedText",
                                     style = MaterialTheme.typography.bodySmall)
                             } else if (workInfo.state == WorkInfo.State.RUNNING) {
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -2181,7 +2185,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.12.0")
+                        Text("الإصدار 1.13.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

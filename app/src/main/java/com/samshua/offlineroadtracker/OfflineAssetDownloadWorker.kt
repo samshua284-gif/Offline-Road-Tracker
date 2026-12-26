@@ -64,6 +64,9 @@ class OfflineAssetDownloadWorker(
 
             var lastProgressTimeMs = 0L
             var lastProgressBytes = 0L
+            var speedSampleTimeMs = 0L
+            var speedSampleBytes = 0L
+            var measuredSpeedBps = 0L
             setProgress(
                 Data.Builder()
                     .putString(KEY_PROGRESS_STAGE, STAGE_DOWNLOADING)
@@ -83,12 +86,21 @@ class OfflineAssetDownloadWorker(
                     val bytesAdvanced = downloadedBytes - lastProgressBytes >= PROGRESS_MIN_BYTES
                     val downloadComplete = totalBytes >= 0L && downloadedBytes >= totalBytes
                     if (timeElapsed || bytesAdvanced || downloadComplete) {
+                        // Real measured speed from bytes actually received.
+                        if (speedSampleTimeMs > 0L && now > speedSampleTimeMs &&
+                            downloadedBytes >= speedSampleBytes) {
+                            measuredSpeedBps = (downloadedBytes - speedSampleBytes) * 1000L /
+                                (now - speedSampleTimeMs)
+                        }
+                        speedSampleTimeMs = now
+                        speedSampleBytes = downloadedBytes
                         setProgressAsync(
                             Data.Builder()
                                 .putString(KEY_PROGRESS_STAGE, STAGE_DOWNLOADING)
                                 .putLong(KEY_PROGRESS_STARTED_AT, workStartedAt)
                                 .putLong(KEY_PROGRESS_BYTES, downloadedBytes)
                                 .putLong(KEY_PROGRESS_TOTAL_BYTES, totalBytes)
+                                .putLong(KEY_PROGRESS_SPEED_BPS, measuredSpeedBps)
                                 .build()
                         )
                         lastProgressTimeMs = now
@@ -186,6 +198,7 @@ class OfflineAssetDownloadWorker(
         const val STAGE_INSTALLING = "installing"
         const val KEY_PROGRESS_BYTES = "progress_bytes"
         const val KEY_PROGRESS_TOTAL_BYTES = "progress_total_bytes"
+        const val KEY_PROGRESS_SPEED_BPS = "progress_speed_bps"
 
         const val TAG_OFFLINE_ASSET_DOWNLOAD = "offline-asset-download"
         const val TAG_LAYER_PREFIX = "offline-layer-"

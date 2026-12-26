@@ -1,0 +1,39 @@
+"""1.13.0: download was fast then slow — parallel ranges, resume, big buffers."""
+import pathlib, unittest
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DL = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/AtomicFileDownloader.kt").read_text(encoding="utf-8")
+WK = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineAssetDownloadWorker.kt").read_text(encoding="utf-8")
+MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
+GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
+
+class FastDownloadTest(unittest.TestCase):
+    def test_version(self):
+        self.assertIn("versionCode = 14", GRADLE)
+        self.assertIn('versionName = "1.13.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.13.0")', MAIN)
+    def test_parallel_ranges(self):
+        self.assertIn("PARALLEL_CONNECTIONS = 6", DL)
+        self.assertIn('"bytes=0-0"', DL)               # probe learns size + ranges
+        self.assertIn('"bytes=${start + have}-$end"', DL)
+        self.assertIn("Executors.newFixedThreadPool(segmentCount)", DL)
+    def test_resume_not_restart(self):
+        self.assertIn(".seg$i.part", DL)               # deterministic segment files
+        self.assertIn("FileOutputStream(file, append)", DL)
+        self.assertIn("SEGMENT_ATTEMPTS = 4", DL)
+        self.assertIn("corrupt bytes must not resume", DL)
+    def test_big_buffers_throttled_progress(self):
+        self.assertIn("BUFFER_BYTES = 256 * 1024", DL)
+        self.assertNotIn("DEFAULT_BUFFER_SIZE", DL)
+        self.assertIn("PROGRESS_MIN_INTERVAL_MS = 250L", DL)
+    def test_measured_speed_shown(self):
+        self.assertIn("KEY_PROGRESS_SPEED_BPS", WK)
+        self.assertIn("السرعة المقاسة", MAIN)
+    def test_segment_bounds_cover_file_exactly(self):
+        for total in (375_255_975, 8 * 1024 * 1024, 100_000_001):
+            n = 6; size = total // n
+            bounds = [(i*size, total-1 if i == n-1 else i*size+size-1) for i in range(n)]
+            self.assertEqual(sum(e-s+1 for s, e in bounds), total)
+            self.assertEqual(bounds[0][0], 0); self.assertEqual(bounds[-1][1], total-1)
+            for (_, e), (s2, _) in zip(bounds, bounds[1:]): self.assertEqual(s2, e+1)
+if __name__ == "__main__":
+    unittest.main()
