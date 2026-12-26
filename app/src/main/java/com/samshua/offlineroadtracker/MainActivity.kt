@@ -852,73 +852,45 @@ private fun RoadTrackerApp(
     }
 
     MaterialTheme {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text(if (showSettings) "الإعدادات" else "مسجل الطريق") },
-                    navigationIcon = {
-                        regionPendingDelete?.let { region ->
-            AlertDialog(
-                onDismissRequest = { regionPendingDelete = null },
-                title = { Text("حذف المنطقة نهائياً؟") },
-                text = { Text("سيتم حذف بيانات الخريطة المحفوظة لهذه المنطقة من الهاتف. لا يمكن استعادتها دون تنزيلها مرة أخرى.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        offlineRegionManager.delete(
-                            region.id,
-                            onDeleted = {
-                                regionPendingDelete = null
-                                offlineRegionsMessage = "تم حذف المنطقة وبياناتها"
-                                refreshOfflineRegions()
-                            },
-                            onError = {
-                                regionPendingDelete = null
-                                offlineRegionsMessage = "تعذر حذف المنطقة: $it"
-                            }
-                        )
-                    }) { Text("حذف نهائي", color = MaterialTheme.colorScheme.error) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { regionPendingDelete = null }) { Text("إلغاء") }
-                }
-            )
-        }
-        if (showSettings) {
-                            IconButton(onClick = { showSettings = false }) {
-                                Icon(Icons.Default.ArrowBack, contentDescription = "عودة")
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "الإعدادات")
-                        }
-                        IconButton(onClick = { showLayers = true }) {
-                            Icon(Icons.Default.Layers, contentDescription = "طبقات الخرائط")
-                        }
-                    }
-                )
-            }
-        ) { padding ->
+        Scaffold { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
                 Column(
                     Modifier.fillMaxSize().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = searchText,
-                        onValueChange = { searchText = it },
-                        // Keep the search field clear of the map's top-right compass control.
-                        modifier = Modifier.fillMaxWidth(0.76f).align(Alignment.CenterHorizontally),
-                        singleLine = true,
-                        placeholder = { Text("بحث محلي: اسم مكان أو إحداثيات 23.5880, 58.3829") },
-                        trailingIcon = {
-                            IconButton(onClick = { searchMapLocation() }) {
-                                Icon(Icons.Default.Search, contentDescription = "بحث عن مكان أو إحداثيات")
-                            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalButton(
+                            onClick = { showSettings = true },
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = "الإعدادات", modifier = Modifier.size(22.dp))
                         }
-                    )
+                        OutlinedTextField(
+                            value = searchText,
+                            onValueChange = { searchText = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            placeholder = { Text("بحث محلي: اسم مكان أو إحداثيات") },
+                            trailingIcon = {
+                                IconButton(onClick = { searchMapLocation() }) {
+                                    Icon(Icons.Default.Search, contentDescription = "بحث عن مكان أو إحداثيات")
+                                }
+                            }
+                        )
+                        FilledTonalButton(
+                            onClick = { showLayers = true },
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Layers, contentDescription = "طبقات الخرائط", modifier = Modifier.size(22.dp))
+                        }
+                    }
                     if (searchStatus.isNotBlank()) {
                         Text(searchStatus, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
@@ -962,34 +934,7 @@ private fun RoadTrackerApp(
                             }
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            enabled = !placeImportRunning,
-                            onClick = { placeDatasetPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "text/*", "text/tab-separated-values", "application/octet-stream")) }
-                        ) { Text(if (placeImportRunning) "جارٍ الاستيراد..." else "استيراد بيانات الأماكن") }
-                        if (placeImportStatus.isNotBlank()) {
-                            Text(
-                                placeImportStatus,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start)) {
-                        OutlinedButton(onClick = { savedPlaceFilter = ""; showSavedPlaces = true }) {
-                            Text("الأماكن المحفوظة (${savedPlaces.size})")
-                        }
-                        OutlinedButton(
-                            enabled = routePoints.size >= 2,
-                            onClick = {
-                                routeVisible = !routeVisible
-                                appPreferences.edit().putBoolean("route_visible", routeVisible).apply()
-                            }
-                        ) { Text(if (routeVisible) "إخفاء المسار" else "إظهار المسار") }
                         FilledTonalButton(onClick = {
                             val fine = ContextCompat.checkSelfPermission(
                                 context, Manifest.permission.ACCESS_FINE_LOCATION
@@ -1196,6 +1141,32 @@ private fun RoadTrackerApp(
                 }
             }
         }
+                regionPendingDelete?.let { region ->
+    AlertDialog(
+        onDismissRequest = { regionPendingDelete = null },
+        title = { Text("حذف المنطقة نهائياً؟") },
+        text = { Text("سيتم حذف بيانات الخريطة المحفوظة لهذه المنطقة من الهاتف. لا يمكن استعادتها دون تنزيلها مرة أخرى.") },
+        confirmButton = {
+            TextButton(onClick = {
+                offlineRegionManager.delete(
+                    region.id,
+                    onDeleted = {
+                        regionPendingDelete = null
+                        offlineRegionsMessage = "تم حذف المنطقة وبياناتها"
+                        refreshOfflineRegions()
+                    },
+                    onError = {
+                        regionPendingDelete = null
+                        offlineRegionsMessage = "تعذر حذف المنطقة: $it"
+                    }
+                )
+            }) { Text("حذف نهائي", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = {
+            TextButton(onClick = { regionPendingDelete = null }) { Text("إلغاء") }
+        }
+    )
+}
         if (showPlaceNameDialog) {
             AlertDialog(
                 onDismissRequest = { showPlaceNameDialog = false },
@@ -1379,6 +1350,28 @@ private fun RoadTrackerApp(
                             Text("إعدادات التطبيق", style = MaterialTheme.typography.headlineSmall)
                             TextButton(onClick = { showSettings = false }) { Text("تم") }
                         }
+                        Text("الأماكن والمسار", style = MaterialTheme.typography.titleMedium)
+                        OutlinedButton(
+                            enabled = !placeImportRunning,
+                            onClick = { placeDatasetPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "text/*", "text/tab-separated-values", "application/octet-stream")) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (placeImportRunning) "جارٍ الاستيراد..." else "استيراد بيانات الأماكن") }
+                        if (placeImportStatus.isNotBlank()) {
+                            Text(placeImportStatus, style = MaterialTheme.typography.bodySmall)
+                        }
+                        OutlinedButton(
+                            onClick = { savedPlaceFilter = ""; showSettings = false; showSavedPlaces = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("الأماكن المحفوظة (${savedPlaces.size})") }
+                        OutlinedButton(
+                            enabled = routePoints.size >= 2,
+                            onClick = {
+                                routeVisible = !routeVisible
+                                appPreferences.edit().putBoolean("route_visible", routeVisible).apply()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (routeVisible) "إخفاء المسار" else "إظهار المسار") }
+                        Divider()
                         Text("الإرشاد الصوتي", style = MaterialTheme.typography.titleMedium)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1497,8 +1490,7 @@ private fun RoadTrackerApp(
                                 }
                             }
                         }
-                        Text("مسجل الطريق", style = MaterialTheme.typography.titleMedium)
-                        Text("الإصدار 1.0.0")
+                        Text("الإصدار 1.4.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
