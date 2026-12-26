@@ -37,7 +37,7 @@ class NamesAllLayersTest(unittest.TestCase):
         # Zoom interpolate nested inside "+" invalidates the symbol layer.
         self.assertNotIn('put("text-size", JSONArray().put("+")', MAIN)
         self.assertIn('put("text-size", JSONArray().put("interpolate")', MAIN)
-        self.assertIn('put("text-allow-overlap", true)', MAIN)
-        self.assertIn('put("text-ignore-placement", true)', MAIN)
+        self.assertIn('put("text-allow-overlap", false)', MAIN)
+        self.assertIn('put("text-ignore-placement", false)', MAIN)
 if __name__ == "__main__":
     unittest.main()

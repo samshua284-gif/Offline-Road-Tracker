@@ -20,8 +20,8 @@ class ClarityAllLayersTest(unittest.TestCase):
                      '"points_of_interest" -> listOf("#FBE8CF", "#B96F1E", "#7A4308", 8.0)',
                      '"airports" -> listOf("#D7DEE8", "#7E93AD", "#33506E", 6.0)'):
             self.assertIn(frag, KT)
-        self.assertIn('row.category == "place:city" -> Triple(4, 1, 15.0)', DB)
-        self.assertIn('row.category == "place:village" -> Triple(7, 4, 12.0)', DB)
+        self.assertIn('row.category == "place:city" -> Triple(5, 1, 15.0)', DB)
+        self.assertIn('row.category == "place:village" -> Triple(9, 4, 12.0)', DB)
     def test_satellite_pack_can_actually_build(self):
         # Root cause the clearer pack never published: the Oman grid at
         # 30 m exceeds the old 650M pixel cap, so the build refused itself.
@@ -42,6 +42,14 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn("PACK_REVISION = 2", ROAD)
         self.assertIn('"classification": "highway", "minZoom": 7', ROAD)
         self.assertIn('"classification": "building", "minZoom": 10', ROAD)
+    def test_label_density_and_arabic_first(self):
+        main=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn('.put("text-allow-overlap", false)', main)
+        self.assertNotIn('.put("text-allow-overlap", true)', main)
+        for frag in ('mountain:") -> Triple(9, 3','valley:") -> Triple(10, 8','waterway:") -> Triple(10, 9','relief:") -> Triple(10, 10'):
+            self.assertIn(frag, DB)
+        self.assertIn("arabicAlternate", DB)
+        self.assertIn("alternate_names FROM places", DB)
     def test_version(self):
         self.assertIn("versionCode = 20", GRADLE)
         self.assertIn('versionName = "1.19.0"', GRADLE)

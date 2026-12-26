@@ -343,13 +343,22 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             // Every searchable name also draws on the map in all four
             // layers — names must not live only in search results
             // (field report). No category filter here.
-            """SELECT name, name_ar, latitude, longitude, category, name_source FROM places
+            """SELECT name, name_ar, latitude, longitude, category, name_source, alternate_names FROM places
                ORDER BY name""".trimIndent(), null
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 val lat = cursor.getDouble(2); val lon = cursor.getDouble(3)
                 if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+                // Arabic first: name_ar, then any real Arabic-script
+                // alternate from the source, then the verbatim name.
+                // English remains only where no Arabic name exists in
+                // any source; nothing is translated or invented.
+                val arabicAlternate = (cursor.getString(6) ?: "").split('|')
+                    .map { it.trim() }.firstOrNull { alt ->
+                        alt.any { ch -> ch in '\u0600'..'\u06FF' }
+                    }
                 val display = cursor.getString(1)?.takeIf { it.isNotBlank() }
+                    ?: arabicAlternate
                     ?: cursor.getString(0)?.takeIf { it.isNotBlank() } ?: continue
                 rows.add(Row(display, cursor.getString(0) ?: "",
                     cursor.getString(4) ?: "", cursor.getString(5) ?: "", lat, lon))
@@ -398,17 +407,22 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             keys.forEach { key ->
                 keptByName.getOrPut(key) { mutableListOf() }.add(row.lat to row.lon)
             }
+            // Zoom-gated density (field screenshot: names stacked
+            // unreadably when zoomed out). Only cities/towns label the
+            // zoomed-out map; mountains, villages, wadis and relief
+            // enter as the user zooms in, and collision placement
+            // (allow-overlap=false) thins the rest by priority.
             val (minZoom, priority, textSize) = when {
-                row.category == "place:city" -> Triple(4, 1, 15.0)
-                row.category == "place:town" -> Triple(6, 2, 13.0)
-                row.category.startsWith("mountain:") -> Triple(6, 3, 11.5)
-                row.category.startsWith("valley:") -> Triple(7, 8, 11.0)
-                row.category == "place:village" -> Triple(7, 4, 12.0)
-                row.category.startsWith("waterway:") -> Triple(7, 9, 11.0)
-                row.category == "place:hamlet" -> Triple(9, 6, 11.0)
-                row.category == "place:isolated_dwelling" -> Triple(10, 7, 10.0)
-                row.category.startsWith("relief:") -> Triple(6, 10, 11.0)
-                else -> Triple(8, 11, 11.0)
+                row.category == "place:city" -> Triple(5, 1, 15.0)
+                row.category == "place:town" -> Triple(7, 2, 13.0)
+                row.category.startsWith("mountain:") -> Triple(9, 3, 11.5)
+                row.category.startsWith("valley:") -> Triple(10, 8, 11.0)
+                row.category == "place:village" -> Triple(9, 4, 12.0)
+                row.category.startsWith("waterway:") -> Triple(10, 9, 11.0)
+                row.category == "place:hamlet" -> Triple(11, 6, 11.0)
+                row.category == "place:isolated_dwelling" -> Triple(12, 7, 10.0)
+                row.category.startsWith("relief:") -> Triple(10, 10, 11.0)
+                else -> Triple(11, 11, 11.0)
             }
             val color = when (family) {
                 "waterway", "valley" -> "#1D5F7A"

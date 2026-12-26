@@ -57,7 +57,7 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn("<= 0.30", db)
         self.assertIn("normalized_name LIKE", db)
         self.assertIn('removePrefix("ال")', db)
-        self.assertIn('.put("text-padding", 2))', main)
+        self.assertIn('.put("text-padding", 4))', main)
 
     def test_search_box_top_and_keys_search(self):
         main=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -138,7 +138,7 @@ class NamesOnMap117Test(unittest.TestCase):
         main=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
         self.assertNotIn("WHERE category LIKE 'place:%'", db)
         self.assertIn("listOf(4, 5, 6, 7, 8, 9, 10, 11, 12)", main)
-        self.assertIn('.put("text-padding", 2))', main)
+        self.assertIn('.put("text-padding", 4))', main)
 
 
 class TerrainSquare118Test(unittest.TestCase):
