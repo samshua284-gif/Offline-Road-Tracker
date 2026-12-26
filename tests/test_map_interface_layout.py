@@ -25,12 +25,15 @@ class MapInterfaceLayoutTest(unittest.TestCase):
         self.assertIn('horizontalArrangement = Arrangement.SpaceBetween',MAIN)
         self.assertLess(loc,MAIN.index('Icons.Default.Menu'))
     def test_settings_layers_grey_transparent_white(self):
-        self.assertEqual(MAIN.count('containerColor = Color.White.copy(alpha = 0.55f)'),4)
-        self.assertEqual(MAIN.count('contentColor = Color(0xFF616161)'),4)
+        self.assertEqual(MAIN.count('containerColor = Color.White.copy(alpha = 0.55f)'),5)
+        self.assertEqual(MAIN.count('contentColor = Color(0xFF616161)'),5)
         self.assertGreaterEqual(MAIN.count('tint = Color(0xFF616161)'),4)
     def test_version(self):
-        self.assertIn('versionCode = 7',GRADLE); self.assertIn('versionName = "1.6.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.6.0")',MAIN)
+        self.assertIn('versionCode = 8',GRADLE); self.assertIn('versionName = "1.7.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.7.0")',MAIN)
+        self.assertIn('contentDescription = "البوصلة"',MAIN)
+        self.assertIn('addOnCameraMoveListener',MAIN)
+        self.assertIn('.bearing(0.0)',MAIN)
     def test_inspiration_interface(self):
         for label in ['"نوع الخريطة"','"خريطة الطريق"','"القمر الصناعي"','"هجين"','"التضاريس"',
                       '"الطرق المحفوظة (${tripHistory.size})"','"يبدأ"','Icons.Default.Menu',

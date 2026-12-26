@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.window.Dialog
@@ -319,6 +321,17 @@ private fun RoadTrackerApp(
     var routeVisible by remember { mutableStateOf(appPreferences.getBoolean("route_visible", true)) }
     var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
+    var mapBearing by remember { mutableStateOf(0.0) }
+    // Compass stays visible in the interface: needle follows map bearing.
+    DisposableEffect(mapInstance) {
+        val map = mapInstance
+        if (map == null) { onDispose { } } else {
+            mapBearing = map.cameraPosition.bearing
+            val listener = MapLibreMap.OnCameraMoveListener { mapBearing = map.cameraPosition.bearing }
+            map.addOnCameraMoveListener(listener)
+            onDispose { map.removeOnCameraMoveListener(listener) }
+        }
+    }
     var selectedMapCoordinate by remember { mutableStateOf<LatLng?>(null) }
     val savedPlacesPreferences = remember {
         context.getSharedPreferences("saved_places", android.content.Context.MODE_PRIVATE)
@@ -918,6 +931,33 @@ private fun RoadTrackerApp(
                             ) {
                                 Icon(Icons.Default.Layers, contentDescription = "طبقات الخرائط",
                                     modifier = Modifier.size(26.dp), tint = Color(0xFF616161))
+                            }
+                            // Compass always visible; tap returns map to north.
+                            FilledTonalButton(
+                                onClick = {
+                                    mapInstance?.let { map ->
+                                        map.animateCamera(
+                                            org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                                                CameraPosition.Builder(map.cameraPosition).bearing(0.0).build()
+                                            )
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.size(52.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color.White.copy(alpha = 0.55f),
+                                    contentColor = Color(0xFF616161)
+                                )
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("N", style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFB71C1C))
+                                    Icon(Icons.Default.Navigation, contentDescription = "البوصلة",
+                                        modifier = Modifier.size(22.dp).rotate((-mapBearing).toFloat()),
+                                        tint = Color(0xFFB71C1C))
+                                }
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1922,7 +1962,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.6.0")
+                        Text("الإصدار 1.7.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
