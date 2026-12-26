@@ -719,7 +719,9 @@ private fun RoadTrackerApp(
                 map.uiSettings.isCompassEnabled = false
                 val emptyStyle = """{"version":8,"sources":{},"layers":[{"id":"offline-empty-background","type":"background","paint":{"background-color":"#E9E6DF"}}]}"""
                 map.setStyle(Style.Builder().fromJson(emptyStyle)) { mapInstance = map }
-                map.addOnMapClickListener { coordinate ->
+                // Simple tap does nothing; a slightly long press opens the
+                // small save/copy coordinates box.
+                map.addOnMapLongClickListener { coordinate ->
                     selectedMapCoordinate = coordinate
                     true
                 }
@@ -1097,7 +1099,7 @@ private fun RoadTrackerApp(
                     }
                     selectedMapCoordinate?.let { coordinate ->
                         Card(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.widthIn(max = 300.dp).align(Alignment.End),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.58f)
                             ),
@@ -1107,10 +1109,9 @@ private fun RoadTrackerApp(
                             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                         ) {
                             Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text("إحداثيات الموقع المحدد", style = MaterialTheme.typography.labelMedium)
                                 Text(
                                     String.format(Locale.US, "%.6f, %.6f", coordinate.latitude, coordinate.longitude),
                                     style = MaterialTheme.typography.bodySmall

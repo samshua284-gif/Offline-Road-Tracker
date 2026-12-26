@@ -274,8 +274,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             }
             return key
         }
-        data class Row(val name: String, val category: String, val source: String,
-                       val lat: Double, val lon: Double)
+        data class Row(val name: String, val altName: String, val category: String,
+                       val source: String, val lat: Double, val lon: Double)
         val rows = mutableListOf<Row>()
         readableDatabase.rawQuery(
             """SELECT name, name_ar, latitude, longitude, category, name_source FROM places
@@ -289,8 +289,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
                 val display = cursor.getString(1)?.takeIf { it.isNotBlank() }
                     ?: cursor.getString(0)?.takeIf { it.isNotBlank() } ?: continue
-                rows.add(Row(display, cursor.getString(4) ?: "",
-                    cursor.getString(5) ?: "", lat, lon))
+                rows.add(Row(display, cursor.getString(0) ?: "",
+                    cursor.getString(4) ?: "", cursor.getString(5) ?: "", lat, lon))
             }
         }
         // HOT waterways already carry line labels in every vector package;
@@ -299,7 +299,10 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             .filter { it.category.startsWith("waterway:") && it.source != "geonames-oman" }
             .map { nameKey(it.name) to (kotlin.math.round(it.lat * 20).toInt() to
                     kotlin.math.round(it.lon * 20).toInt()) }.toSet()
-        val seen = mutableSetOf<Triple<String, Int, Int>>()
+        // One name, one label per area — across ALL families and sources.
+        // The same area arrived as place + mountain + valley + waterway and
+        // each family drew its own copy; family must not be part of the key.
+        val keptByName = mutableMapOf<String, MutableList<Pair<Double, Double>>>()
         val features = JSONArray()
         val ordered = rows.sortedWith(compareBy<Row> { row ->
             when {
@@ -321,7 +324,18 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             val cellLon = kotlin.math.round(row.lon * 20).toInt()
             if (family == "waterway" &&
                 (nameKey(row.name) to (cellLat to cellLon)) in vectorWaterwayKeys) continue
-            if (!seen.add(Triple(family + "|" + nameKey(row.name), cellLat, cellLon))) continue
+            val keys = listOf(nameKey(row.name), nameKey(row.altName))
+                .filter { it.isNotBlank() }.distinct()
+            val duplicate = keys.any { key ->
+                keptByName[key]?.any { (keptLat, keptLon) ->
+                    kotlin.math.abs(keptLat - row.lat) <= 0.04 &&
+                        kotlin.math.abs(keptLon - row.lon) <= 0.04
+                } == true
+            }
+            if (duplicate) continue
+            keys.forEach { key ->
+                keptByName.getOrPut(key) { mutableListOf() }.add(row.lat to row.lon)
+            }
             val (minZoom, priority, textSize) = when {
                 row.category == "place:city" -> Triple(5, 1, 15.0)
                 row.category == "place:town" -> Triple(7, 2, 13.0)

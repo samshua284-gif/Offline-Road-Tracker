@@ -28,6 +28,14 @@ class FastDownloadTest(unittest.TestCase):
     def test_measured_speed_shown(self):
         self.assertIn("KEY_PROGRESS_SPEED_BPS", WK)
         self.assertIn("السرعة المقاسة", MAIN)
+    def test_long_press_small_coordinates_box(self):
+        self.assertIn("addOnMapLongClickListener", MAIN)
+        self.assertNotIn("addOnMapClickListener", MAIN)
+        self.assertIn("widthIn(max = 300.dp)", MAIN)
+    def test_one_name_one_label_per_area(self):
+        db = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDatabase.kt").read_text(encoding="utf-8")
+        self.assertIn("keptByName", db)
+        self.assertNotIn('family + "|" + nameKey', db)
     def test_segment_bounds_cover_file_exactly(self):
         for total in (375_255_975, 8 * 1024 * 1024, 100_000_001):
             n = 6; size = total // n
