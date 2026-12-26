@@ -541,15 +541,19 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("raster-opacity", if (installed.layerType == "hybrid") 0.94 else 1.0)
                                 .put("raster-resampling", "linear")
                                 .put("raster-fade-duration", 0)
-                                // Natural colour: satellite imagery is shown
-                                // exactly as captured (no contrast/saturation
-                                // boost — that turned desert rock fiery like
-                                // a volcano); hybrid is only slightly muted
-                                // under its vector geometry.
-                                .put("raster-contrast", 0.0)
-                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.05 else 0.0)
+                                // Natural colour, highlights tamed: the
+                                // installed imagery itself is over-bright
+                                // (field screenshot: washed-out glaring
+                                // desert), so compress the top of the
+                                // brightness range and ease saturation
+                                // instead of boosting anything — boosting
+                                // turned desert rock fiery like a volcano.
+                                // Hybrid stays slightly more muted under
+                                // its vector geometry.
+                                .put("raster-contrast", 0.04)
+                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.12 else -0.08)
                                 .put("raster-brightness-min", 0.0)
-                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.99 else 1.0))
+                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.84 else 0.80))
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"

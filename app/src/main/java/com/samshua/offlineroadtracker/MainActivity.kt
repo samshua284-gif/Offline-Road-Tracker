@@ -743,7 +743,9 @@ private fun RoadTrackerApp(
             map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
             searchMarker?.let { map.removeMarker(it) }
             searchMarker = map.addMarker(MarkerOptions().position(point).title(place.displayName))
-            selectedMapCoordinate = point
+            // Tapping a search result only moves to it and marks it; the
+            // save/copy coordinates box opens only on a slightly long press.
+            selectedMapCoordinate = null
             searchStatus = "تم تحديد ${place.displayName} من قاعدة البيانات المحلية"
             offlineSearchResults = emptyList()
         }
@@ -775,7 +777,7 @@ private fun RoadTrackerApp(
                 map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
                 searchMarker?.let { map.removeMarker(it) }
                 searchMarker = map.addMarker(MarkerOptions().position(point).title("الموقع المحدد"))
-                selectedMapCoordinate = point
+                selectedMapCoordinate = null
                 searchStatus = "تم الانتقال إلى الإحداثيات"
             }
             return
@@ -815,7 +817,7 @@ private fun RoadTrackerApp(
             map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
             searchMarker?.let { map.removeMarker(it) }
             searchMarker = map.addMarker(MarkerOptions().position(point).title(place.name))
-            selectedMapCoordinate = point
+            selectedMapCoordinate = null
             searchStatus = "تم تحديد المكان المحفوظ: ${place.name}"
         }
         showSavedPlaces = false
