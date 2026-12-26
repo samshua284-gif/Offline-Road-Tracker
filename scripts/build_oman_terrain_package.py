@@ -106,38 +106,52 @@ def normalized_boundary(metadata: dict, output: Path) -> tuple[dict, dict, str]:
 def encode_terrarium_geotiff(source_path: Path, output_path: Path) -> dict:
     import numpy as np
     import rasterio
+    from rasterio.windows import Window
     with rasterio.open(source_path) as src:
         if src.crs is None or src.crs.to_string() != "EPSG:3857":
             raise ValueError("Clipped DEM must be in EPSG:3857 before tile encoding")
         if src.count < 2:
             raise ValueError("Clipped DEM must contain elevation and alpha mask bands")
-        elevation = src.read(1).astype("float64")
-        alpha = src.read(2)
-        valid = (alpha > 0) & np.isfinite(elevation)
-        if src.nodata is not None:
-            valid &= elevation != src.nodata
-        if not np.any(valid):
-            raise ValueError("Oman clipped DEM contains no valid elevation samples")
-        minimum, maximum = float(elevation[valid].min()), float(elevation[valid].max())
-        if minimum < -32768 or maximum >= 32768:
-            raise ValueError("Elevation values exceed Terrarium encoding limits")
-        packed = np.zeros(elevation.shape, dtype=np.uint32)
-        packed[valid] = np.rint((elevation[valid] + 32768.0) * 256.0).astype(np.uint32)
-        rgba = np.zeros((4, elevation.shape[0], elevation.shape[1]), dtype=np.uint8)
-        rgba[0] = ((packed >> 16) & 255).astype(np.uint8)
-        rgba[1] = ((packed >> 8) & 255).astype(np.uint8)
-        rgba[2] = (packed & 255).astype(np.uint8)
-        rgba[3] = np.where(valid, 255, 0).astype(np.uint8)
         profile = src.profile.copy()
         profile.update(driver="GTiff", count=4, dtype="uint8", nodata=None,
                        compress="DEFLATE", tiled=True, blockxsize=256, blockysize=256,
                        photometric="RGB", interleave="pixel")
+        # Encode in row strips: the full 30 m Oman grid is over a billion
+        # pixels, and whole-array float64 copies would exhaust build memory.
+        minimum = None
+        maximum = None
+        valid_total = 0
         with rasterio.open(output_path, "w", **profile) as dst:
-            dst.write(rgba)
+            for row in range(0, src.height, 512):
+                height = min(512, src.height - row)
+                window = Window(0, row, src.width, height)
+                elevation = src.read(1, window=window).astype("float64")
+                alpha = src.read(2, window=window)
+                valid = (alpha > 0) & np.isfinite(elevation)
+                if src.nodata is not None:
+                    valid &= elevation != src.nodata
+                if np.any(valid):
+                    lo = float(elevation[valid].min())
+                    hi = float(elevation[valid].max())
+                    minimum = lo if minimum is None else min(minimum, lo)
+                    maximum = hi if maximum is None else max(maximum, hi)
+                    valid_total += int(valid.sum())
+                packed = np.zeros(elevation.shape, dtype=np.uint32)
+                packed[valid] = np.rint((elevation[valid] + 32768.0) * 256.0).astype(np.uint32)
+                rgba = np.zeros((4, height, src.width), dtype=np.uint8)
+                rgba[0] = ((packed >> 16) & 255).astype(np.uint8)
+                rgba[1] = ((packed >> 8) & 255).astype(np.uint8)
+                rgba[2] = (packed & 255).astype(np.uint8)
+                rgba[3] = np.where(valid, 255, 0).astype(np.uint8)
+                dst.write(rgba, window=window)
             dst.colorinterp = (rasterio.enums.ColorInterp.red, rasterio.enums.ColorInterp.green,
                                rasterio.enums.ColorInterp.blue, rasterio.enums.ColorInterp.alpha)
+        if minimum is None or valid_total == 0:
+            raise ValueError("Oman clipped DEM contains no valid elevation samples")
+        if minimum < -32768 or maximum >= 32768:
+            raise ValueError("Elevation values exceed Terrarium encoding limits")
         return {"minElevationMetres": minimum, "maxElevationMetres": maximum,
-                "validPixelCount": int(valid.sum()), "width": int(src.width), "height": int(src.height)}
+                "validPixelCount": valid_total, "width": int(src.width), "height": int(src.height)}
 
 
 def validate_pmtiles(path: Path) -> dict:
@@ -207,14 +221,14 @@ def build(args: argparse.Namespace) -> dict:
     # Nearest resampling for MBTILES overviews: bilinear averaging of
     # Terrarium-encoded RGB destroys elevation at low zooms, so relief
     # vanished zoomed out (field video). Nearest keeps valid encoded
-    # elevation samples at every overview zoom (35 m, zoom 12 pack).
+    # elevation samples at every overview zoom (30 m native grid, zoom 13 pack).
     run(["gdalwarp", "-overwrite", "-cutline", str(boundary_path), "-crop_to_cutline",
-         "-dstalpha", "-t_srs", "EPSG:3857", "-tr", "35", "35", "-r", "bilinear",
+         "-dstalpha", "-t_srs", "EPSG:3857", "-tr", "30", "30", "-r", "bilinear",
          "-multi", "-wo", "NUM_THREADS=2", "-co", "COMPRESS=DEFLATE",
          "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(vrt), str(clipped)])
     quality = encode_terrarium_geotiff(clipped, encoded)
     run(["gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
-         "-co", "MINZOOM=0", "-co", "MAXZOOM=12", "-co", "RESAMPLING=nearest",
+         "-co", "MINZOOM=0", "-co", "MAXZOOM=13", "-co", "RESAMPLING=nearest",
          str(encoded), str(mbtiles)])
     run(["pmtiles", "convert", str(mbtiles), str(pmtiles)])
     tile_info = validate_pmtiles(pmtiles)
@@ -244,7 +258,7 @@ def build(args: argparse.Namespace) -> dict:
                     "encoding": "terrarium"}],
         "dataQuality": {
             "elevationModelType": "DSM", "nativeResolutionMetres": 30,
-            "processingResolutionMetres": 35, "verticalUnits": "metres",
+            "processingResolutionMetres": 30, "verticalUnits": "metres",
             "boundarySource": boundary_url, "boundarySha256": boundary_manifest["boundarySha256"],
             "sourceTileCount": len(dem_manifest["tiles"]), "sourceBytes": source_total,
             "validPixelCount": quality["validPixelCount"],

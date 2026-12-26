@@ -23,21 +23,21 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn("buildOfflineStyleJsonLocked(it.packageId, overImagery = true, reliefBase", MANAGER_KT)
         self.assertIn('layer.optString("type") == "background") continue', MANAGER_KT)
 
-    def test_dem_tile_size_256_raster_256(self):
+    def test_dem_tile_size_128_raster_128_retina(self):
         # True 256: declaring 512 covered the camera with a DEM tile one
         # zoom coarser, so relief faded on zoom-out (still in 1.14.0).
-        self.assertIn('if (role == "raster-dem") source.put("tileSize", 256)',
+        self.assertIn('if (role == "raster-dem") source.put("tileSize", 128)',
                       MANAGER_KT)
         self.assertNotIn('source.put("tileSize", 512)', MANAGER_KT)
-        self.assertIn('if (role == "raster") source.put("tileSize", 256)',
+        self.assertIn('if (role == "raster") source.put("tileSize", 128)',
                       MANAGER_KT)
 
     def test_hillshade_visible_to_zoom_24(self):
         self.assertIn('.put("minzoom", 0.0).put("maxzoom", 24.0)', MANAGER_KT)
 
     def test_version_and_engine(self):
-        self.assertIn("versionCode = 19", GRADLE)
-        self.assertIn('versionName = "1.18.0"', GRADLE)
+        self.assertIn("versionCode = 20", GRADLE)
+        self.assertIn('versionName = "1.19.0"', GRADLE)
         self.assertIn("org.maplibre.gl:android-sdk:13.8.1", GRADLE)
 
     def test_relief_visible_when_zoomed_out(self):
@@ -90,7 +90,7 @@ class TerrainReliefZoomOut115Test(unittest.TestCase):
     def test_terrain_pack_tiles_from_zoom_zero(self):
         script = (ROOT / "scripts/build_oman_terrain_package.py").read_text(encoding="utf-8")
         self.assertIn('"MINZOOM=0"', script)
-        self.assertIn('"MAXZOOM=12"', script)
+        self.assertIn('"MAXZOOM=13"', script)
 
 
 class SearchExactHideBack115Test(unittest.TestCase):
@@ -137,7 +137,7 @@ class NamesOnMap117Test(unittest.TestCase):
         db=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDatabase.kt").read_text(encoding="utf-8")
         main=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
         self.assertNotIn("WHERE category LIKE 'place:%'", db)
-        self.assertIn("listOf(5, 6, 7, 8, 9, 10, 11, 12)", main)
+        self.assertIn("listOf(4, 5, 6, 7, 8, 9, 10, 11, 12)", main)
         self.assertIn('.put("text-padding", 2))', main)
 
 
