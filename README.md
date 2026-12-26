@@ -22,7 +22,7 @@ The package draws every layer's native geometry (polygon fill, line, point) and 
 
 ### Terrain
 
-The terrain package clips Copernicus DEM GLO-30 to Oman, encodes it as Terrarium raster-DEM PMTiles at 35 m processing resolution to zoom 12, and renders hillshade offline. Copernicus DEM is a digital surface model (DSM), not bare-earth terrain.
+The terrain package clips Copernicus DEM GLO-30 to Oman, encodes it as Terrarium raster-DEM PMTiles at 35 m processing resolution to zoom 12, and renders elevation colour relief under hillshade offline at every zoom (true 256px DEM tiles, tiles from zoom 0), so mountain features stay visible when zooming out. Copernicus DEM is a digital surface model (DSM), not bare-earth terrain.
 
 ### Satellite and Hybrid
 

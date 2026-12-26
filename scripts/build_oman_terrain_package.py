@@ -211,7 +211,7 @@ def build(args: argparse.Namespace) -> dict:
          "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", str(vrt), str(clipped)])
     quality = encode_terrarium_geotiff(clipped, encoded)
     run(["gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
-         "-co", "MINZOOM=5", "-co", "MAXZOOM=12", "-co", "RESAMPLING=bilinear",
+         "-co", "MINZOOM=0", "-co", "MAXZOOM=12", "-co", "RESAMPLING=bilinear",
          str(encoded), str(mbtiles)])
     run(["pmtiles", "convert", str(mbtiles), str(pmtiles)])
     tile_info = validate_pmtiles(pmtiles)

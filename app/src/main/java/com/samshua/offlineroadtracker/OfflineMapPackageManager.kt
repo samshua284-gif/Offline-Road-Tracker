@@ -476,7 +476,7 @@ internal class OfflineMapPackageManager(context: Context) {
         buildOfflineStyleJsonLocked(packageId)
     }
 
-    private fun buildOfflineStyleJsonLocked(packageId: String, overImagery: Boolean = false): String? {
+    private fun buildOfflineStyleJsonLocked(packageId: String, overImagery: Boolean = false, reliefBase: Boolean = false): String? {
         if (!packageId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) return null
         val directory = File(root, packageId).canonicalFile
         if (!directory.isDirectory || !directory.path.startsWith(root.canonicalPath + File.separator)) return null
@@ -517,13 +517,16 @@ internal class OfflineMapPackageManager(context: Context) {
                 pmtilesZoomRange(file)?.let { (tileMinZoom, tileMaxZoom) ->
                     source.put("minzoom", tileMinZoom).put("maxzoom", tileMaxZoom)
                 }
-                // DEM tiles are 256px, but declaring tileSize 512 keeps the
-                // hillshade covering zoom on the camera zoom instead of one
-                // level deeper, so zooming past the package maximum (11)
-                // overzooms the deepest DEM tile by one level less and the
-                // relief stays complete instead of breaking into holes.
+                // DEM tiles are really 256px. Declaring 512 (1.3.0) made
+                // MapLibre cover the camera with a DEM tile one zoom level
+                // coarser than the camera, so on zoom-out the relief slope
+                // was computed from an ever smoother tile and the terrain
+                // features faded away (field video, still in 1.14.0).
+                // Declaring the true 256 keeps the covering DEM zoom on
+                // the camera zoom; the declared source maxzoom still
+                // overzooms the deepest tile when zooming in past it.
                 if (role == "raster") source.put("tileSize", 256)
-                if (role == "raster-dem") source.put("tileSize", 512)
+                if (role == "raster-dem") source.put("tileSize", 256)
                 if (role == "raster-dem") source.put("encoding", asset.getString("encoding"))
                 sources.put(sourceId, source)
 
@@ -644,7 +647,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put(JSONArray().put("geometry-type")).put("Polygon"))
                                     .put("paint", JSONObject()
                                         .put("fill-color", fillColor)
-                                        .put("fill-opacity", if (onImagery) 0.95 else if (sourceLayer == "buildings") 0.9 else 0.55)
+                                        .put("fill-opacity", if (reliefBase) 0.30 else if (onImagery) 0.95 else if (sourceLayer == "buildings") 0.9 else 0.55)
                                         .put("fill-outline-color", lineColor))
                             )
                             layers.put(
@@ -771,17 +774,46 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("interpolate").put(JSONArray().put("linear"))
                                 .put(JSONArray().put("zoom"))
                                 .also { expr -> stops.forEach { (z, v) -> expr.put(z).put(v) } })
-                            .put("hillshade-shadow-color", "#3E2F1E")
+                            .put("hillshade-shadow-color", "#2A1D10")
                             .put("hillshade-highlight-color", "#FFFFFF")
-                            .put("hillshade-accent-color", "#6B4F2A")
+                            .put("hillshade-accent-color", "#54381A")
                             .put("hillshade-illumination-direction", 315)
+                            .put("hillshade-illumination-anchor", "map")
+                        // Elevation tint under the hillshade: mountain masses
+                        // stay visible zoomed out even where slope shading
+                        // alone fades, because colour follows height itself,
+                        // not slope per screen pixel. Strongest zoomed out,
+                        // gentler close in so detail stays readable.
+                        layers.put(
+                            JSONObject().put("id", "offline-terrain-color-relief").put("type", "color-relief")
+                                .put("source", sourceId)
+                                .put("minzoom", 0.0).put("maxzoom", 24.0)
+                                .put("paint", JSONObject()
+                                    .put("color-relief-color", JSONArray()
+                                        .put("interpolate").put(JSONArray().put("linear"))
+                                        .put(JSONArray().put("elevation"))
+                                        .put(-10.0).put("#E8E0C8")
+                                        .put(0.0).put("#E3D7B4")
+                                        .put(100.0).put("#DCC79A")
+                                        .put(300.0).put("#CFAF7E")
+                                        .put(600.0).put("#BE9663")
+                                        .put(1000.0).put("#A67C4E")
+                                        .put(1500.0).put("#8A6238")
+                                        .put(2500.0).put("#6E4A28")
+                                        .put(3000.0).put("#5A3A20"))
+                                    .put("color-relief-opacity", JSONArray()
+                                        .put("interpolate").put(JSONArray().put("linear"))
+                                        .put(JSONArray().put("zoom"))
+                                        .put(0.0).put(0.95).put(10.0).put(0.9)
+                                        .put(13.0).put(0.55).put(16.0).put(0.35)))
+                        )
                         layers.put(
                             JSONObject().put("id", "offline-terrain-hillshade").put("type", "hillshade")
                                 .put("source", sourceId)
                                 .put("minzoom", 0.0).put("maxzoom", 24.0)
                                 .put("paint", hillshadePaint(listOf(
-                                    0.0 to 1.0, 5.0 to 1.0, 9.0 to 0.95,
-                                    12.0 to 0.85, 15.0 to 0.7, 24.0 to 0.7)))
+                                    0.0 to 1.0, 5.0 to 1.0, 9.0 to 1.0,
+                                    12.0 to 0.95, 15.0 to 0.8, 24.0 to 0.8)))
                         )
                         layers.put(
                             JSONObject().put("id", "offline-terrain-hillshade-boost").put("type", "hillshade")
@@ -804,7 +836,7 @@ internal class OfflineMapPackageManager(context: Context) {
                 .put("type", "background")
                 .put("paint", JSONObject().put("background-color", when (installed.layerType) {
                     "satellite", "hybrid" -> "#20242A"
-                    "terrain" -> "#DFD2B4"
+                    "terrain" -> "#D8C69C"
                     else -> "#EFEADF"
                 }))
             val renderedLayers = JSONArray().put(backgroundLayer)
@@ -830,7 +862,7 @@ internal class OfflineMapPackageManager(context: Context) {
                         .sortedBy { if (it.region == installed.region) 0 else 1 }
                         .firstOrNull()
                     val roadStyle = roadPackage?.let {
-                        buildOfflineStyleJsonLocked(it.packageId, overImagery = true)
+                        buildOfflineStyleJsonLocked(it.packageId, overImagery = true, reliefBase = installed.layerType == "terrain")
                     }?.let { JSONObject(it) }
                     if (roadStyle != null) {
                         val roadSources = roadStyle.getJSONObject("sources")

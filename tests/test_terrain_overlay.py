@@ -20,12 +20,15 @@ class TerrainOverlayTest(unittest.TestCase):
             'installed.layerType in setOf("terrain", "satellite", "hybrid")',
             MANAGER_KT)
         self.assertIn('it.layerType == "road"', MANAGER_KT)
-        self.assertIn("buildOfflineStyleJsonLocked(it.packageId, overImagery = true)", MANAGER_KT)
+        self.assertIn("buildOfflineStyleJsonLocked(it.packageId, overImagery = true, reliefBase", MANAGER_KT)
         self.assertIn('layer.optString("type") == "background") continue', MANAGER_KT)
 
-    def test_dem_tile_size_512_raster_256(self):
-        self.assertIn('if (role == "raster-dem") source.put("tileSize", 512)',
+    def test_dem_tile_size_256_raster_256(self):
+        # True 256: declaring 512 covered the camera with a DEM tile one
+        # zoom coarser, so relief faded on zoom-out (still in 1.14.0).
+        self.assertIn('if (role == "raster-dem") source.put("tileSize", 256)',
                       MANAGER_KT)
+        self.assertNotIn('source.put("tileSize", 512)', MANAGER_KT)
         self.assertIn('if (role == "raster") source.put("tileSize", 256)',
                       MANAGER_KT)
 
@@ -33,8 +36,8 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn('.put("minzoom", 0.0).put("maxzoom", 24.0)', MANAGER_KT)
 
     def test_version_and_engine(self):
-        self.assertIn("versionCode = 15", GRADLE)
-        self.assertIn('versionName = "1.14.0"', GRADLE)
+        self.assertIn("versionCode = 16", GRADLE)
+        self.assertIn('versionName = "1.15.0"', GRADLE)
         self.assertIn("org.maplibre.gl:android-sdk:13.8.1", GRADLE)
 
     def test_relief_visible_when_zoomed_out(self):
@@ -42,10 +45,10 @@ class TerrainOverlayTest(unittest.TestCase):
         # exaggeration interpolates by zoom, strongest zoomed out, with a
         # low-zoom booster layer and deep shadow colours.
         self.assertIn('"interpolate"', MANAGER_KT)
-        self.assertIn("0.0 to 1.0, 5.0 to 1.0, 9.0 to 0.95", MANAGER_KT)
+        self.assertIn("0.0 to 1.0, 5.0 to 1.0, 9.0 to 1.0", MANAGER_KT)
         self.assertIn("offline-terrain-hillshade-boost", MANAGER_KT)
         self.assertIn("10.0 to 0.55, 12.0 to 0.0", MANAGER_KT)
-        self.assertIn('"hillshade-shadow-color", "#3E2F1E"', MANAGER_KT)
+        self.assertIn('"hillshade-shadow-color", "#2A1D10"', MANAGER_KT)
         self.assertNotIn('"hillshade-exaggeration", 0.65', MANAGER_KT)
 
     def test_labels_once_and_search_fallback(self):
@@ -68,3 +71,23 @@ class TerrainOverlayTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TerrainReliefZoomOut115Test(unittest.TestCase):
+    def test_color_relief_under_hillshade_all_zooms(self):
+        self.assertIn('"offline-terrain-color-relief"', MANAGER_KT)
+        self.assertIn('.put("type", "color-relief")', MANAGER_KT)
+        self.assertIn('JSONArray().put("elevation")', MANAGER_KT)
+        self.assertLess(MANAGER_KT.index("offline-terrain-color-relief"),
+                        MANAGER_KT.index("offline-terrain-hillshade"))
+        self.assertIn('.put(0.0).put(0.95).put(10.0).put(0.9)', MANAGER_KT)
+
+    def test_overlay_fills_do_not_cover_relief(self):
+        self.assertIn("reliefBase: Boolean = false", MANAGER_KT)
+        self.assertIn('reliefBase = installed.layerType == "terrain"', MANAGER_KT)
+        self.assertIn("if (reliefBase) 0.30", MANAGER_KT)
+
+    def test_terrain_pack_tiles_from_zoom_zero(self):
+        script = (ROOT / "scripts/build_oman_terrain_package.py").read_text(encoding="utf-8")
+        self.assertIn('"MINZOOM=0"', script)
+        self.assertIn('"MAXZOOM=12"', script)
