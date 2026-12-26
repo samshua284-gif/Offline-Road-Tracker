@@ -13,6 +13,7 @@ except ImportError:
     from inspect_oman_assets import HOT_HOSTS, MAX_ASSET_BYTES, download_asset, inspect_pmtiles
 
 ATTRIBUTION = "© OpenStreetMap contributors"
+# Landmarks/labels pack merged with the app download directly (1.11.0).
 # Pack revision appended to the source-data date: the 12-layer places/buildings/
 # landmarks pack must outrank the old roads+waterways-only pack built from the
 # same source date, or the app never sees it as a download update.
