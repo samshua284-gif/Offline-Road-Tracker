@@ -13,6 +13,10 @@ except ImportError:
     from inspect_oman_assets import HOT_HOSTS, MAX_ASSET_BYTES, download_asset, inspect_pmtiles
 
 ATTRIBUTION = "© OpenStreetMap contributors"
+# Pack revision appended to the source-data date: the 12-layer places/buildings/
+# landmarks pack must outrank the old roads+waterways-only pack built from the
+# same source date, or the app never sees it as a download update.
+PACK_REVISION = 1
 EXPECTED_COLLECTIONS = {
     "hotosm_omn_buildings": {"layer": "buildings", "file": "oman-buildings.pmtiles",
         "sourceId": "hot-osm-oman-buildings", "labelId": "building-names",
@@ -198,7 +202,8 @@ def make_manifest(collections: dict[str, dict[str, Any]],
     })
     return {
         "packageSchemaVersion": 1, "packageId": "oman-roads-osm",
-        "version": min(timestamps).strftime("%Y.%m.%d"), "region": "OM", "layerType": "road",
+        "version": min(timestamps).strftime("%Y.%m.%d") + f".{PACK_REVISION}",
+        "dataUpdatedAt": min(timestamps).strftime("%Y.%m.%d"), "region": "OM", "layerType": "road",
         "sources": sources, "assets": assets,
         "glyphs": {
             "template": "glyphs/{fontstack}/{range}.pbf", "fontStack": FONT_STACK,

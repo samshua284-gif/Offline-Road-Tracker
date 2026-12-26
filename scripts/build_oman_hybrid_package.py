@@ -85,6 +85,15 @@ def parse_update(value):
         try: return dt.datetime.strptime(text,"%Y.%m.%d").replace(tzinfo=dt.timezone.utc)
         except ValueError: raise ValueError("Unsupported source data update timestamp: "+text)
 
+def hybrid_version(road_version,sat_version):
+    # Carry the road pack revision (4th dotted part) so a hybrid rebuilt with
+    # the landmarks road pack outranks the previous hybrid of the same date.
+    base=max(str(road_version),str(sat_version))
+    parts=str(road_version).split(".")
+    if len(parts)>3 and parts[3].isdigit() and len(base.split("."))==3:
+        return base+"."+parts[3]
+    return base
+
 def build(road_path,sat_path,out_path):
     road,rf=read_package(road_path,"road")
     sat,sf=read_package(sat_path,"satellite")
@@ -106,7 +115,7 @@ def build(road_path,sat_path,out_path):
         if name in payload or name not in rf: raise ValueError("Missing/duplicate glyph")
         payload[name]=rf[name]
     manifest={"packageSchemaVersion":1,"packageId":"oman-hybrid-sentinel2-osm",
-      "version":max(str(road["version"]),str(sat["version"])),
+      "version":hybrid_version(road["version"],sat["version"]),
       "dataUpdatedAt":max(
           [(str(road.get("dataUpdatedAt") or road["version"]),parse_update(road.get("dataUpdatedAt") or road["version"])),
            (str(sat.get("dataUpdatedAt") or sat["version"]),parse_update(sat.get("dataUpdatedAt") or sat["version"]))],

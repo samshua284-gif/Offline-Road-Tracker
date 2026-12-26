@@ -430,6 +430,7 @@ private fun RoadTrackerApp(
         mutableStateOf(appPreferences.getString("active_offline_map_package", null))
     }
     var mapPackageStatus by remember { mutableStateOf("لم يتم استيراد حزم خرائط PMTiles بعد") }
+    val mergedLandmarksWorkIds = remember { mutableSetOf<java.util.UUID>() }
     LaunchedEffect(offlineDownloadWorkInfos) {
         // WorkManager returns every historical item for a tag. Select the newest
         // package attempt by its persisted start time so an older success cannot
@@ -460,7 +461,35 @@ private fun RoadTrackerApp(
                     val region = latestPackageWork.outputData
                         .getString(OfflineAssetDownloadWorker.KEY_RESULT_REGION) ?: ""
                     mapPackageStatus = if (layer == "country") {
-                        "اكتمل تنزيل عُمان وتثبيت الطبقات الأربع معاً • $region"
+                        // Landmarks/labels zip is merged with the download directly:
+                        // if the published road/hybrid pack (places, buildings,
+                        // landmarks and their labels) is newer than what the
+                        // country bundle carried, fetch and install it now in the
+                        // same flow instead of asking for a manual ZIP import.
+                        val installedNow = installedMapPackages
+                        val firstMergeCheck = mergedLandmarksWorkIds.add(latestPackageWork.id)
+                        val catalog = if (!firstMergeCheck) null else withContext(Dispatchers.IO) {
+                            runCatching { OfflineMapCatalogRepository.fetchPublished() }.getOrNull()
+                        }
+                        val merged = catalog?.packages.orEmpty().filter { pack ->
+                            pack.layerType in setOf("road", "hybrid") &&
+                                installedNow.any { isPublishedMapPackageNewer(pack, it) }
+                        }
+                        merged.forEach { pack ->
+                            runCatching {
+                                OfflineAssetDownloadWorker.enqueue(
+                                    context = context, sourceUrl = pack.url,
+                                    relativePath = "packages/${pack.layerType}.zip",
+                                    expectedSha256 = pack.sha256,
+                                    expectedLayerType = pack.layerType
+                                )
+                            }
+                        }
+                        if (merged.isNotEmpty()) {
+                            "اكتمل تنزيل عُمان والطبقات الأربع • $region • جارٍ دمج حزمة المعالم والتسميات مع التنزيل مباشرة"
+                        } else {
+                            "اكتمل تنزيل عُمان وتثبيت الطبقات الأربع مع المعالم والتسميات معاً • $region"
+                        }
                     } else "اكتمل التنزيل والتحقق والتثبيت تلقائياً • $layer • $region"
                 }
             }
@@ -2011,7 +2040,7 @@ private fun RoadTrackerApp(
                 Text("حزم الخرائط المحلية", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
-                    "استيراد حزمة PMTiles موثقة للطرق أو الأقمار الصناعية أو الهجين أو التضاريس. يتم التحقق من المصدر والترخيص والبصمة قبل التفعيل.",
+                    "حزمة المعالم والتسميات مدمجة مع تنزيل عُمان مباشرة ولا تحتاج ملف ZIP منفصلاً. الاستيراد اليدوي اختياري فقط لحزمة PMTiles موثقة، ويتم التحقق من المصدر والترخيص والبصمة قبل التفعيل.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -2041,7 +2070,7 @@ private fun RoadTrackerApp(
                                 region = bundle.region
                             )
                         }.onSuccess {
-                            mapPackageStatus = "بدأ تنزيل عُمان كاملة • ${bundle.version} • تثبيت الطبقات الأربع تلقائياً"
+                            mapPackageStatus = "بدأ تنزيل عُمان كاملة • ${bundle.version} • الطبقات الأربع والمعالم والتسميات مدمجة مع التنزيل مباشرة"
                         }.onFailure { error ->
                             mapPackageStatus = "تعذر بدء تنزيل الدولة: ${error.message ?: "تحقق من اتصال الشبكة"}"
                         }
@@ -2050,7 +2079,7 @@ private fun RoadTrackerApp(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 ) {
                     Text(if (countryBundle == null) "تنزيل عُمان كاملة • الحزمة غير منشورة"
-                        else "تنزيل عُمان كاملة وتثبيت الطبقات الأربع • ${countryBundle.version}")
+                        else "تنزيل عُمان كاملة والطبقات الأربع مع المعالم والتسميات • ${countryBundle.version}")
                 }
                 Text(
                     countryBundle?.let { "حزمة الدولة • SHA-256 موثق • ${it.sizeBytes / (1024L * 1024L)} MB" }
@@ -2150,7 +2179,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.10.0")
+                        Text("الإصدار 1.11.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
