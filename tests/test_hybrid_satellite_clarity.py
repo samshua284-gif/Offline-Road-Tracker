@@ -1,4 +1,4 @@
-"""1.8.0: hybrid/satellite blurry, landmarks unclear (field screenshot)."""
+"""1.9.0: hybrid/satellite blurry, landmarks unclear (field screenshot)."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KT = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text(encoding="utf-8")
@@ -22,5 +22,5 @@ class ClarityTest(unittest.TestCase):
         self.assertIn("RESAMPLING=CUBIC", SAT)
         self.assertIn('"classification": "building", "minZoom": 12', ROAD)
     def test_version(self):
-        self.assertIn("versionCode = 9", GRADLE); self.assertIn('versionName = "1.8.0"', GRADLE)
+        self.assertIn("versionCode = 10", GRADLE); self.assertIn('versionName = "1.9.0"', GRADLE)
 if __name__ == "__main__": unittest.main()

@@ -23,6 +23,15 @@ class TripTrackingService : Service(), LocationListener {
     private lateinit var locationManager: LocationManager
     private var previousLocation: Location? = null
     private var lastRouteSaveAt = 0L
+    private var profile: RecordingAccuracy = RecordingAccuracy.BALANCED
+
+    private fun loadProfile(): RecordingAccuracy {
+        profile = RecordingAccuracy.fromId(
+            getSharedPreferences(RecordingAccuracy.PREFS, MODE_PRIVATE)
+                .getString(RecordingAccuracy.KEY, null)
+        )
+        return profile
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -32,6 +41,14 @@ class TripTrackingService : Service(), LocationListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_UPDATE_PROFILE -> {
+                // Accuracy changed mid-recording: re-request GPS updates with
+                // the new real interval/distance immediately.
+                if (getSharedPreferences(LIVE_PREFS, MODE_PRIVATE).getBoolean("active", false)) {
+                    try { locationManager.removeUpdates(this) } catch (_: Exception) { }
+                    requestGpsUpdates()
+                }
+            }
             ACTION_STOP -> {
                 finishTrip()
                 stopForeground(true)
@@ -65,7 +82,10 @@ class TripTrackingService : Service(), LocationListener {
             stopForeground(true); stopSelf(); return
         }
         try {
-            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this)
+            val active = loadProfile()
+            locationManager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER, active.intervalMs, active.minDistanceMeters, this
+            )
         } catch (_: Exception) {
             getSharedPreferences(LIVE_PREFS, MODE_PRIVATE).edit().putBoolean("active", false).apply()
             stopForeground(true); stopSelf()
@@ -73,7 +93,14 @@ class TripTrackingService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
-        if (!location.hasAccuracy() || location.accuracy > 50f) return
+        // Publish the real measured accuracy radius even for a rejected fix,
+        // so the interface shows measurement, not a decorative label.
+        getSharedPreferences(LIVE_PREFS, MODE_PRIVATE).edit()
+            .putFloat("accuracy_meters", if (location.hasAccuracy()) location.accuracy else -1f)
+            .putLong("accuracy_at", System.currentTimeMillis())
+            .putString("accuracy_profile", profile.id)
+            .apply()
+        if (!location.hasAccuracy() || location.accuracy > profile.maxAccuracyMeters) return
         val prefs = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
         val previous = previousLocation
         var distance = prefs.getFloat("distance_meters", 0f)
@@ -84,7 +111,8 @@ class TripTrackingService : Service(), LocationListener {
         previousLocation = location
         val now = System.currentTimeMillis()
         val shouldStorePoint = previous == null ||
-            previous.distanceTo(location) >= 8f || now - lastRouteSaveAt >= 10_000L
+            previous.distanceTo(location) >= profile.minDistanceMeters ||
+            now - lastRouteSaveAt >= profile.intervalMs
         val editor = prefs.edit()
             .putFloat("distance_meters", distance)
             .putFloat("speed_kmh", if (location.hasSpeed()) location.speed * 3.6f else 0f)
@@ -155,6 +183,7 @@ class TripTrackingService : Service(), LocationListener {
     companion object {
         const val ACTION_START = "com.samshua.offlineroadtracker.action.START_TRIP"
         const val ACTION_STOP = "com.samshua.offlineroadtracker.action.STOP_TRIP"
+        const val ACTION_UPDATE_PROFILE = "com.samshua.offlineroadtracker.action.UPDATE_PROFILE"
         private const val CHANNEL_ID = "trip_tracking"
         private const val NOTIFICATION_ID = 2001
         private const val LIVE_PREFS = "trip_live"

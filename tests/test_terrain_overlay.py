@@ -33,8 +33,8 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn('.put("minzoom", 0.0).put("maxzoom", 24.0)', MANAGER_KT)
 
     def test_version_and_engine(self):
-        self.assertIn("versionCode = 9", GRADLE)
-        self.assertIn('versionName = "1.8.0"', GRADLE)
+        self.assertIn("versionCode = 10", GRADLE)
+        self.assertIn('versionName = "1.9.0"', GRADLE)
         self.assertIn("org.maplibre.gl:android-sdk:13.8.1", GRADLE)
 
 

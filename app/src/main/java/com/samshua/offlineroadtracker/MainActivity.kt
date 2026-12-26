@@ -35,6 +35,9 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Balance
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -318,6 +321,13 @@ private fun RoadTrackerApp(
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
+    var showAccuracySettings by remember { mutableStateOf(false) }
+    var recordingAccuracy by remember {
+        mutableStateOf(RecordingAccuracy.fromId(appPreferences.getString(RecordingAccuracy.KEY, null)))
+    }
+    // Real measured GPS accuracy radius (metres), -1 = no fix measured yet.
+    var liveAccuracyMeters by remember { mutableFloatStateOf(-1f) }
+    var liveAccuracyAt by remember { mutableLongStateOf(0L) }
     var routeVisible by remember { mutableStateOf(appPreferences.getBoolean("route_visible", true)) }
     var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -815,6 +825,10 @@ private fun RoadTrackerApp(
             tripRecording = active
             tripDistanceMeters = live.getFloat("distance_meters", tripDistanceMeters)
             tripSpeedKmh = live.getFloat("speed_kmh", 0f)
+            if (!showAccuracySettings) {
+                liveAccuracyMeters = live.getFloat("accuracy_meters", liveAccuracyMeters)
+                liveAccuracyAt = live.getLong("accuracy_at", liveAccuracyAt)
+            }
             val savedPoints = runCatching { JSONArray(live.getString("route_points", "[]") ?: "[]") }
                 .getOrDefault(JSONArray())
             routePoints = (0 until savedPoints.length()).mapNotNull { index ->
@@ -1140,7 +1154,7 @@ private fun RoadTrackerApp(
                                     Text("الطرق المحفوظة (${tripHistory.size})")
                                 }
                                 FilledTonalButton(
-                                    onClick = { showSettings = true },
+                                    onClick = { showAccuracySettings = true },
                                     modifier = Modifier.weight(1f).height(56.dp),
                                     shape = RoundedCornerShape(28.dp),
                                     colors = ButtonDefaults.filledTonalButtonColors(
@@ -1150,7 +1164,12 @@ private fun RoadTrackerApp(
                                 ) {
                                     Icon(Icons.Default.MyLocation, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (tripRecording) "دقة • جارٍ التسجيل" else "دقة • جاهز")
+                                    Text(
+                                        if (liveAccuracyMeters >= 0f &&
+                                            System.currentTimeMillis() - liveAccuracyAt < 30_000L
+                                        ) String.format(Locale.US, "دقة • ±%.0f م", liveAccuracyMeters)
+                                        else "دقة • ${recordingAccuracy.intervalSeconds} ثوانٍ • ${recordingAccuracy.minDistanceMeters.toInt()} م"
+                                    )
                                 }
                             }
                             Button(
@@ -1430,6 +1449,172 @@ private fun RoadTrackerApp(
                     }
                 }
             )
+        }
+
+        if (showAccuracySettings) {
+            // Real measurement while the dialog is open: GPS updates are
+            // requested with the selected profile's exact interval/distance,
+            // and the accuracy radius below is the device's own reported
+            // value for the latest fix, not a decorative number.
+            DisposableEffect(recordingAccuracy) {
+                val manager = context.getSystemService(LocationManager::class.java)
+                val listener = android.location.LocationListener { location ->
+                    if (location.hasAccuracy()) {
+                        liveAccuracyMeters = location.accuracy
+                        liveAccuracyAt = System.currentTimeMillis()
+                    }
+                }
+                val granted = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.ACCESS_FINE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.ACCESS_COARSE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    runCatching {
+                        manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { last ->
+                            if (last.hasAccuracy()) {
+                                liveAccuracyMeters = last.accuracy
+                                liveAccuracyAt = last.time
+                            }
+                        }
+                        manager.requestLocationUpdates(
+                            LocationManager.GPS_PROVIDER,
+                            recordingAccuracy.intervalMs,
+                            recordingAccuracy.minDistanceMeters,
+                            listener
+                        )
+                    }
+                }
+                onDispose { runCatching { manager.removeUpdates(listener) } }
+            }
+            Dialog(onDismissRequest = { showAccuracySettings = false }) {
+                Surface(shape = RoundedCornerShape(24.dp), color = Color.White) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("إعدادات التسجيل", style = MaterialTheme.typography.headlineSmall)
+                            IconButton(onClick = { showAccuracySettings = false }) {
+                                Icon(Icons.Default.Close, contentDescription = "إغلاق")
+                            }
+                        }
+                        Text(
+                            "اختر دقة المسار واستخدام البطارية.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF616161)
+                        )
+                        val accuracyOptions = listOf(
+                            Triple(RecordingAccuracy.HIGH, "دقة عالية", "أفضل التفاصيل، المزيد من البطارية"),
+                            Triple(RecordingAccuracy.BALANCED, "متوازن", "يوصى به لمعظم الطرق"),
+                            Triple(RecordingAccuracy.BATTERY_SAVER, "توفير البطارية", "للرحلات الطويلة")
+                        )
+                        accuracyOptions.forEach { (profile, title, subtitle) ->
+                            val selected = recordingAccuracy == profile
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    recordingAccuracy = profile
+                                    appPreferences.edit()
+                                        .putString(RecordingAccuracy.KEY, profile.id).apply()
+                                    if (tripRecording) {
+                                        context.startService(
+                                            Intent(context, TripTrackingService::class.java)
+                                                .setAction(TripTrackingService.ACTION_UPDATE_PROFILE)
+                                        )
+                                    }
+                                    locationMessage =
+                                        "دقة التسجيل: كل ${profile.intervalSeconds} ثوانٍ أو ${profile.minDistanceMeters.toInt()} م"
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (selected) Color(0xFFF2F7FF) else Color.White
+                                ),
+                                border = BorderStroke(
+                                    if (selected) 2.dp else 1.dp,
+                                    if (selected) Color(0xFF1565C0) else Color(0xFFE0E0E0)
+                                )
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    RadioButton(selected = selected, onClick = null)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(title, style = MaterialTheme.typography.titleMedium)
+                                            if (profile == RecordingAccuracy.BALANCED) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = Color(0xFFE3F0FF)
+                                                ) {
+                                                    Text(
+                                                        "مُستحسن",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color(0xFF1565C0),
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            "${profile.intervalSeconds} ثوانٍ • ${profile.minDistanceMeters.toInt()} م",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color(0xFF424242)
+                                        )
+                                        Text(
+                                            subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF616161)
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(28.dp),
+                                        color = when (profile) {
+                                            RecordingAccuracy.HIGH -> Color(0xFFE3F0FF)
+                                            RecordingAccuracy.BALANCED -> Color(0xFFE6F4EA)
+                                            RecordingAccuracy.BATTERY_SAVER -> Color(0xFFFFF3E0)
+                                        }
+                                    ) {
+                                        Icon(
+                                            when (profile) {
+                                                RecordingAccuracy.HIGH -> Icons.Default.MyLocation
+                                                RecordingAccuracy.BALANCED -> Icons.Default.Balance
+                                                RecordingAccuracy.BATTERY_SAVER -> Icons.Default.BatteryChargingFull
+                                            },
+                                            contentDescription = null,
+                                            tint = when (profile) {
+                                                RecordingAccuracy.HIGH -> Color(0xFF1565C0)
+                                                RecordingAccuracy.BALANCED -> Color(0xFF137333)
+                                                RecordingAccuracy.BATTERY_SAVER -> Color(0xFFEF6C00)
+                                            },
+                                            modifier = Modifier.padding(14.dp).size(28.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            if (liveAccuracyMeters >= 0f) String.format(
+                                Locale.US,
+                                "الدقة المقاسة الآن من الجهاز: ±%.0f م%s",
+                                liveAccuracyMeters,
+                                if (liveAccuracyMeters <= recordingAccuracy.maxAccuracyMeters)
+                                    " — تُقبل في التسجيل" else " — أضعف من حدّ هذا الوضع فلا تُسجَّل"
+                            ) else "الدقة المقاسة الآن: بانتظار إشارة GPS…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF137333)
+                        )
+                    }
+                }
+            }
         }
         if (showSettings) {
             Dialog(
@@ -1962,7 +2147,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.8.0")
+                        Text("الإصدار 1.9.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
