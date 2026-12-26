@@ -29,6 +29,14 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Terrain
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.filled.VolumeUp
@@ -282,6 +290,7 @@ private fun RoadTrackerApp(
         )
     }
     var showSettings by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     val appPreferences = remember {
         context.getSharedPreferences("app_settings", android.content.Context.MODE_PRIVATE)
@@ -862,31 +871,90 @@ private fun RoadTrackerApp(
                     Modifier.fillMaxSize().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Inspiration layout: location + layers stacked at physical far
+                    // left, search + menu at physical right, map full-screen.
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
                     ) {
-                        FilledTonalButton(
-                            onClick = { showSettings = true },
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.55f),
-                                contentColor = Color(0xFF616161)
-                            )
-                        ) {
-                            Icon(
-                                Icons.Default.Settings,
-                                contentDescription = "الإعدادات",
-                                modifier = Modifier.size(22.dp),
-                                tint = Color(0xFF616161)
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FilledTonalButton(onClick = {
+                                val fine = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.ACCESS_FINE_LOCATION
+                                ) == PackageManager.PERMISSION_GRANTED
+                                val coarse = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.ACCESS_COARSE_LOCATION
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (fine || coarse) centerOnCurrentLocation()
+                                else locationPermission.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            },
+                                modifier = Modifier.size(52.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color.White.copy(alpha = 0.55f),
+                                    contentColor = Color(0xFF616161)
+                                )
+                            ) {
+                                Icon(Icons.Default.MyLocation, contentDescription = "موقعي",
+                                    modifier = Modifier.size(26.dp), tint = Color(0xFF616161))
+                            }
+                            FilledTonalButton(
+                                onClick = { showLayers = true },
+                                modifier = Modifier.size(52.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color.White.copy(alpha = 0.55f),
+                                    contentColor = Color(0xFF616161)
+                                )
+                            ) {
+                                Icon(Icons.Default.Layers, contentDescription = "طبقات الخرائط",
+                                    modifier = Modifier.size(26.dp), tint = Color(0xFF616161))
+                            }
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FilledTonalButton(
+                                onClick = { showSearch = !showSearch },
+                                modifier = Modifier.size(52.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color.White.copy(alpha = 0.55f),
+                                    contentColor = Color(0xFF616161)
+                                )
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = "بحث",
+                                    modifier = Modifier.size(26.dp), tint = Color(0xFF616161))
+                            }
+                            FilledTonalButton(
+                                onClick = { showSettings = true },
+                                modifier = Modifier.size(52.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color.White.copy(alpha = 0.55f),
+                                    contentColor = Color(0xFF616161)
+                                )
+                            ) {
+                                Icon(Icons.Default.Menu, contentDescription = "الإعدادات",
+                                    modifier = Modifier.size(26.dp), tint = Color(0xFF616161))
+                            }
+                        }
+                    }
+                    }
+                    if (showSearch) {
                         OutlinedTextField(
                             value = searchText,
                             onValueChange = { searchText = it },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             placeholder = { Text("بحث محلي: اسم مكان أو إحداثيات") },
                             trailingIcon = {
@@ -895,22 +963,6 @@ private fun RoadTrackerApp(
                                 }
                             }
                         )
-                        FilledTonalButton(
-                            onClick = { showLayers = true },
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.55f),
-                                contentColor = Color(0xFF616161)
-                            )
-                        ) {
-                            Icon(
-                                Icons.Default.Layers,
-                                contentDescription = "طبقات الخرائط",
-                                modifier = Modifier.size(22.dp),
-                                tint = Color(0xFF616161)
-                            )
-                        }
                     }
                     if (searchStatus.isNotBlank()) {
                         Text(searchStatus, style = MaterialTheme.typography.bodySmall,
@@ -954,35 +1006,6 @@ private fun RoadTrackerApp(
                                 }
                             }
                         }
-                    }
-                    // Physical far-left in both Arabic (RTL) and English (LTR).
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                        FilledTonalButton(onClick = {
-                            val fine = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.ACCESS_FINE_LOCATION
-                            ) == PackageManager.PERMISSION_GRANTED
-                            val coarse = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.ACCESS_COARSE_LOCATION
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (fine || coarse) centerOnCurrentLocation()
-                            else locationPermission.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        },
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.MyLocation,
-                                contentDescription = "موقعي",
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
                     }
                     selectedMapCoordinate?.let { coordinate ->
                         Card(
@@ -1050,38 +1073,71 @@ private fun RoadTrackerApp(
                             },
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Card {
+                            Card(
+                                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp,
+                                    bottomStart = 16.dp, bottomEnd = 16.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White)
+                            ) {
                                 Column(
-                                    Modifier.fillMaxWidth().padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                            Text(
-                                if (tripRecording) "تسجيل الرحلة جارٍ" else "تسجيل الرحلة",
-                                style = MaterialTheme.typography.titleMedium
-                            )
                             Row(
                                 Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column {
-                                    Text("المدة")
-                                    Text(String.format(Locale.US, "%02d:%02d:%02d",
-                                        tripSeconds / 3600, (tripSeconds % 3600) / 60,
-                                        tripSeconds % 60))
+                                FilledTonalButton(
+                                    onClick = { showSettings = true },
+                                    modifier = Modifier.weight(1f).height(56.dp),
+                                    shape = RoundedCornerShape(28.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = Color(0xFFE3F0FF),
+                                        contentColor = Color(0xFF1565C0)
+                                    )
+                                ) {
+                                    Icon(Icons.Default.Bookmark, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("الطرق المحفوظة (${tripHistory.size})")
                                 }
-                                Column {
-                                    Text("المسافة")
-                                    Text(String.format(Locale.US, "%.2f كم", tripDistanceMeters / 1000f))
-                                }
-                                Column {
-                                    Text("السرعة")
-                                    Text(String.format(Locale.US, "%.1f كم/س", tripSpeedKmh))
+                                FilledTonalButton(
+                                    onClick = { showSettings = true },
+                                    modifier = Modifier.weight(1f).height(56.dp),
+                                    shape = RoundedCornerShape(28.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = Color(0xFFE6F4EA),
+                                        contentColor = Color(0xFF137333)
+                                    )
+                                ) {
+                                    Icon(Icons.Default.MyLocation, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (tripRecording) "دقة • جارٍ التسجيل" else "دقة • جاهز")
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    enabled = !tripRecording,
-                                    onClick = {
+                            Button(
+                                modifier = Modifier.fillMaxWidth().height(60.dp),
+                                shape = RoundedCornerShape(30.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (tripRecording) Color(0xFFC62828) else Color(0xFF0A9D2E),
+                                    contentColor = Color.White
+                                ),
+                                onClick = {
+                                    if (tripRecording) {
+                                        context.startService(
+                                            Intent(context, TripTrackingService::class.java)
+                                                .setAction(TripTrackingService.ACTION_STOP)
+                                        )
+                                        tripSpeedKmh = 0f
+                                        locationMessage = "تم إيقاف التسجيل وحفظ ملخص الرحلة"
+                                        val historyPrefs = context.getSharedPreferences(
+                                            "trip_history", android.content.Context.MODE_PRIVATE
+                                        )
+                                        val saved = JSONArray(historyPrefs.getString("items", "[]") ?: "[]")
+                                        tripHistory = (0 until saved.length()).map { index ->
+                                            val item = saved.getJSONObject(index)
+                                            TripSummary(item.optInt("duration"), item.optDouble("distance").toFloat(),
+                                                item.optDouble("averageSpeed").toFloat(), item.optString("savedAt"))
+                                        }
+                                    } else {
                                         val fine = ContextCompat.checkSelfPermission(
                                             context, Manifest.permission.ACCESS_FINE_LOCATION
                                         ) == PackageManager.PERMISSION_GRANTED
@@ -1100,53 +1156,38 @@ private fun RoadTrackerApp(
                                             locationMessage = "اضغط موقعي وامنح إذن الموقع قبل التسجيل"
                                         }
                                     }
-                                ) { Text("بدء الرحلة") }
-                                OutlinedButton(
-                                    enabled = tripRecording,
-                                    onClick = {
-                                        context.startService(
-                                            Intent(context, TripTrackingService::class.java)
-                                                .setAction(TripTrackingService.ACTION_STOP)
-                                        )
-                                        tripSpeedKmh = 0f
-                                        locationMessage = "تم إيقاف التسجيل وحفظ ملخص الرحلة"
-                                        val historyPrefs = context.getSharedPreferences(
-                                            "trip_history", android.content.Context.MODE_PRIVATE
-                                        )
-                                        val saved = JSONArray(historyPrefs.getString("items", "[]") ?: "[]")
-                                        tripHistory = (0 until saved.length()).map { index ->
-                                            val item = saved.getJSONObject(index)
-                                            TripSummary(item.optInt("duration"), item.optDouble("distance").toFloat(),
-                                                item.optDouble("averageSpeed").toFloat(), item.optString("savedAt"))
-                                        }
-                                    }
-                                ) { Text("إيقاف") }
-                            }
-                            Text(
-                                "يستمر تسجيل GPS عبر خدمة تعمل في الخلفية، وتُحفظ ملخصات آخر 30 رحلة محلياً.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
                                 }
+                            ) {
+                                if (!tripRecording) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(if (tripRecording) "إيقاف" else "يبدأ",
+                                    style = MaterialTheme.typography.titleLarge)
                             }
-                            if (tripHistory.isNotEmpty()) {
-                                Card {
-                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                Text("الرحلات المحفوظة", style = MaterialTheme.typography.titleMedium)
-                                tripHistory.forEachIndexed { index, item ->
-                                    ListItem(
-                                        modifier = Modifier.clickable { selectedTrip = item },
-                                        headlineContent = { Text("رحلة ${index + 1} • ${item.savedAt}") },
-                                        supportingContent = {
-                                            Text(String.format(
-                                                Locale.US, "%.2f كم • %02d:%02d:%02d • متوسط %.1f كم/س",
-                                                item.distanceMeters / 1000f,
-                                                item.durationSeconds / 3600,
-                                                (item.durationSeconds % 3600) / 60,
-                                                item.durationSeconds % 60,
-                                                item.averageSpeedKmh
-                                            ))
-                                        }
-                                    )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(String.format(Locale.US, "%.1f كم/ساعة", tripSpeedKmh),
+                                        style = MaterialTheme.typography.titleMedium)
+                                    Text("سرعة", style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF616161))
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(String.format(Locale.US, "%02d:%02d:%02d",
+                                        tripSeconds / 3600, (tripSeconds % 3600) / 60,
+                                        tripSeconds % 60),
+                                        style = MaterialTheme.typography.titleMedium)
+                                    Text("مدة", style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF616161))
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(String.format(Locale.US, "%.2f كم", tripDistanceMeters / 1000f),
+                                        style = MaterialTheme.typography.titleMedium)
+                                    Text("مسافة", style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF616161))
                                 }
                             }
                                 }
@@ -1491,7 +1532,7 @@ private fun RoadTrackerApp(
                         Divider()
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                Text("الرحلات المحفوظة", style = MaterialTheme.typography.titleMedium)
+                                Text("المسارات المحفوظة", style = MaterialTheme.typography.titleMedium)
                                 if (tripHistory.isEmpty()) {
                                     Text("لا توجد رحلات محفوظة بعد", style = MaterialTheme.typography.bodySmall)
                                 } else {
@@ -1514,37 +1555,16 @@ private fun RoadTrackerApp(
                                 }
                             }
                         }
-                        Text("الإصدار 1.5.0")
-                        Text("تُحفظ إعداداتك على هذا الجهاز.")
-                    }
-                }
-            }
-        }
-        if (showLayers) {
-            ModalBottomSheet(onDismissRequest = { showLayers = false }) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.88f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                LaunchedEffect(showLayers) {
-                    if (showLayers) {
-                        refreshOfflineRegions()
-                        // Re-read installed packages whenever the layer panel opens.
-                        // A download may finish while this sheet is closed or the app is
-                        // backgrounded, leaving the remembered list at its old snapshot.
-                        installedMapPackages = withContext(Dispatchers.IO) {
-                            offlineMapPackageManager.listInstalled()
+                        Divider()
+                        Text("تنزيل الخرائط والحزم", style = MaterialTheme.typography.titleMedium)
+                        LaunchedEffect(showSettings) {
+                            if (showSettings) {
+                                refreshOfflineRegions()
+                                installedMapPackages = withContext(Dispatchers.IO) {
+                                    offlineMapPackageManager.listInstalled()
+                                }
+                            }
                         }
-                    }
-                }
-                Text(
-                    "طبقات الخرائط",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 24.dp)
-                )
                 Text(
                     "حالة تنزيل البيانات",
                     style = MaterialTheme.typography.titleMedium,
@@ -1902,68 +1922,95 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                Divider(Modifier.padding(vertical = 8.dp))
-                // One selectable row per installed package; no duplicate legacy selection block.
-                Text("طبقات الخرائط المحلية", style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 24.dp))
-                val mapTypeNames = mapOf(
-                    "road" to "خريطة الطرق",
-                    "satellite" to "القمر الصناعي",
-                    "hybrid" to "الخريطة الهجينة",
-                    "terrain" to "التضاريس"
-                )
-                listOf("road", "satellite", "hybrid", "terrain").forEach { type ->
-                    val packagesOfType = installedMapPackages.filter { it.layerType == type }
-                    if (packagesOfType.isEmpty()) {
-                        val savedRoadRegions = if (type == "road") {
-                            savedOfflineRegions.filter { it.layerType == "road" }
-                        } else emptyList()
-                        if (savedRoadRegions.isNotEmpty()) {
-                            savedRoadRegions.forEach { region ->
-                                ListItem(
-                                    headlineContent = { Text("خريطة الطرق • " + region.name.ifBlank { "منطقة محفوظة" }) },
-                                    supportingContent = {
-                                        Text(
-                                            if (region.isComplete) {
-                                                "متاحة دون اتصال • " + (region.completedBytes / (1024 * 1024)) + " MB"
-                                            } else {
-                                                "تنزيل غير مكتمل • " + region.completedResources + " من " + region.requiredResources + " مورد"
-                                            }
-                                        )
-                                    }
-                                )
-                            }
-                        } else {
-                            ListItem(
-                                headlineContent = { Text(mapTypeNames[type] ?: type) },
-                                supportingContent = { Text("لا توجد حزمة محلية مثبتة لهذا النوع") }
-                            )
-                        }
-                    } else {
-                        packagesOfType.forEach { pack ->
-                            ListItem(
-                                headlineContent = { Text(mapTypeNames[type] ?: type) },
-                                supportingContent = { Text("${pack.region} • ${pack.version} • ${pack.assetCount} ملف") },
-                                trailingContent = {
-                                    TextButton(onClick = {
-                                        activeOfflineMapPackageId = pack.packageId
-                                        appPreferences.edit().putString("active_offline_map_package", pack.packageId).apply()
-                                    }) {
-                                        Text(if (activeOfflineMapPackageId == pack.packageId) "مفعّلة" else "عرض")
-                                    }
-                                }
-                            )
+                        Text("الإصدار 1.6.0")
+                        Text("تُحفظ إعداداتك على هذا الجهاز.")
+                    }
+                }
+            }
+        }
+        if (showLayers) {
+            ModalBottomSheet(onDismissRequest = { showLayers = false }) {
+                LaunchedEffect(showLayers) {
+                    if (showLayers) {
+                        refreshOfflineRegions()
+                        installedMapPackages = withContext(Dispatchers.IO) {
+                            offlineMapPackageManager.listInstalled()
                         }
                     }
                 }
-                TextButton(onClick = {
-                    activeOfflineMapPackageId = null
-                    appPreferences.edit().remove("active_offline_map_package").apply()
-                    mapPackageStatus = "تم الرجوع إلى خريطة الإنترنت"
-                }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text("العودة إلى خريطة الإنترنت")
-                }
-                Spacer(Modifier.height(20.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text("نوع الخريطة", style = MaterialTheme.typography.titleLarge)
+                    val activeType = installedMapPackages
+                        .firstOrNull { it.packageId == activeOfflineMapPackageId }?.layerType
+                    val typeCards = listOf(
+                        Triple("road", "خريطة الطريق", Icons.Default.Map),
+                        Triple("satellite", "القمر الصناعي", Icons.Default.Public),
+                        Triple("hybrid", "هجين", Icons.Default.Layers),
+                        Triple("terrain", "التضاريس", Icons.Default.Terrain)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        typeCards.forEach { (type, label, icon) ->
+                            val pack = installedMapPackages.firstOrNull {
+                                it.layerType == type && it.region == "OM"
+                            }
+                            val selected = activeType == type
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth().height(84.dp).clickable {
+                                        if (pack != null) {
+                                            activeOfflineMapPackageId = pack.packageId
+                                            appPreferences.edit()
+                                                .putString("active_offline_map_package", pack.packageId).apply()
+                                            mapPackageStatus = "تم عرض $label دون إنترنت"
+                                            showLayers = false
+                                        } else {
+                                            mapPackageStatus = "حزمة $label غير مثبتة بعد؛ نزّلها من الإعدادات"
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (selected) Color(0xFFE3F0FF)
+                                        else MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                    border = if (selected) BorderStroke(2.dp, Color(0xFF1E88E5)) else null
+                                ) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Icon(icon, contentDescription = label,
+                                            modifier = Modifier.size(36.dp),
+                                            tint = if (pack == null) Color(0xFF9E9E9E) else Color(0xFF616161))
+                                    }
+                                }
+                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                                Text(if (pack == null) "غير مثبتة" else "مثبتة",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF616161))
+                            }
+                        }
+                    }
+                    if (mapPackageStatus.isNotBlank()) {
+                        Text(mapPackageStatus, style = MaterialTheme.typography.bodySmall)
+                    }
+                    OutlinedButton(
+                        onClick = { showLayers = false; showSettings = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("تنزيل الخرائط والحزم في الإعدادات") }
+                    TextButton(onClick = {
+                        activeOfflineMapPackageId = null
+                        appPreferences.edit().remove("active_offline_map_package").apply()
+                        mapPackageStatus = "تم الرجوع إلى خريطة الإنترنت"
+                        showLayers = false
+                    }) { Text("العودة إلى خريطة الإنترنت") }
+                    Spacer(Modifier.height(16.dp))
                 }
             }
         }

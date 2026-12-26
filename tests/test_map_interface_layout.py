@@ -22,12 +22,29 @@ class MapInterfaceLayoutTest(unittest.TestCase):
         self.assertIn('LocalLayoutDirection provides LayoutDirection.Ltr',MAIN)
         loc=MAIN.index('Icons.Default.MyLocation')
         self.assertLess(MAIN.index('LocalLayoutDirection provides LayoutDirection.Ltr'),loc)
-        self.assertIn('horizontalArrangement = Arrangement.Start',MAIN)
+        self.assertIn('horizontalArrangement = Arrangement.SpaceBetween',MAIN)
+        self.assertLess(loc,MAIN.index('Icons.Default.Menu'))
     def test_settings_layers_grey_transparent_white(self):
-        self.assertEqual(MAIN.count('containerColor = Color.White.copy(alpha = 0.55f)'),2)
-        self.assertEqual(MAIN.count('contentColor = Color(0xFF616161)'),2)
-        self.assertEqual(MAIN.count('tint = Color(0xFF616161)'),2)
+        self.assertEqual(MAIN.count('containerColor = Color.White.copy(alpha = 0.55f)'),4)
+        self.assertEqual(MAIN.count('contentColor = Color(0xFF616161)'),4)
+        self.assertGreaterEqual(MAIN.count('tint = Color(0xFF616161)'),4)
     def test_version(self):
-        self.assertIn('versionCode = 6',GRADLE); self.assertIn('versionName = "1.5.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.5.0")',MAIN)
+        self.assertIn('versionCode = 7',GRADLE); self.assertIn('versionName = "1.6.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.6.0")',MAIN)
+    def test_inspiration_interface(self):
+        for label in ['"نوع الخريطة"','"خريطة الطريق"','"القمر الصناعي"','"هجين"','"التضاريس"',
+                      '"الطرق المحفوظة (${tripHistory.size})"','"يبدأ"','Icons.Default.Menu',
+                      'Icons.Default.PlayArrow','Color(0xFF0A9D2E)']:
+            self.assertIn(label,MAIN,label)
+    def test_downloads_and_saved_paths_in_settings_not_layers(self):
+        settings=MAIN.index('if (showSettings)')
+        layers=MAIN.index('if (showLayers)')
+        for label in ['تنزيل المنطقة الظاهرة','استيراد حزمة خرائط ZIP','Text("المناطق المحفوظة"',
+                      'المسارات المحفوظة','تنزيل عُمان كاملة']:
+            self.assertGreater(MAIN.index(label),settings,label)
+            self.assertLess(MAIN.index(label),layers,label)
+        sheet=MAIN[layers:]
+        for label in ['تنزيل المنطقة الظاهرة','استيراد حزمة خرائط ZIP','SHA-256']:
+            self.assertNotIn(label,sheet,label)
+        self.assertIn('تنزيل الخرائط والحزم في الإعدادات',sheet)
 if __name__=='__main__': unittest.main()
