@@ -1,4 +1,4 @@
-"""1.9.0: accuracy settings same shape as inspiration, real measurement.
+"""1.10.0: accuracy settings same shape as inspiration, real measurement.
 
 The three profiles shown in the dialog (3s/5m, 5s/10m, 15s/30m) must be the
 exact values handed to LocationManager, the fix-acceptance filter and the
@@ -18,9 +18,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class RecordingAccuracyTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 10", GRADLE)
-        self.assertIn('versionName = "1.9.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.9.0")', MAIN)
+        self.assertIn("versionCode = 11", GRADLE)
+        self.assertIn('versionName = "1.10.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.10.0")', MAIN)
 
     def test_profile_numbers_are_the_shown_numbers(self):
         self.assertIn('HIGH("high", 3_000L, 5f, 25f)', PROFILE)

@@ -683,6 +683,9 @@ private fun RoadTrackerApp(
         MapView(context).apply {
             onCreate(null)
             getMapAsync { map ->
+                // Built-in MapLibre compass sits top-left behind the location
+                // button; our own N compass under Layers is the only compass.
+                map.uiSettings.isCompassEnabled = false
                 val emptyStyle = """{"version":8,"sources":{},"layers":[{"id":"offline-empty-background","type":"background","paint":{"background-color":"#E9E6DF"}}]}"""
                 map.setStyle(Style.Builder().fromJson(emptyStyle)) { mapInstance = map }
                 map.addOnMapClickListener { coordinate ->
@@ -2147,7 +2150,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.9.0")
+                        Text("الإصدار 1.10.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
