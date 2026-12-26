@@ -18,6 +18,16 @@ class MapInterfaceLayoutTest(unittest.TestCase):
         self.assertIn('onClick = { showSettings = true }',MAIN)
         self.assertIn('onClick = { showLayers = true }',MAIN)
         self.assertIn('regionPendingDelete?.let',MAIN)
+    def test_location_icon_physical_far_left(self):
+        self.assertIn('LocalLayoutDirection provides LayoutDirection.Ltr',MAIN)
+        loc=MAIN.index('Icons.Default.MyLocation')
+        self.assertLess(MAIN.index('LocalLayoutDirection provides LayoutDirection.Ltr'),loc)
+        self.assertIn('horizontalArrangement = Arrangement.Start',MAIN)
+    def test_settings_layers_grey_transparent_white(self):
+        self.assertEqual(MAIN.count('containerColor = Color.White.copy(alpha = 0.55f)'),2)
+        self.assertEqual(MAIN.count('contentColor = Color(0xFF616161)'),2)
+        self.assertEqual(MAIN.count('tint = Color(0xFF616161)'),2)
     def test_version(self):
-        self.assertIn('versionCode = 5',GRADLE); self.assertIn('versionName = "1.4.0"',GRADLE)
+        self.assertIn('versionCode = 6',GRADLE); self.assertIn('versionName = "1.5.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.5.0")',MAIN)
 if __name__=='__main__': unittest.main()

@@ -39,7 +39,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -867,9 +870,18 @@ private fun RoadTrackerApp(
                         FilledTonalButton(
                             onClick = { showSettings = true },
                             modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.55f),
+                                contentColor = Color(0xFF616161)
+                            )
                         ) {
-                            Icon(Icons.Default.Settings, contentDescription = "الإعدادات", modifier = Modifier.size(22.dp))
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = "الإعدادات",
+                                modifier = Modifier.size(22.dp),
+                                tint = Color(0xFF616161)
+                            )
                         }
                         OutlinedTextField(
                             value = searchText,
@@ -886,9 +898,18 @@ private fun RoadTrackerApp(
                         FilledTonalButton(
                             onClick = { showLayers = true },
                             modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.55f),
+                                contentColor = Color(0xFF616161)
+                            )
                         ) {
-                            Icon(Icons.Default.Layers, contentDescription = "طبقات الخرائط", modifier = Modifier.size(22.dp))
+                            Icon(
+                                Icons.Default.Layers,
+                                contentDescription = "طبقات الخرائط",
+                                modifier = Modifier.size(22.dp),
+                                tint = Color(0xFF616161)
+                            )
                         }
                     }
                     if (searchStatus.isNotBlank()) {
@@ -934,7 +955,9 @@ private fun RoadTrackerApp(
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start)) {
+                    // Physical far-left in both Arabic (RTL) and English (LTR).
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
                         FilledTonalButton(onClick = {
                             val fine = ContextCompat.checkSelfPermission(
                                 context, Manifest.permission.ACCESS_FINE_LOCATION
@@ -959,6 +982,7 @@ private fun RoadTrackerApp(
                                 modifier = Modifier.size(22.dp)
                             )
                         }
+                    }
                     }
                     selectedMapCoordinate?.let { coordinate ->
                         Card(
@@ -1490,7 +1514,7 @@ private fun RoadTrackerApp(
                                 }
                             }
                         }
-                        Text("الإصدار 1.4.0")
+                        Text("الإصدار 1.5.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
