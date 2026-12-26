@@ -517,7 +517,13 @@ internal class OfflineMapPackageManager(context: Context) {
                 pmtilesZoomRange(file)?.let { (tileMinZoom, tileMaxZoom) ->
                     source.put("minzoom", tileMinZoom).put("maxzoom", tileMaxZoom)
                 }
-                if (role == "raster" || role == "raster-dem") source.put("tileSize", 256)
+                // DEM tiles are 256px, but declaring tileSize 512 keeps the
+                // hillshade covering zoom on the camera zoom instead of one
+                // level deeper, so zooming past the package maximum (11)
+                // overzooms the deepest DEM tile by one level less and the
+                // relief stays complete instead of breaking into holes.
+                if (role == "raster") source.put("tileSize", 256)
+                if (role == "raster-dem") source.put("tileSize", 512)
                 if (role == "raster-dem") source.put("encoding", asset.getString("encoding"))
                 sources.put(sourceId, source)
 
@@ -730,6 +736,7 @@ internal class OfflineMapPackageManager(context: Context) {
                     "raster-dem" -> layers.put(
                         JSONObject().put("id", "offline-terrain-hillshade").put("type", "hillshade")
                             .put("source", sourceId)
+                            .put("minzoom", 0.0).put("maxzoom", 24.0)
                             .put("paint", JSONObject().put("hillshade-exaggeration", 0.65)
                             .put("hillshade-shadow-color", "#5B4A36")
                             .put("hillshade-highlight-color", "#FFF6E0")
@@ -760,6 +767,40 @@ internal class OfflineMapPackageManager(context: Context) {
                 .put("layers", renderedLayers)
             if (manifest.optJSONObject("glyphs") != null) {
                 style.put("glyphs", "file://" + directory.absolutePath + "/glyphs/{fontstack}/{range}.pbf")
+            }
+            // Terrain and satellite packages carry no vector landmarks or
+            // labels of their own, so at high zoom only sparse place names
+            // remained and the map looked incomplete. Draw the installed
+            // road package (roads, buildings, landmarks and their labels,
+            // overzoomed to 24) above the relief/imagery, fully offline.
+            if (installed.layerType == "terrain" || installed.layerType == "satellite") {
+                runCatching {
+                    val roadPackage = listInstalledLocked()
+                        .filter { it.layerType == "road" && it.packageId != packageId }
+                        .sortedBy { if (it.region == installed.region) 0 else 1 }
+                        .firstOrNull()
+                    val roadStyle = roadPackage?.let {
+                        buildOfflineStyleJsonLocked(it.packageId)
+                    }?.let { JSONObject(it) }
+                    if (roadStyle != null) {
+                        val roadSources = roadStyle.getJSONObject("sources")
+                        val roadSourceKeys = roadSources.keys()
+                        while (roadSourceKeys.hasNext()) {
+                            val key = roadSourceKeys.next()
+                            if (!sources.has(key)) sources.put(key, roadSources.getJSONObject(key))
+                        }
+                        val roadLayers = roadStyle.getJSONArray("layers")
+                        for (index in 0 until roadLayers.length()) {
+                            val layer = roadLayers.getJSONObject(index)
+                            if (layer.optString("type") != "background") {
+                                renderedLayers.put(layer)
+                            }
+                        }
+                        if (!style.has("glyphs") && roadStyle.has("glyphs")) {
+                            style.put("glyphs", roadStyle.getString("glyphs"))
+                        }
+                    }
+                }
             }
             style.toString()
         }.getOrNull()
