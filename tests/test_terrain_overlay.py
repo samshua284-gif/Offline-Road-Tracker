@@ -36,8 +36,8 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn('.put("minzoom", 0.0).put("maxzoom", 24.0)', MANAGER_KT)
 
     def test_version_and_engine(self):
-        self.assertIn("versionCode = 18", GRADLE)
-        self.assertIn('versionName = "1.17.0"', GRADLE)
+        self.assertIn("versionCode = 19", GRADLE)
+        self.assertIn('versionName = "1.18.0"', GRADLE)
         self.assertIn("org.maplibre.gl:android-sdk:13.8.1", GRADLE)
 
     def test_relief_visible_when_zoomed_out(self):
@@ -125,7 +125,7 @@ class SearchMagnifier115Test(unittest.TestCase):
 
 class TerrainZoomOut117Test(unittest.TestCase):
     def test_dem_source_minzoom_zero_and_pack_overviews_nearest(self):
-        self.assertIn('if (role == "raster-dem") 0 else tileMinZoom', MANAGER_KT)
+        self.assertIn('source.put("minzoom", tileMinZoom)', MANAGER_KT)
         script=(ROOT/"scripts/build_oman_terrain_package.py").read_text(encoding="utf-8")
         self.assertIn('"RESAMPLING=nearest"', script)
         self.assertIn('"MINZOOM=0"', script)
@@ -139,3 +139,23 @@ class NamesOnMap117Test(unittest.TestCase):
         self.assertNotIn("WHERE category LIKE 'place:%'", db)
         self.assertIn("listOf(5, 6, 7, 8, 9, 10, 11, 12)", main)
         self.assertIn('.put("text-padding", 2))', main)
+
+
+class TerrainSquare118Test(unittest.TestCase):
+    """Field screenshot: one brown relief square moving with every zoom,
+    flat background around it. Causes addressed together: minzoom 0
+    declared for a pack whose tiles start higher, color-relief and
+    hillshade sharing one DEM tile cache, and no explicit DEM bounds."""
+    def test_true_dem_minzoom_not_zero(self):
+        self.assertIn('source.put("minzoom", tileMinZoom)', MANAGER_KT)
+        self.assertNotIn('if (role == "raster-dem") 0 else tileMinZoom', MANAGER_KT)
+    def test_color_relief_own_dem_source(self):
+        self.assertIn('val reliefSourceId = "$sourceId-relief"', MANAGER_KT)
+        self.assertIn('sources.put(reliefSourceId, JSONObject(source.toString()))', MANAGER_KT)
+        self.assertIn('.put("source", reliefSourceId)', MANAGER_KT)
+        # hillshade keeps the original source
+        self.assertIn('"offline-terrain-hillshade"', MANAGER_KT)
+    def test_explicit_dem_bounds_from_header(self):
+        self.assertIn('pmtilesBounds(file)', MANAGER_KT)
+        self.assertIn('source.put("bounds", JSONArray(bounds))', MANAGER_KT)
+        self.assertIn('int32(102) / 1e7', MANAGER_KT)

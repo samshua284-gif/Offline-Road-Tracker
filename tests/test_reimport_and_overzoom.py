@@ -69,7 +69,7 @@ class ReimportTest(unittest.TestCase):
 class OverzoomTest(unittest.TestCase):
     def test_style_source_declares_pmtiles_zoom_range(self):
         self.assertIn("pmtilesZoomRange(file)", MANAGER_KT)
-        self.assertIn('source.put("minzoom", if (role == "raster-dem") 0 else tileMinZoom)', MANAGER_KT)
+        self.assertIn('source.put("minzoom", tileMinZoom)', MANAGER_KT)
         self.assertIn('.put("maxzoom", tileMaxZoom)', MANAGER_KT)
         self.assertIn("header[100]", MANAGER_KT)
         self.assertIn("header[101]", MANAGER_KT)

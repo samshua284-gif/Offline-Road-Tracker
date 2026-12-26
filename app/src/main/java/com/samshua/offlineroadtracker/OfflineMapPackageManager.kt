@@ -515,15 +515,25 @@ internal class OfflineMapPackageManager(context: Context) {
                 // nothing, and geometry, landmarks and labels all vanish on
                 // zoom. With it, MapLibre overzooms the deepest tiles.
                 pmtilesZoomRange(file)?.let { (tileMinZoom, tileMaxZoom) ->
-                    // DEM relief must render at every camera zoom: an
-                    // installed terrain pack whose tiles start above the
-                    // camera zoom left a flat background on zoom-out
-                    // (field video). Declaring minzoom 0 for raster-dem
-                    // keeps color-relief/hillshade requesting relief at
-                    // low zooms instead of switching off below the pack
-                    // minimum; maxzoom still overzooms the deepest tile.
-                    source.put("minzoom", if (role == "raster-dem") 0 else tileMinZoom)
+                    // Declare the pack's true tile zoom range. Declaring
+                    // minzoom 0 for raster-dem (1.18.0) made MapLibre
+                    // request DEM tiles the pack does not contain; the
+                    // relief then rendered as one moving square tile on
+                    // a flat background at every zoom (field screenshot).
+                    // With the true minimum MapLibre scales the pack's
+                    // shallowest tiles down on zoom-out and overzooms
+                    // the deepest tile on zoom-in, so relief covers the
+                    // whole map at every camera zoom.
+                    source.put("minzoom", tileMinZoom)
                         .put("maxzoom", tileMaxZoom)
+                }
+                // Explicit DEM bounds from the PMTiles header, so tile
+                // requests stay inside the pack's real coverage instead
+                // of depending on TileJSON bounds parsing for raster-dem.
+                if (role == "raster-dem") {
+                    pmtilesBounds(file)?.let { bounds ->
+                        source.put("bounds", JSONArray(bounds))
+                    }
                 }
                 // DEM tiles are really 256px. Declaring 512 (1.3.0) made
                 // MapLibre cover the camera with a DEM tile one zoom level
@@ -773,6 +783,13 @@ internal class OfflineMapPackageManager(context: Context) {
                         }
                     }
                     "raster-dem" -> {
+                        // Color-relief gets its own DEM source (same pack
+                        // file): sharing one raster-dem source between
+                        // color-relief and hillshade left a single moving
+                        // relief square on the map (field screenshot), as
+                        // the two layers fought over one DEM tile cache.
+                        val reliefSourceId = "$sourceId-relief"
+                        sources.put(reliefSourceId, JSONObject(source.toString()))
                         // Relief must stay visible at every zoom. A fixed
                         // exaggeration fades away as the map zooms out (the
                         // slope per screen pixel shrinks), so exaggeration
@@ -798,7 +815,7 @@ internal class OfflineMapPackageManager(context: Context) {
                         // gentler close in so detail stays readable.
                         layers.put(
                             JSONObject().put("id", "offline-terrain-color-relief").put("type", "color-relief")
-                                .put("source", sourceId)
+                                .put("source", reliefSourceId)
                                 .put("minzoom", 0.0).put("maxzoom", 24.0)
                                 .put("paint", JSONObject()
                                     .put("color-relief-color", JSONArray()
@@ -919,6 +936,24 @@ internal class OfflineMapPackageManager(context: Context) {
         val minZoom = (header[100].toInt() and 0xff).coerceIn(0, 24)
         val maxZoom = (header[101].toInt() and 0xff).coerceIn(minZoom, 24)
         minZoom to maxZoom
+    }.getOrNull()
+
+    /** PMTiles v3 header bounds: int32 lon/lat x1e7 at bytes 102..117. */
+    private fun pmtilesBounds(file: File): List<Double>? = runCatching {
+        val header = ByteArray(HEADER_SIZE)
+        DataInputStream(FileInputStream(file)).use { it.readFully(header) }
+        require(String(header, 0, 7, Charsets.US_ASCII) == "PMTiles" &&
+            (header[7].toInt() and 0xff) == 3)
+        fun int32(offset: Int): Int =
+            (header[offset].toInt() and 0xff) or
+                ((header[offset + 1].toInt() and 0xff) shl 8) or
+                ((header[offset + 2].toInt() and 0xff) shl 16) or
+                ((header[offset + 3].toInt() and 0xff) shl 24)
+        val bounds = listOf(
+            int32(102) / 1e7, int32(106) / 1e7,
+            int32(110) / 1e7, int32(114) / 1e7)
+        require(bounds[0] < bounds[2] && bounds[1] < bounds[3])
+        bounds
     }.getOrNull()
 
     private fun validate(manifest: JSONObject, dir: File): InstalledOfflineMapPackage {
