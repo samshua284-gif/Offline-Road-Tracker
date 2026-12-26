@@ -23,21 +23,21 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn("buildOfflineStyleJsonLocked(it.packageId, overImagery = true, reliefBase", MANAGER_KT)
         self.assertIn('layer.optString("type") == "background") continue', MANAGER_KT)
 
-    def test_dem_tile_size_128_raster_128_retina(self):
+    def test_dem_tile_size_256_raster_256_true(self):
         # True 256: declaring 512 covered the camera with a DEM tile one
         # zoom coarser, so relief faded on zoom-out (still in 1.14.0).
-        self.assertIn('if (role == "raster-dem") source.put("tileSize", 128)',
+        self.assertIn('if (role == "raster-dem") source.put("tileSize", 256)',
                       MANAGER_KT)
         self.assertNotIn('source.put("tileSize", 512)', MANAGER_KT)
-        self.assertIn('if (role == "raster") source.put("tileSize", 128)',
+        self.assertIn('if (role == "raster") source.put("tileSize", 256)',
                       MANAGER_KT)
 
     def test_hillshade_visible_to_zoom_24(self):
         self.assertIn('.put("minzoom", 0.0).put("maxzoom", 24.0)', MANAGER_KT)
 
     def test_version_and_engine(self):
-        self.assertIn("versionCode = 20", GRADLE)
-        self.assertIn('versionName = "1.19.0"', GRADLE)
+        self.assertIn("versionCode = 21", GRADLE)
+        self.assertIn('versionName = "1.20.0"', GRADLE)
         self.assertIn("org.maplibre.gl:android-sdk:13.8.1", GRADLE)
 
     def test_relief_visible_when_zoomed_out(self):
@@ -48,7 +48,7 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn("0.0 to 1.15, 5.0 to 1.05, 9.0 to 0.85", MANAGER_KT)
         self.assertNotIn("offline-terrain-hillshade-boost", MANAGER_KT)
         self.assertIn("12.0 to 0.55, 15.0 to 0.40, 24.0 to 0.34", MANAGER_KT)
-        self.assertIn('"hillshade-shadow-color", "#6B543A"', MANAGER_KT)
+        self.assertIn('"hillshade-shadow-color", "#4E3822"', MANAGER_KT)
         self.assertNotIn('"hillshade-exaggeration", 0.65', MANAGER_KT)
 
     def test_labels_once_and_search_fallback(self):

@@ -1,4 +1,4 @@
-"""1.19.0: dedicated anti-blur step, landmarks clear zoom in/out, four layers."""
+"""1.20.0: dedicated anti-blur step, landmarks clear zoom in/out, four layers."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KT = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text(encoding="utf-8")
@@ -11,8 +11,8 @@ class ClarityAllLayersTest(unittest.TestCase):
     def test_retina_tile_sizes_all_layers(self):
         # Half-size declaration pulls one zoom level deeper of tiles at the
         # same camera zoom in every layer, so nothing is upscaled on zoom-out.
-        self.assertIn('if (role == "raster") source.put("tileSize", 128)', KT)
-        self.assertIn('if (role == "raster-dem") source.put("tileSize", 128)', KT)
+        self.assertIn('if (role == "raster") source.put("tileSize", 256)', KT)
+        self.assertIn('if (role == "raster-dem") source.put("tileSize", 256)', KT)
         self.assertIn('if (role == "vector") source.put("tileSize", 256)', KT)
         self.assertNotIn('source.put("tileSize", 512)', KT)
     def test_landmarks_appear_at_lower_zooms(self):
@@ -51,6 +51,6 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn("arabicAlternate", DB)
         self.assertIn("alternate_names FROM places", DB)
     def test_version(self):
-        self.assertIn("versionCode = 20", GRADLE)
-        self.assertIn('versionName = "1.19.0"', GRADLE)
+        self.assertIn("versionCode = 21", GRADLE)
+        self.assertIn('versionName = "1.20.0"', GRADLE)
 if __name__ == "__main__": unittest.main()

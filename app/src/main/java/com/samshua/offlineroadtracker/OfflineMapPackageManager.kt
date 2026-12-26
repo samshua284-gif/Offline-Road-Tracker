@@ -535,20 +535,20 @@ internal class OfflineMapPackageManager(context: Context) {
                         source.put("bounds", JSONArray(bounds))
                     }
                 }
-                // Clarity at every zoom (1.19.0, field report: blur on
-                // zoom-out hides the real landmarks in all four layers).
-                // Raster and DEM tiles are really 256px; declaring half
-                // that size makes MapLibre cover the screen with tiles one
-                // zoom level deeper than the true-size declaration did, so
-                // imagery and relief are downscaled by the GPU instead of
-                // upscaled, and slope detail survives zooming out. Vector
-                // tiles default to a 512 declaration (camera-zoom tiles,
-                // heavily generalised when zoomed out, landmarks dropped);
+                // True tile sizes (1.20.0 field report): declaring
+                // raster/DEM tiles as 128 in 1.19.0 made MapLibre cover
+                // the screen with tiles two zoom levels deeper than the
+                // camera; past the pack maximum it fell back to single
+                // upscaled parent tiles — blurry squares in satellite
+                // and hybrid — and DEM relief tiles vanished, taking
+                // the mountains with them. Raster and DEM tiles are
+                // really 256px, so declare 256: requests stay inside
+                // the pack, overzoom scales the deepest tile smoothly,
+                // and relief renders at every camera zoom. Vector
                 // declaring 256 pulls one zoom level deeper of geometry
-                // and labels at the same camera zoom. The declared source
-                // maxzoom still caps requests at the pack's deepest tile.
-                if (role == "raster") source.put("tileSize", 128)
-                if (role == "raster-dem") source.put("tileSize", 128)
+                // and labels at the same camera zoom.
+                if (role == "raster") source.put("tileSize", 256)
+                if (role == "raster-dem") source.put("tileSize", 256)
                 if (role == "vector") source.put("tileSize", 256)
                 if (role == "raster-dem") source.put("encoding", asset.getString("encoding"))
                 sources.put(sourceId, source)
@@ -573,10 +573,10 @@ internal class OfflineMapPackageManager(context: Context) {
                                 // turned desert rock fiery like a volcano.
                                 // Hybrid stays slightly more muted under
                                 // its vector geometry.
-                                .put("raster-contrast", 0.04)
-                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.12 else -0.08)
+                                .put("raster-contrast", 0.08)
+                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.08 else -0.04)
                                 .put("raster-brightness-min", 0.0)
-                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.84 else 0.80))
+                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.88 else 0.86))
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
@@ -808,9 +808,9 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("interpolate").put(JSONArray().put("linear"))
                                 .put(JSONArray().put("zoom"))
                                 .also { expr -> stops.forEach { (z, v) -> expr.put(z).put(v) } })
-                            .put("hillshade-shadow-color", "#6B543A")
-                            .put("hillshade-highlight-color", "#F2E4C8")
-                            .put("hillshade-accent-color", "#8A6F4D")
+                            .put("hillshade-shadow-color", "#4E3822")
+                            .put("hillshade-highlight-color", "#E8D3AC")
+                            .put("hillshade-accent-color", "#6E5233")
                             .put("hillshade-illumination-direction", 315)
                             .put("hillshade-illumination-anchor", "map")
                         // Elevation tint under the hillshade: mountain masses
@@ -839,7 +839,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
                                         .put(0.0).put(1.0).put(10.0).put(0.97)
-                                        .put(13.0).put(0.84).put(16.0).put(0.78)))
+                                        .put(13.0).put(0.94).put(16.0).put(0.90)))
                         )
                         layers.put(
                             JSONObject().put("id", "offline-terrain-hillshade").put("type", "hillshade")
