@@ -112,3 +112,12 @@ class SearchExactHideBack115Test(unittest.TestCase):
         self.assertIn("if (showSearch) hideSearch() else showSearch = true", main)
         self.assertIn("LaunchedEffect(searchText, showSearch)", main)
         self.assertIn("searchMapLocation(autoSelectSingle = false)", main)
+
+
+class SearchMagnifier115Test(unittest.TestCase):
+    def test_no_magnifier_inside_search_box_smaller_below(self):
+        main = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker"
+                / "MainActivity.kt").read_text(encoding="utf-8")
+        self.assertNotIn('contentDescription = "بحث عن مكان أو إحداثيات"', main)
+        self.assertIn("if (showSearch) hideSearch() else showSearch = true", main)
+        self.assertIn("Modifier.size(44.dp)", main)

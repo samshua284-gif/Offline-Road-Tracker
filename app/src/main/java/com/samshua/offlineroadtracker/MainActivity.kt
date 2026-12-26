@@ -987,11 +987,6 @@ private fun RoadTrackerApp(
                                     Icon(Icons.Default.Close, contentDescription = "إخفاء البحث")
                                 }
                             },
-                            trailingIcon = {
-                                IconButton(onClick = { searchMapLocation() }) {
-                                    Icon(Icons.Default.Search, contentDescription = "بحث عن مكان أو إحداثيات")
-                                }
-                            }
                         )
                     }
                     // Inspiration layout: location + layers stacked at physical far
@@ -1073,7 +1068,7 @@ private fun RoadTrackerApp(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             FilledTonalButton(
                                 onClick = { if (showSearch) hideSearch() else showSearch = true },
-                                modifier = Modifier.size(52.dp),
+                                modifier = Modifier.size(44.dp),
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(0.dp),
                                 colors = ButtonDefaults.filledTonalButtonColors(
@@ -1082,7 +1077,7 @@ private fun RoadTrackerApp(
                                 )
                             ) {
                                 Icon(Icons.Default.Search, contentDescription = "بحث",
-                                    modifier = Modifier.size(26.dp), tint = Color(0xFF616161))
+                                    modifier = Modifier.size(22.dp), tint = Color(0xFF616161))
                             }
                             FilledTonalButton(
                                 onClick = { showSettings = true },
