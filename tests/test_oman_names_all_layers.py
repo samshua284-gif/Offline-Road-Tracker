@@ -33,5 +33,11 @@ class NamesAllLayersTest(unittest.TestCase):
         self.assertIn('layer.optString("type") != "symbol"', KT)
         self.assertIn('if (installed.layerType == "hybrid") 0.94 else 1.0', KT)
         self.assertIn("ownSourceLayers", KT)  # never draw a layer twice
+    def test_place_label_layer_valid_and_always_drawn(self):
+        # Zoom interpolate nested inside "+" invalidates the symbol layer.
+        self.assertNotIn('put("text-size", JSONArray().put("+")', MAIN)
+        self.assertIn('put("text-size", JSONArray().put("interpolate")', MAIN)
+        self.assertIn('put("text-allow-overlap", true)', MAIN)
+        self.assertIn('put("text-ignore-placement", true)', MAIN)
 if __name__ == "__main__":
     unittest.main()
