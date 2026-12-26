@@ -755,7 +755,7 @@ private fun RoadTrackerApp(
             // Tapping a search result only moves to it and marks it; the
             // save/copy coordinates box opens only on a slightly long press.
             selectedMapCoordinate = null
-            searchStatus = "تم تحديد ${place.displayName} من قاعدة البيانات المحلية"
+            searchStatus = "" // No notice on going to a search result (ordered).
             offlineSearchResults = emptyList()
         }
     }
@@ -787,7 +787,7 @@ private fun RoadTrackerApp(
                 searchMarker?.let { map.removeMarker(it) }
                 searchMarker = map.addMarker(MarkerOptions().position(point).title("الموقع المحدد"))
                 selectedMapCoordinate = null
-                searchStatus = "تم الانتقال إلى الإحداثيات"
+                searchStatus = ""
             }
             return
         }
@@ -827,7 +827,7 @@ private fun RoadTrackerApp(
             searchMarker?.let { map.removeMarker(it) }
             searchMarker = map.addMarker(MarkerOptions().position(point).title(place.name))
             selectedMapCoordinate = null
-            searchStatus = "تم تحديد المكان المحفوظ: ${place.name}"
+            searchStatus = ""
         }
         showSavedPlaces = false
     }
@@ -2239,7 +2239,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.20.0")
+                        Text("الإصدار 1.21.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

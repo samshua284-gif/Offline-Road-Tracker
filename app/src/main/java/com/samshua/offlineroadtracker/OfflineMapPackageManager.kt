@@ -535,7 +535,7 @@ internal class OfflineMapPackageManager(context: Context) {
                         source.put("bounds", JSONArray(bounds))
                     }
                 }
-                // True tile sizes (1.20.0 field report): declaring
+                // True tile sizes (1.21.0 field report): declaring
                 // raster/DEM tiles as 128 in 1.19.0 made MapLibre cover
                 // the screen with tiles two zoom levels deeper than the
                 // camera; past the pack maximum it fell back to single
@@ -846,7 +846,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("source", sourceId)
                                 .put("minzoom", 0.0).put("maxzoom", 24.0)
                                 .put("paint", hillshadePaint(listOf(
-                                    0.0 to 1.15, 5.0 to 1.05, 9.0 to 0.85,
+                                    0.0 to 1.35, 5.0 to 1.25, 9.0 to 1.0,
                                     12.0 to 0.55, 15.0 to 0.40, 24.0 to 0.34)))
                         )
                     }

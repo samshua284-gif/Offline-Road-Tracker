@@ -232,13 +232,15 @@ def build(args: argparse.Namespace) -> dict:
          str(encoded), str(mbtiles)])
     run(["pmtiles", "convert", str(mbtiles), str(pmtiles)])
     tile_info = validate_pmtiles(pmtiles)
+    if tile_info["minZoom"] != 0 or tile_info["maxZoom"] < 13:
+        raise ValueError("Terrain pack must contain tiles from zoom 0 so relief survives zoom-out")
     if pmtiles.stat().st_size > MAX_SOURCE_BYTES:
         raise ValueError("Terrain PMTiles exceeds the 2 GiB package limit")
 
     source_release = str(metadata.get("boundaryYearRepresented") or metadata.get("buildDate") or "Copernicus DEM 2021 public AWS distribution")
     manifest = {
         "packageSchemaVersion": 1, "packageId": "oman-terrain-copernicus-glo30",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d"),
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".1",  # revision: full zoom 0-13 pack, merged download must update old packs
         "region": "OM", "layerType": "terrain",
         "sources": [
             {"id": "copernicus-dem-glo30", "name": "Copernicus DEM GLO-30",
