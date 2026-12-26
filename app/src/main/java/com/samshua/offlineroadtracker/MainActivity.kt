@@ -18,6 +18,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -934,6 +937,29 @@ private fun RoadTrackerApp(
                     Modifier.fillMaxSize().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (showSearch) {
+                        // Search box at the very top, slightly smaller; the
+                        // keyboard search/done key and the magnifier both run
+                        // the search.
+                        OutlinedTextField(
+                            value = searchText,
+                            onValueChange = { searchText = it },
+                            modifier = Modifier.fillMaxWidth(0.92f).align(Alignment.CenterHorizontally),
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                            placeholder = { Text("بحث محلي: اسم مكان أو إحداثيات",
+                                style = MaterialTheme.typography.bodyMedium) },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = { searchMapLocation() },
+                                onDone = { searchMapLocation() }),
+                            trailingIcon = {
+                                IconButton(onClick = { searchMapLocation() }) {
+                                    Icon(Icons.Default.Search, contentDescription = "بحث عن مكان أو إحداثيات")
+                                }
+                            }
+                        )
+                    }
                     // Inspiration layout: location + layers stacked at physical far
                     // left, search + menu at physical right, map full-screen.
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -1012,7 +1038,7 @@ private fun RoadTrackerApp(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             FilledTonalButton(
-                                onClick = { showSearch = !showSearch },
+                                onClick = { if (showSearch && searchText.isNotBlank()) searchMapLocation() else showSearch = !showSearch },
                                 modifier = Modifier.size(52.dp),
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(0.dp),
@@ -1040,20 +1066,7 @@ private fun RoadTrackerApp(
                         }
                     }
                     }
-                    if (showSearch) {
-                        OutlinedTextField(
-                            value = searchText,
-                            onValueChange = { searchText = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("بحث محلي: اسم مكان أو إحداثيات") },
-                            trailingIcon = {
-                                IconButton(onClick = { searchMapLocation() }) {
-                                    Icon(Icons.Default.Search, contentDescription = "بحث عن مكان أو إحداثيات")
-                                }
-                            }
-                        )
-                    }
+
                     if (searchStatus.isNotBlank()) {
                         Text(searchStatus, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,

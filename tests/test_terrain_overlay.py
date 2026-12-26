@@ -56,6 +56,15 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn('removePrefix("ال")', db)
         self.assertIn('.put("text-padding", 8))', main)
 
+    def test_search_box_top_and_keys_search(self):
+        main=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn("ImeAction.Search", main)
+        self.assertIn("onSearch = { searchMapLocation() }", main)
+        self.assertIn("onDone = { searchMapLocation() }", main)
+        self.assertIn("fillMaxWidth(0.92f)", main)
+        self.assertLess(main.index("Search box at the very top"),
+                        main.index("Inspiration layout"))
+
 
 if __name__ == "__main__":
     unittest.main()
