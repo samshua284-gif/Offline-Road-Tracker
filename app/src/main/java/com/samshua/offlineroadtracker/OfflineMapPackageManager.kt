@@ -744,7 +744,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("text-anchor", "center")
                                         .put("text-allow-overlap", false)
                                         .put("text-ignore-placement", false)
-                                        .put("text-padding", label.optInt("textPadding", 1)))
+                                        .put("text-padding", maxOf(label.optInt("textPadding", 1), 4)))
                                     .put("paint", JSONObject()
                                         .put("text-color", label.optString("textColor", "#34312B"))
                                         .put("text-halo-color", label.optString("haloColor", "#FFFFFF"))

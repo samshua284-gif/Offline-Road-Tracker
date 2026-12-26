@@ -48,6 +48,14 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn('"hillshade-shadow-color", "#3E2F1E"', MANAGER_KT)
         self.assertNotIn('"hillshade-exaggeration", 0.65', MANAGER_KT)
 
+    def test_labels_once_and_search_fallback(self):
+        db=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDatabase.kt").read_text(encoding="utf-8")
+        main=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn("<= 0.30", db)
+        self.assertIn("normalized_name LIKE", db)
+        self.assertIn('removePrefix("ال")', db)
+        self.assertIn('.put("text-padding", 8))', main)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -644,7 +644,7 @@ private fun RoadTrackerApp(
                                                 .put("text-anchor", "center")
                                                 .put("text-allow-overlap", false)
                                                 .put("text-ignore-placement", false)
-                                                .put("text-padding", 1))
+                                                .put("text-padding", 8))
                                             .put("paint", JSONObject()
                                                 .put("text-color", JSONArray().put("get").put("color"))
                                                 .put("text-halo-color", "#FFFFFF")

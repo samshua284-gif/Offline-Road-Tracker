@@ -246,6 +246,40 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 }
             }
         }
+        if (matchedPlaces.isEmpty()) {
+            // Fallback: partial match on the normalized name (Arabic and
+            // Latin), trying each token and its form without the definite
+            // article, so a real place is found even when the full-text
+            // index or exact token form misses it.
+            val variants = tokens.flatMap { token ->
+                listOf(token, token.removePrefix("ال")).filter { it.length >= 2 }
+            }.distinct()
+            if (variants.isNotEmpty()) {
+                val where = variants.joinToString(" OR ") {
+                    "p.normalized_name LIKE '%' || ? || '%'"
+                }
+                db.rawQuery(
+                    """SELECT p.name, p.latitude, p.longitude, p.category, p.country_code,
+                              p.name_ar, p.name_source, p.source_id, p.alternate_names, p.id, p.name_language
+                       FROM places p WHERE $where
+                       ORDER BY length(p.name), p.name LIMIT ?""".trimIndent(),
+                    (variants + limit.coerceIn(1, 50).toString()).toTypedArray()
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val lat = cursor.getDouble(1); val lon = cursor.getDouble(2)
+                        if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                            matchedPlaces.add(cursor.getLong(9) to OfflinePlaceResult(
+                                cursor.getString(0), lat, lon,
+                                cursor.getString(3) ?: "", cursor.getString(4) ?: "",
+                                cursor.getString(5)?.takeIf { it.isNotBlank() },
+                                cursor.getString(6) ?: "", cursor.getString(7) ?: "",
+                                cursor.getString(8) ?: "",
+                                nameLanguage = cursor.getString(10) ?: ""))
+                        }
+                    }
+                }
+            }
+        }
         val alternateNamesByPlace = readAlternateNameRecords(db, matchedPlaces.map { it.first })
         return matchedPlaces.map { (placeId, place) ->
             place.copy(alternateNameRecords = alternateNamesByPlace[placeId].orEmpty())
@@ -328,8 +362,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 .filter { it.isNotBlank() }.distinct()
             val duplicate = keys.any { key ->
                 keptByName[key]?.any { (keptLat, keptLon) ->
-                    kotlin.math.abs(keptLat - row.lat) <= 0.04 &&
-                        kotlin.math.abs(keptLon - row.lon) <= 0.04
+                    kotlin.math.abs(keptLat - row.lat) <= 0.30 &&
+                        kotlin.math.abs(keptLon - row.lon) <= 0.30
                 } == true
             }
             if (duplicate) continue
