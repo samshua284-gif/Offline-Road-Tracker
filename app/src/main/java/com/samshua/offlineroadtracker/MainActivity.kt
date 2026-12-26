@@ -111,6 +111,8 @@ private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNigh
     }
 }
 
+private const val PLACES_SEED_VERSION = 120
+
 private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double)
 
 private data class TripSummary(
@@ -355,7 +357,10 @@ private fun RoadTrackerApp(
         )
         val availableAssets = context.assets.list("").orEmpty().toSet()
         val packages = assetNames.filter { it in availableAssets }
-        if (packages.isNotEmpty()) {
+        val seedPrefs = context.getSharedPreferences("offline_places_seed", android.content.Context.MODE_PRIVATE)
+        val seedNeeded = seedPrefs.getInt("seed_version", 0) != PLACES_SEED_VERSION ||
+            withContext(Dispatchers.IO) { runCatching { offlinePlaceDatabase.placeCount() }.getOrDefault(0) } == 0
+        if (packages.isNotEmpty() && seedNeeded) {
             placeImportRunning = true
             val imported = withContext(Dispatchers.IO) {
                 packages.map { assetName ->
@@ -367,14 +372,17 @@ private fun RoadTrackerApp(
             placeImportRunning = false
             val successes = imported.mapNotNull { (_, result) -> result.getOrNull() }
             val failures = imported.mapNotNull { (name, result) ->
-                result.exceptionOrNull()?.let { "$name: ${it.message ?: "حزمة غير صالحة"}" }
+                result.exceptionOrNull()?.let { name }
+            }
+            if (failures.isEmpty()) {
+                seedPrefs.edit().putInt("seed_version", PLACES_SEED_VERSION).apply()
             }
             val total = successes.sum()
             placeImportStatus = when {
                 failures.isNotEmpty() && total > 0 ->
-                    "تم تجهيز $total من أسماء الأماكن؛ تعذر استيراد بعض المصادر: ${failures.joinToString("؛ ")}"
+                    "تم تجهيز $total من أسماء الأماكن؛ تعذر استيراد بعض المصادر"
                 failures.isNotEmpty() ->
-                    "تعذر تحديث فهرس الأماكن دون إنترنت: ${failures.joinToString("؛ ")}"
+                    "تعذر تحديث فهرس الأماكن دون إنترنت"
                 total > 0 ->
                     "تم تجهيز $total من أسماء الأماكن والجبال والأودية للبحث دون إنترنت"
                 else -> ""
@@ -548,6 +556,7 @@ private fun RoadTrackerApp(
                                 style.getJSONObject("sources").put(
                                     "offline-place-labels",
                                     JSONObject().put("type", "geojson").put("data", features)
+                                        .put("maxzoom", 24)
                                 )
                                 val layers = style.getJSONArray("layers")
                                 for (bucket in listOf(5, 7, 9, 11, 12)) {
@@ -555,7 +564,7 @@ private fun RoadTrackerApp(
                                         JSONObject().put("id", "offline-place-labels-$bucket")
                                             .put("type", "symbol")
                                             .put("source", "offline-place-labels")
-                                            .put("minzoom", bucket.toDouble()).put("maxzoom", 22.0)
+                                            .put("minzoom", bucket.toDouble()).put("maxzoom", 24.0)
                                             .put("filter", JSONArray().put("==")
                                                 .put(JSONArray().put("get").put("minZoom")).put(bucket))
                                             .put("layout", JSONObject()
@@ -569,7 +578,7 @@ private fun RoadTrackerApp(
                                                 .put("text-anchor", "center")
                                                 .put("text-allow-overlap", false)
                                                 .put("text-ignore-placement", false)
-                                                .put("text-padding", 3))
+                                                .put("text-padding", 1))
                                             .put("paint", JSONObject()
                                                 .put("text-color", "#1F2A33")
                                                 .put("text-halo-color", "#FFFFFF")

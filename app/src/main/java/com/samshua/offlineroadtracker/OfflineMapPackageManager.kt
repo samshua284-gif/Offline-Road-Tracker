@@ -509,6 +509,14 @@ internal class OfflineMapPackageManager(context: Context) {
                     .put("type", role)
                     .put("url", "pmtiles://file://" + file.absolutePath)
                     .put("attribution", sourceRecord.getString("attribution"))
+                // Declare the tile zoom range stored in the PMTiles header.
+                // Without source maxzoom MapLibre requests tiles beyond the
+                // package maximum (road 12, satellite/terrain 11), receives
+                // nothing, and geometry, landmarks and labels all vanish on
+                // zoom. With it, MapLibre overzooms the deepest tiles.
+                pmtilesZoomRange(file)?.let { (tileMinZoom, tileMaxZoom) ->
+                    source.put("minzoom", tileMinZoom).put("maxzoom", tileMaxZoom)
+                }
                 if (role == "raster" || role == "raster-dem") source.put("tileSize", 256)
                 if (role == "raster-dem") source.put("encoding", asset.getString("encoding"))
                 sources.put(sourceId, source)
@@ -683,7 +691,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("source", sourceId)
                                     .put("source-layer", label.getString("sourceLayer"))
                                     .put("minzoom", label.getDouble("minZoom"))
-                                    .put("maxzoom", maxOf(label.getDouble("maxZoom"), 22.0))
+                                    .put("maxzoom", maxOf(label.getDouble("maxZoom"), 24.0))
                                     .put("layout", JSONObject()
                                         .put("text-field", label.optString("fallbackField").takeIf { it.isNotBlank() }?.let {
                                             JSONArray().put("coalesce")
@@ -706,7 +714,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("text-anchor", "center")
                                         .put("text-allow-overlap", false)
                                         .put("text-ignore-placement", false)
-                                        .put("text-padding", label.optInt("textPadding", 2)))
+                                        .put("text-padding", label.optInt("textPadding", 1)))
                                     .put("paint", JSONObject()
                                         .put("text-color", label.optString("textColor", "#34312B"))
                                         .put("text-halo-color", label.optString("haloColor", "#FFFFFF"))
@@ -756,6 +764,17 @@ internal class OfflineMapPackageManager(context: Context) {
             style.toString()
         }.getOrNull()
     }
+
+    /** PMTiles v3 header bytes 100/101 hold the tile min/max zoom. */
+    private fun pmtilesZoomRange(file: File): Pair<Int, Int>? = runCatching {
+        val header = ByteArray(HEADER_SIZE)
+        DataInputStream(FileInputStream(file)).use { it.readFully(header) }
+        require(String(header, 0, 7, Charsets.US_ASCII) == "PMTiles" &&
+            (header[7].toInt() and 0xff) == 3)
+        val minZoom = (header[100].toInt() and 0xff).coerceIn(0, 24)
+        val maxZoom = (header[101].toInt() and 0xff).coerceIn(minZoom, 24)
+        minZoom to maxZoom
+    }.getOrNull()
 
     private fun validate(manifest: JSONObject, dir: File): InstalledOfflineMapPackage {
         require(manifest.optInt("packageSchemaVersion", -1) == 1) { "إصدار الحزمة غير مدعوم" }

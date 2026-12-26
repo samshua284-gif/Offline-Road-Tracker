@@ -196,7 +196,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                                 put("language", "")
                                 put("name_type", "other")
                             }
-                            db.insertOrThrow("place_alternate_names", null, values)
+                            db.insertWithOnConflict("place_alternate_names", null, values, SQLiteDatabase.CONFLICT_REPLACE)
                         }
                 }
             }
@@ -205,6 +205,10 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             db.execSQL("ALTER TABLE places ADD COLUMN name_language TEXT NOT NULL DEFAULT ''")
         }
     }
+
+    fun placeCount(): Int = readableDatabase.rawQuery(
+        "SELECT COUNT(*) FROM places", null
+    ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
 
     fun search(query: String, limit: Int = 12): List<OfflinePlaceResult> {
         val normalized = normalize(query)
@@ -522,17 +526,21 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             } else {
                 val placeholders = replaceSourceIds.joinToString(",") { "?" }
                 val args = replaceSourceIds.toTypedArray()
+                // Manifest source IDs are stored in name_source; source_id
+                // holds the per-feature ID. Deleting by source_id matched
+                // nothing, so re-importing over an existing index collided
+                // with the old rows (UNIQUE constraint places.id).
                 db.delete(
                     "places_fts",
-                    "docid IN (SELECT id FROM places WHERE source_id IN ($placeholders))",
+                    "docid IN (SELECT id FROM places WHERE name_source IN ($placeholders))",
                     args
                 )
                 db.delete(
                     "place_alternate_names",
-                    "place_id IN (SELECT id FROM places WHERE source_id IN ($placeholders))",
+                    "place_id IN (SELECT id FROM places WHERE name_source IN ($placeholders))",
                     args
                 )
-                db.delete("places", "source_id IN ($placeholders)", args)
+                db.delete("places", "name_source IN ($placeholders)", args)
             }
             input.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 lines.forEachIndexed { index, rawLine ->
@@ -599,6 +607,12 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                         put("alternate_names", alternateNames)
                         put("name_language", nameLanguage)
                     }
+                    // An ID may already exist from another package (or a
+                    // duplicate row in this file); replace it instead of
+                    // failing the whole import with a UNIQUE constraint.
+                    db.delete("places_fts", "docid = ?", arrayOf(id.toString()))
+                    db.delete("place_alternate_names", "place_id = ?", arrayOf(id.toString()))
+                    db.delete("places", "id = ?", arrayOf(id.toString()))
                     db.insertOrThrow("places", null, place)
                     val recordsToInsert = (alternateNameRecords +
                         legacyAlternateNames.map { OfflineAlternateName(it) })
@@ -741,7 +755,9 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 put("source", record.source)
                 put("source_id", record.sourceId)
             }
-            db.insertOrThrow("place_alternate_names", null, values)
+            db.insertWithOnConflict(
+                "place_alternate_names", null, values, SQLiteDatabase.CONFLICT_REPLACE
+            )
         }
     }
 
