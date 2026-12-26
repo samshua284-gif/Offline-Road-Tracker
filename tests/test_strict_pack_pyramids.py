@@ -1,4 +1,4 @@
-"""1.25.0 strict pack fixes.
+"""1.26.0 strict pack fixes.
 
 Field failure every version: terrain vanishes zoom-out, hybrid/satellite
 blurry. Proven from published packs: terrain PMTiles header min=max=12
@@ -19,9 +19,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class StrictPackPyramids(unittest.TestCase):
     def test_version_1_25_0(self):
-        self.assertIn("versionCode = 26", GRADLE)
-        self.assertIn('versionName = "1.25.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.25.0")', MAIN)
+        self.assertIn("versionCode = 27", GRADLE)
+        self.assertIn('versionName = "1.26.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.26.0")', MAIN)
 
     def test_terrain_builds_explicit_overview_pyramid_to_zoom0(self):
         # gdal_translate MBTILES alone writes only the base zoom; the
@@ -39,7 +39,26 @@ class StrictPackPyramids(unittest.TestCase):
         self.assertIn('"-co", "TILE_FORMAT=JPEG"', TERRAIN)
         self.assertIn('"-co", "TILE_FORMAT=PNG"', TERRAIN)
         self.assertIn('tile_info["tileType"] != 2', TERRAIN)
-        self.assertIn('".3"', TERRAIN)  # revision forces merged-download update
+        self.assertIn('".4"', TERRAIN)  # revision forces merged-download update
+
+    def test_low_zooms_synthesised_strictly_to_zero(self):
+        # CI proved gdaladdo stops at zoom 7 for Oman; 6..0 are built
+        # level by level and the exact 0-12 set is a hard gate.
+        self.assertIn("def fill_low_zoom_tiles", TERRAIN)
+        self.assertIn('fill_low_zoom_tiles(mbtiles, "PNG", "nearest", 4', TERRAIN)
+        self.assertIn('fill_low_zoom_tiles(relief_mbtiles, "JPEG", "average", 3', TERRAIN)
+        self.assertEqual(TERRAIN.count("!= list(range(0, 13))"), 2)
+        self.assertIn('tile_info["maxZoom"] != 12', TERRAIN)
+        self.assertIn('relief_info["maxZoom"] != 12', TERRAIN)
+
+    def test_parent_child_tile_roundtrip(self):
+        from scripts.build_oman_terrain_package import child_tiles, parent_tile
+        for zoom, column, row in [(7, 81, 55), (12, 2600, 1700), (1, 1, 0)]:
+            for child_zoom, child_column, child_row, dx, dy in child_tiles(zoom, column, row):
+                self.assertEqual(parent_tile(child_zoom, child_column, child_row),
+                                 (zoom, column, row))
+        # Zoom 0 has exactly one tile; its children cover the world quarters.
+        self.assertEqual(len(child_tiles(0, 0, 0)), 4)
 
     def test_satellite_ci_tests_match_jpeg_zoom13_script(self):
         self.assertIn("header[99] = 3", SAT_TESTS)

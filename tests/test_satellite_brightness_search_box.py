@@ -5,7 +5,7 @@ MGR=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageMan
 GRADLE=(ROOT/'app/build.gradle.kts').read_text(encoding='utf-8')
 class SatelliteBrightnessSearchBoxTest(unittest.TestCase):
  def test_version(self):
-  self.assertIn('versionCode = 26',GRADLE);self.assertIn('versionName = "1.25.0"',GRADLE)
+  self.assertIn('versionCode = 27',GRADLE);self.assertIn('versionName = "1.26.0"',GRADLE)
  def test_satellite_highlights_tamed(self):
   self.assertIn('"terrain" -> 1.0; "hybrid" -> 0.74; else -> 0.76',MGR)
   self.assertIn('"terrain" -> 0.0; "hybrid" -> -0.14; else -> -0.10',MGR)

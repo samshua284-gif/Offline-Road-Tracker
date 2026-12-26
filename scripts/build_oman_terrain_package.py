@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a verified, country-clipped Oman Copernicus DEM raster-dem PMTiles package."""
 from __future__ import annotations
-import argparse, datetime as dt, hashlib, json, os, subprocess, urllib.request, zipfile
+import argparse, datetime as dt, hashlib, json, os, sqlite3, subprocess, urllib.request, zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -223,6 +223,105 @@ def validate_pmtiles(path: Path) -> dict:
             "tileCount": u64(72)}
 
 
+def parent_tile(zoom: int, column: int, tms_row: int) -> tuple[int, int, int]:
+    """Parent of an MBTiles (TMS row) tile, returned as (zoom, column, TMS row)."""
+    xyz_row = (1 << zoom) - 1 - tms_row
+    parent_zoom = zoom - 1
+    return parent_zoom, column // 2, (1 << parent_zoom) - 1 - (xyz_row // 2)
+
+
+def child_tiles(zoom: int, column: int, tms_row: int) -> list[tuple[int, int, int, int, int]]:
+    """Children of an MBTiles tile as (zoom, column, TMS row, dx, dy-from-top)."""
+    xyz_row = (1 << zoom) - 1 - tms_row
+    children = []
+    for dy in (0, 1):
+        for dx in (0, 1):
+            child_xyz_row = xyz_row * 2 + dy
+            children.append((zoom + 1, column * 2 + dx,
+                             (1 << (zoom + 1)) - 1 - child_xyz_row, dx, dy))
+    return children
+
+
+def _decode_tile(data: bytes):
+    import numpy as np
+    from rasterio.io import MemoryFile
+    with MemoryFile(data) as memory:
+        with memory.open() as dataset:
+            return dataset.read().astype(np.uint8)
+
+
+def _encode_tile(array, tile_format: str) -> bytes:
+    from rasterio.io import MemoryFile
+    profile = {"driver": tile_format, "height": array.shape[1], "width": array.shape[2],
+               "count": array.shape[0], "dtype": "uint8"}
+    if tile_format == "JPEG":
+        profile["quality"] = 85
+    with MemoryFile() as memory:
+        with memory.open(**profile) as dataset:
+            dataset.write(array)
+        return memory.read()
+
+
+def fill_low_zoom_tiles(mbtiles_path: Path, tile_format: str, resampling: str,
+                        bands: int, background: tuple[int, ...]) -> list[int]:
+    """Synthesise zoom 0..min-1 tiles that gdaladdo refuses to build.
+
+    Proven in CI: gdaladdo on the Oman MBTiles stopped at zoom 7 (its
+    overviews end at the 256 px tile/block size), so the pack failed the
+    zoom-0 gate and relief vanished zoomed out. Downscaling the existing
+    tiles level by level to zoom 0 is deterministic: nearest keeps valid
+    Terrarium samples for the DEM, average is correct for relief colour.
+    Returns the sorted zoom levels present after filling.
+    """
+    import numpy as np
+    connection = sqlite3.connect(mbtiles_path)
+    try:
+        zooms = [row[0] for row in connection.execute(
+            "SELECT DISTINCT zoom_level FROM tiles ORDER BY zoom_level")]
+        if not zooms:
+            raise ValueError("Terrain MBTiles contains no tiles")
+        for zoom in range(min(zooms) - 1, -1, -1):
+            child_rows = connection.execute(
+                "SELECT tile_column, tile_row, tile_data FROM tiles WHERE zoom_level = ?",
+                (zoom + 1,)).fetchall()
+            parents = {parent_tile(zoom + 1, column, row) for column, row, _ in child_rows}
+            by_coord = {(column, row): data for column, row, data in child_rows}
+            for _, parent_column, parent_row in sorted(parents):
+                canvas = np.zeros((bands, 512, 512), dtype=np.uint8)
+                for band, value in enumerate(background[:bands]):
+                    canvas[band, :, :] = value
+                for _, child_column, child_row, dx, dy in child_tiles(zoom, parent_column, parent_row):
+                    data = by_coord.get((child_column, child_row))
+                    if data is None:
+                        continue
+                    tile = _decode_tile(data)
+                    if tile.shape[0] < bands:
+                        pad = np.full((bands - tile.shape[0], tile.shape[1], tile.shape[2]),
+                                      255, dtype=np.uint8)
+                        tile = np.concatenate([tile, pad], axis=0)
+                    tile = tile[:bands, :256, :256]
+                    canvas[:, dy * 256:dy * 256 + tile.shape[1],
+                           dx * 256:dx * 256 + tile.shape[2]] = tile
+                if resampling == "nearest":
+                    small = canvas[:, ::2, ::2]
+                else:
+                    small = np.rint(canvas.reshape(bands, 256, 2, 256, 2)
+                                    .mean(axis=(2, 4))).astype(np.uint8)
+                connection.execute(
+                    "INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data)"
+                    " VALUES (?, ?, ?, ?)",
+                    (zoom, parent_column, parent_row, _encode_tile(small, tile_format)))
+        zooms = [row[0] for row in connection.execute(
+            "SELECT DISTINCT zoom_level FROM tiles ORDER BY zoom_level")]
+        for name, value in (("minzoom", str(min(zooms))), ("maxzoom", str(max(zooms)))):
+            connection.execute(
+                "INSERT OR REPLACE INTO metadata (name, value) VALUES (?, ?)", (name, value))
+        connection.commit()
+        return zooms
+    finally:
+        connection.close()
+
+
 def run(command: list[str]) -> None:
     subprocess.run(command, check=True)
 
@@ -294,11 +393,15 @@ def build(args: argparse.Namespace) -> dict:
          str(encoded), str(mbtiles)])
     run(["gdaladdo", "-r", "nearest", str(mbtiles),
          *(str(2 ** level) for level in range(1, 13))])
+    # gdaladdo stopped at zoom 7 in CI; synthesise 6..0 strictly.
+    dem_zooms = fill_low_zoom_tiles(mbtiles, "PNG", "nearest", 4, (0, 0, 0, 0))
+    if dem_zooms != list(range(0, 13)):
+        raise ValueError(f"Terrain DEM zoom pyramid must be exactly 0-12; found {dem_zooms}")
     run(["pmtiles", "convert", str(mbtiles), str(pmtiles)])
     tile_info = validate_pmtiles(pmtiles)
     if tile_info["tileType"] != 2:
         raise ValueError("Terrain DEM tiles must stay lossless PNG")
-    if tile_info["minZoom"] != 0 or tile_info["maxZoom"] < 12:
+    if tile_info["minZoom"] != 0 or tile_info["maxZoom"] != 12:
         raise ValueError("Terrain pack must contain tiles from zoom 0 so relief survives zoom-out")
     relief_tif = work / "oman-terrain-relief.tif"
     relief_mbtiles = work / "oman-terrain-relief.mbtiles"
@@ -314,9 +417,12 @@ def build(args: argparse.Namespace) -> dict:
          str(relief_tif), str(relief_mbtiles)])
     run(["gdaladdo", "-r", "average", str(relief_mbtiles),
          *(str(2 ** level) for level in range(1, 13))])
+    relief_zooms = fill_low_zoom_tiles(relief_mbtiles, "JPEG", "average", 3, (231, 217, 184))
+    if relief_zooms != list(range(0, 13)):
+        raise ValueError(f"Terrain relief zoom pyramid must be exactly 0-12; found {relief_zooms}")
     run(["pmtiles", "convert", str(relief_mbtiles), str(relief_pmtiles)])
     relief_info = validate_pmtiles(relief_pmtiles)
-    if relief_info["minZoom"] != 0 or relief_info["maxZoom"] < 12:
+    if relief_info["minZoom"] != 0 or relief_info["maxZoom"] != 12:
         raise ValueError("Terrain relief raster must contain tiles from zoom 0")
     if pmtiles.stat().st_size > MAX_SOURCE_BYTES:
         raise ValueError("Terrain PMTiles exceeds the 2 GiB package limit")
@@ -324,7 +430,7 @@ def build(args: argparse.Namespace) -> dict:
     source_release = str(metadata.get("boundaryYearRepresented") or metadata.get("buildDate") or "Copernicus DEM 2021 public AWS distribution")
     manifest = {
         "packageSchemaVersion": 1, "packageId": "oman-terrain-copernicus-glo30",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".3",  # revision: full zoom 0-12 tile pyramid (gdaladdo) + JPEG relief, merged download must update zoom-12-only packs
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".4",  # revision: strict zoom 0-12 pyramid (gdaladdo to 7 + synthesised 6-0), merged download must update incomplete packs
         "region": "OM", "layerType": "terrain",
         "sources": [
             {"id": "copernicus-dem-glo30", "name": "Copernicus DEM GLO-30",
@@ -348,7 +454,7 @@ def build(args: argparse.Namespace) -> dict:
         ],
         "dataQuality": {
             "elevationModelType": "DSM", "nativeResolutionMetres": 30,
-            "processingResolutionMetres": 30, "tilePyramid": "zoom 0-12 explicit gdaladdo overviews", "verticalUnits": "metres",
+            "processingResolutionMetres": 30, "tilePyramid": "zoom 0-12 strict: gdaladdo overviews plus synthesised low zooms, verified exact", "verticalUnits": "metres",
             "boundarySource": boundary_url, "boundarySha256": boundary_manifest["boundarySha256"],
             "sourceTileCount": len(dem_manifest["tiles"]), "sourceBytes": source_total,
             "validPixelCount": quality["validPixelCount"],
