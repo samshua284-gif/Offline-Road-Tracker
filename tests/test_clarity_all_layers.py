@@ -29,7 +29,7 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn("MAX_TILE_ZOOM = 13", SAT)
         self.assertIn("MAX_OUTPUT_PIXELS = 3_000_000_000", SAT)
         self.assertIn("TILE_FORMAT=JPEG", SAT)
-        self.assertIn("QUALITY=88", SAT)
+        self.assertIn("QUALITY=80", SAT)
         self.assertIn("RESAMPLING=AVERAGE", SAT)
         self.assertIn("Resampling.average", SAT)
         self.assertIn('header[99] != 3', SAT)
@@ -51,6 +51,6 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn("arabicAlternate", DB)
         self.assertIn("alternate_names FROM places", DB)
     def test_version(self):
-        self.assertIn("versionCode = 24", GRADLE)
-        self.assertIn('versionName = "1.23.0"', GRADLE)
+        self.assertIn("versionCode = 25", GRADLE)
+        self.assertIn('versionName = "1.24.0"', GRADLE)
 if __name__ == "__main__": unittest.main()

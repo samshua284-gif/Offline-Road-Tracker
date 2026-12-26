@@ -19,9 +19,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 class MergedLandmarksDownloadTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 24", GRADLE)
-        self.assertIn('versionName = "1.23.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.23.0")', MAIN)
+        self.assertIn("versionCode = 25", GRADLE)
+        self.assertIn('versionName = "1.24.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.24.0")', MAIN)
 
     def test_compass_from_1_10_kept(self):
         self.assertIn("map.uiSettings.isCompassEnabled = false", MAIN)
@@ -44,7 +44,7 @@ class MergedLandmarksDownloadTest(unittest.TestCase):
 
     def test_country_download_merges_landmarks_automatically(self):
         self.assertIn("merged with the download directly", MAIN)
-        self.assertIn('pack.layerType in setOf("road", "hybrid")', MAIN)
+        self.assertIn('pack.layerType in setOf("road", "satellite", "hybrid", "terrain")', MAIN)
         self.assertIn("isPublishedMapPackageNewer(pack, it)", MAIN)
         self.assertIn("mergedLandmarksWorkIds", MAIN)
         self.assertIn("حزمة المعالم والتسميات مدمجة مع تنزيل عُمان مباشرة", MAIN)

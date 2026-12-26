@@ -1130,7 +1130,7 @@ internal class OfflineMapPackageManager(context: Context) {
                 val symbolSpacing = label.optInt("symbolSpacing", 250)
                 val fallbackField = label.optString("fallbackField")
                 require(minZoom in 0.0..24.0 && maxZoom in 0.0..24.0 && minZoom <= maxZoom &&
-                    textSize in 8.0..24.0 && priority in 0..10000 && padding in 0..16 &&
+                    textSize in 8.0..24.0 && priority in 0..10000 && padding in 0..256 &&
                     haloWidth in 0.0..4.0 && placement in setOf("point", "line", "line-center") &&
                     (geometryType.isBlank() || geometryType in setOf("Point", "LineString", "Polygon")) &&
                     rotationAlignment in setOf("map", "viewport") && maxAngle in 0.0..180.0 &&

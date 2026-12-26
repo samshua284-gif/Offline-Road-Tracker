@@ -476,7 +476,7 @@ private fun RoadTrackerApp(
                             runCatching { OfflineMapCatalogRepository.fetchPublished() }.getOrNull()
                         }
                         val merged = catalog?.packages.orEmpty().filter { pack ->
-                            pack.layerType in setOf("road", "hybrid") &&
+                            pack.layerType in setOf("road", "satellite", "hybrid", "terrain") &&
                                 installedNow.any { isPublishedMapPackageNewer(pack, it) }
                         }
                         merged.forEach { pack ->
@@ -2239,7 +2239,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.23.0")
+                        Text("الإصدار 1.24.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

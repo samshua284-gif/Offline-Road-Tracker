@@ -1,4 +1,4 @@
-"""1.23.0: white city squares hybrid/terrain, satellite still bright."""
+"""1.24.0: white city squares hybrid/terrain, satellite still bright."""
 import pathlib, unittest
 R=pathlib.Path(__file__).resolve().parents[1]
 KT=(R/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text()
@@ -8,8 +8,8 @@ SAT=(R/"scripts/build_oman_satellite_package.py").read_text()
 HYB=(R/"scripts/build_oman_hybrid_package.py").read_text()
 class T(unittest.TestCase):
   def test_version(self):
-    self.assertIn("versionCode = 24",GRADLE);self.assertIn('versionName = "1.23.0"',GRADLE)
-    self.assertIn('Text("الإصدار 1.23.0")',MAIN)
+    self.assertIn("versionCode = 25",GRADLE);self.assertIn('versionName = "1.24.0"',GRADLE)
+    self.assertIn('Text("الإصدار 1.24.0")',MAIN)
   def test_no_white_city_squares(self):
     self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08',KT)
     self.assertIn('onImagery && sourceLayer == "buildings" -> 0.55',KT)

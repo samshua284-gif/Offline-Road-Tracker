@@ -37,7 +37,7 @@ MIN_TILE_ZOOM = 5
 MAX_TILE_ZOOM = 13
 OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64, 128, 256)
 MAX_OUTPUT_PIXELS = 3_000_000_000
-MAX_PACKAGE_BYTES = 1024 * 1024 * 1024
+MAX_PACKAGE_BYTES = 1280 * 1024 * 1024  # 20 m pack is ~9x the 60 m pixels; q80 + this cap keep the build publishable
 DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT = 90.0
 CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
 ALLOWED_ASSET_HOSTS = {
@@ -265,7 +265,7 @@ def build(args: argparse.Namespace) -> dict:
     # smoothing was part of the zoom-out blur reported in the field.
     subprocess.run([
         "gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=JPEG",
-        "-co", "QUALITY=88", "-co", f"MINZOOM={MIN_TILE_ZOOM}",
+        "-co", "QUALITY=80", "-co", f"MINZOOM={MIN_TILE_ZOOM}",
         "-co", f"MAXZOOM={MAX_TILE_ZOOM}",
         "-co", "RESAMPLING=AVERAGE", str(mosaic), str(mbtiles),
     ], check=True)
