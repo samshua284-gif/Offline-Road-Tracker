@@ -39,7 +39,7 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn('"processingResolutionMetres": 30', TER)
         self.assertIn("Window(0, row, src.width, height)", TER)  # strip encode, bounded memory
     def test_road_labels_lower_zooms_and_revision(self):
-        self.assertIn("PACK_REVISION = 2", ROAD)
+        self.assertIn("PACK_REVISION = 3", ROAD)
         self.assertIn('"classification": "highway", "minZoom": 7', ROAD)
         self.assertIn('"classification": "building", "minZoom": 10', ROAD)
     def test_label_density_and_arabic_first(self):
@@ -51,6 +51,6 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn("arabicAlternate", DB)
         self.assertIn("alternate_names FROM places", DB)
     def test_version(self):
-        self.assertIn("versionCode = 23", GRADLE)
-        self.assertIn('versionName = "1.22.0"', GRADLE)
+        self.assertIn("versionCode = 24", GRADLE)
+        self.assertIn('versionName = "1.23.0"', GRADLE)
 if __name__ == "__main__": unittest.main()

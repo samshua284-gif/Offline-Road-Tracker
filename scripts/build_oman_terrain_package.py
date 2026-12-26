@@ -154,6 +154,56 @@ def encode_terrarium_geotiff(source_path: Path, output_path: Path) -> dict:
                 "validPixelCount": valid_total, "width": int(src.width), "height": int(src.height)}
 
 
+def render_shaded_relief(source_path: Path, output_path: Path) -> dict:
+    """Pre-rendered shaded relief raster under the DEM hillshade.
+
+    Field video: during zoom the DEM tiles for the new zoom arrive late
+    and hillshade/color-relief drop to the flat background, so mountains
+    flicker away. A plain raster layer keeps its parent tiles while
+    zooming, so relief never disappears; the DEM layers above only add
+    detail. Colour follows the same elevation ramp the app draws.
+    """
+    import numpy as np
+    import rasterio
+    from rasterio.windows import Window
+    ramp_elev = np.array([-10, 0, 100, 300, 600, 1000, 1500, 2500, 3000], dtype="float64")
+    ramp_rgb = np.array([
+        [237, 227, 200], [231, 217, 184], [216, 185, 133], [196, 154, 99],
+        [168, 126, 76], [166, 126, 85], [140, 104, 66], [112, 80, 47],
+        [92, 65, 40]], dtype="float64")
+    with rasterio.open(source_path) as src:
+        profile = src.profile.copy()
+        profile.update(driver="GTiff", count=4, dtype="uint8", nodata=None,
+                       compress="DEFLATE", tiled=True, blockxsize=256, blockysize=256,
+                       photometric="RGB", interleave="pixel")
+        with rasterio.open(output_path, "w", **profile) as dst:
+            for row in range(0, src.height, 512):
+                height = min(512, src.height - row)
+                halo_top = 1 if row > 0 else 0
+                halo_bottom = 1 if row + height < src.height else 0
+                window = Window(0, row - halo_top, src.width, height + halo_top + halo_bottom)
+                elevation = src.read(1, window=window).astype("float64")
+                alpha = src.read(2, window=window)
+                valid = (alpha > 0) & np.isfinite(elevation)
+                if src.nodata is not None:
+                    valid &= elevation != src.nodata
+                filled = np.where(valid, elevation, 0.0)
+                dz_dy, dz_dx = np.gradient(filled, 30.0, 30.0)
+                # Light from the north-west, matching the app hillshade.
+                shade = np.clip(0.72 - 1.15 * (dz_dx - dz_dy) / np.sqrt(2.0), 0.42, 1.12)
+                core = slice(halo_top, halo_top + height)
+                elev_core = np.clip(filled[core], ramp_elev[0], ramp_elev[-1])
+                rgba = np.zeros((4, height, src.width), dtype="uint8")
+                for band in range(3):
+                    colour = np.interp(elev_core, ramp_elev, ramp_rgb[:, band])
+                    rgba[band] = np.clip(colour * shade[core], 0, 255).astype("uint8")
+                rgba[3] = np.where(valid[core], 255, 0).astype("uint8")
+                dst.write(rgba, window=Window(0, row, src.width, height))
+            dst.colorinterp = (rasterio.enums.ColorInterp.red, rasterio.enums.ColorInterp.green,
+                               rasterio.enums.ColorInterp.blue, rasterio.enums.ColorInterp.alpha)
+    return {"width": int(src.width), "height": int(src.height)}
+
+
 def validate_pmtiles(path: Path) -> dict:
     with path.open("rb") as stream:
         header = stream.read(127)
@@ -234,13 +284,26 @@ def build(args: argparse.Namespace) -> dict:
     tile_info = validate_pmtiles(pmtiles)
     if tile_info["minZoom"] != 0 or tile_info["maxZoom"] < 13:
         raise ValueError("Terrain pack must contain tiles from zoom 0 so relief survives zoom-out")
+    relief_tif = work / "oman-terrain-relief.tif"
+    relief_mbtiles = work / "oman-terrain-relief.mbtiles"
+    relief_pmtiles = work / "oman-terrain-relief.pmtiles"
+    render_shaded_relief(clipped, relief_tif)
+    # Colour raster: averaging overviews is correct here (unlike the
+    # Terrarium-encoded DEM, which must keep nearest samples).
+    run(["gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=PNG",
+         "-co", "MINZOOM=0", "-co", "MAXZOOM=13", "-co", "RESAMPLING=average",
+         str(relief_tif), str(relief_mbtiles)])
+    run(["pmtiles", "convert", str(relief_mbtiles), str(relief_pmtiles)])
+    relief_info = validate_pmtiles(relief_pmtiles)
+    if relief_info["minZoom"] != 0 or relief_info["maxZoom"] < 13:
+        raise ValueError("Terrain relief raster must contain tiles from zoom 0")
     if pmtiles.stat().st_size > MAX_SOURCE_BYTES:
         raise ValueError("Terrain PMTiles exceeds the 2 GiB package limit")
 
     source_release = str(metadata.get("boundaryYearRepresented") or metadata.get("buildDate") or "Copernicus DEM 2021 public AWS distribution")
     manifest = {
         "packageSchemaVersion": 1, "packageId": "oman-terrain-copernicus-glo30",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".1",  # revision: full zoom 0-13 pack, merged download must update old packs
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".2",  # revision: pre-rendered shaded relief raster under DEM, merged download must update old packs
         "region": "OM", "layerType": "terrain",
         "sources": [
             {"id": "copernicus-dem-glo30", "name": "Copernicus DEM GLO-30",
@@ -255,9 +318,13 @@ def build(args: argparse.Namespace) -> dict:
              "licenseUrl": boundary_manifest["source"]["licenseUrl"],
              "attribution": BOUNDARY_ATTRIBUTION},
         ],
-        "assets": [{"file": "oman-terrain.pmtiles", "role": "raster-dem",
-                    "sourceId": "copernicus-dem-glo30", "sha256": sha256(pmtiles),
-                    "encoding": "terrarium"}],
+        "assets": [
+            {"file": "oman-terrain-relief.pmtiles", "role": "raster",
+             "sourceId": "copernicus-dem-glo30", "sha256": sha256(relief_pmtiles)},
+            {"file": "oman-terrain.pmtiles", "role": "raster-dem",
+             "sourceId": "copernicus-dem-glo30", "sha256": sha256(pmtiles),
+             "encoding": "terrarium"},
+        ],
         "dataQuality": {
             "elevationModelType": "DSM", "nativeResolutionMetres": 30,
             "processingResolutionMetres": 30, "verticalUnits": "metres",
@@ -268,7 +335,7 @@ def build(args: argparse.Namespace) -> dict:
             "maxElevationMetres": quality["maxElevationMetres"],
             "rasterWidth": quality["width"], "rasterHeight": quality["height"],
             "tileType": tile_info["tileType"], "minZoom": tile_info["minZoom"],
-            "maxZoom": tile_info["maxZoom"], "tileCount": tile_info["tileCount"],
+            "maxZoom": tile_info["maxZoom"], "tileCount": tile_info["tileCount"], "reliefTileCount": relief_info["tileCount"],
             "coverageNote": "Clipped to the geoBoundaries Oman ADM0 polygon. Copernicus DEM is a digital surface model (DSM), not bare-earth terrain."
         }
     }
@@ -277,14 +344,16 @@ def build(args: argparse.Namespace) -> dict:
     try:
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as archive:
             archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+            archive.write(relief_pmtiles, "assets/oman-terrain-relief.pmtiles")
             archive.write(pmtiles, "assets/oman-terrain.pmtiles")
         with zipfile.ZipFile(temporary) as archive:
             if archive.testzip() is not None:
                 raise ValueError("Terrain package ZIP failed CRC verification")
             stored = json.loads(archive.read("manifest.json"))
-            data = archive.read("assets/oman-terrain.pmtiles")
-            if hashlib.sha256(data).hexdigest() != stored["assets"][0]["sha256"]:
-                raise ValueError("Terrain PMTiles checksum differs from package manifest")
+            for asset in stored["assets"]:
+                data = archive.read("assets/" + asset["file"])
+                if hashlib.sha256(data).hexdigest() != asset["sha256"]:
+                    raise ValueError("Terrain PMTiles checksum differs from package manifest")
         temporary.replace(out)
     finally:
         temporary.unlink(missing_ok=True)

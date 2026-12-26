@@ -17,7 +17,7 @@ ATTRIBUTION = "© OpenStreetMap contributors"
 # Pack revision appended to the source-data date: the 12-layer places/buildings/
 # landmarks pack must outrank the old roads+waterways-only pack built from the
 # same source date, or the app never sees it as a download update.
-PACK_REVISION = 2  # 1.19.0: landmark labels from lower zooms, clearer zoom-out
+PACK_REVISION = 3  # 1.23.0: wide polygon-label collision box, one name per place
 EXPECTED_COLLECTIONS = {
     "hotosm_omn_buildings": {"layer": "buildings", "file": "oman-buildings.pmtiles",
         "sourceId": "hot-osm-oman-buildings", "labelId": "building-names",
@@ -158,7 +158,7 @@ def make_manifest(collections: dict[str, dict[str, Any]],
             "fontStack": FONT_STACK, "minZoom": expected["minZoom"], "maxZoom": 22,
             "textSize": expected["textSize"], "priority": expected["priority"],
             "rotationAlignment": "map", "maxAngle": 35,
-            "symbolSpacing": expected["symbolSpacing"], "textPadding": 2,
+            "symbolSpacing": expected["symbolSpacing"], "textPadding": 90,
             "textColor": "#28536B" if collection_id == "hotosm_omn_waterways" else "#3D3A35",
             "haloColor": "#FFFFFF", "haloWidth": 1.6
         }

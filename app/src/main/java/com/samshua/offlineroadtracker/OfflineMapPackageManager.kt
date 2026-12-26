@@ -563,7 +563,7 @@ internal class OfflineMapPackageManager(context: Context) {
                             .put("paint", JSONObject()
                                 .put("raster-opacity", if (installed.layerType == "hybrid") 0.94 else 1.0)
                                 .put("raster-resampling", "linear")
-                                .put("raster-fade-duration", 0)
+                                .put("raster-fade-duration", if (installed.layerType == "terrain") 250 else 0)
                                 // Natural colour, highlights tamed: the
                                 // installed imagery itself is over-bright
                                 // (field screenshot: washed-out glaring
@@ -573,10 +573,14 @@ internal class OfflineMapPackageManager(context: Context) {
                                 // turned desert rock fiery like a volcano.
                                 // Hybrid stays slightly more muted under
                                 // its vector geometry.
-                                .put("raster-contrast", -0.04)
-                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.14 else -0.10)
+                                .put("raster-contrast", if (installed.layerType == "terrain") 0.0 else -0.04)
+                                .put("raster-saturation", when (installed.layerType) {
+                                    "terrain" -> 0.0; "hybrid" -> -0.14; else -> -0.10
+                                })
                                 .put("raster-brightness-min", 0.0)
-                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.74 else 0.76))
+                                .put("raster-brightness-max", when (installed.layerType) {
+                                    "terrain" -> 1.0; "hybrid" -> 0.74; else -> 0.76
+                                }))
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
@@ -786,7 +790,18 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("text-anchor", "center")
                                         .put("text-allow-overlap", false)
                                         .put("text-ignore-placement", false)
-                                        .put("text-padding", maxOf(label.optInt("textPadding", 1), 2)))
+                                        .put("text-padding", when {
+                                            // One polygon is clipped into every tile it
+                                            // crosses and each fragment labels itself, so
+                                            // the same name repeated across one place
+                                            // (field screenshot). A wide collision box
+                                            // keeps one label per place; populated
+                                            // places get the widest box.
+                                            label.optString("geometryType") == "Polygon" &&
+                                                label.getString("sourceLayer") == "populated_places" -> 140
+                                            label.optString("geometryType") == "Polygon" -> 90
+                                            else -> minOf(maxOf(label.optInt("textPadding", 1), 2), 4)
+                                        }))
                                     .put("paint", JSONObject()
                                         .put("text-color", label.optString("textColor", "#34312B"))
                                         .put("text-halo-color", label.optString("haloColor", "#FFF8EC"))
@@ -1143,8 +1158,11 @@ internal class OfflineMapPackageManager(context: Context) {
             "hybrid" -> require(roles == setOf("vector", "raster") && vectorAssetCount >= 1 && assets.length() in 2..20) {
                 "حزمة Hybrid تتطلب ملف صور واحداً وملف MVT متجهاً واحداً أو أكثر"
             }
-            "terrain" -> require(roles == setOf("raster-dem") && assets.length() == 1) {
-                "حزمة Terrain تتطلب ملف ارتفاعات raster-dem واحداً"
+            "terrain" -> require(
+                (roles == setOf("raster-dem") && assets.length() == 1) ||
+                    (roles == setOf("raster", "raster-dem") && assets.length() == 2)
+            ) {
+                "حزمة Terrain تتطلب ملف ارتفاعات raster-dem واحداً، واختيارياً تظليلاً مرسوماً raster"
             }
         }
         return InstalledOfflineMapPackage(id, version, region, type, assets.length(), attributions.distinct())
