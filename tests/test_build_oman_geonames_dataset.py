@@ -28,17 +28,18 @@ class GeoNamesOmanDatasetTests(unittest.TestCase):
         self.assertEqual({item[1] for item in rows}, {"Jabal Example", "Wadi Example"})
         self.assertTrue(all(item[7] == SOURCE_ID for item in rows))
         self.assertEqual({item[4] for item in rows}, {"mountain:T.MT", "waterway:H.WAD"})
-        aliases = json.loads(next(item for item in rows if item[1] == "Jabal Example")[11])
-        self.assertEqual(aliases[1]["name"], "جبل المثال")
-        self.assertTrue(all(item[6] == "" for item in rows))
+        jabal = next(item for item in rows if item[1] == "Jabal Example")
+        self.assertEqual(jabal[6], "جبل المثال")  # Arabic source name verbatim
+        aliases = json.loads(jabal[11])
+        self.assertEqual([a["name"] for a in aliases], ["Jebel Example"])
 
-    def test_keeps_duplicate_names_as_distinct_source_features(self):
+    def test_dedupes_same_name_same_place_keeps_far_namesake(self):
         rows = records_to_rows("\n".join([
             row("200", "Same Name", "T", "PK"),
             row("201", "Same Name", "T", "PK"),
+            row("202", "Same Name", "T", "PK").replace("22.0", "24.0"),
         ]))
         self.assertEqual(len(rows), 2)
-        self.assertNotEqual(rows[0][0], rows[1][0])
 
     def test_rejects_duplicate_source_ids_and_invalid_coordinates(self):
         with self.assertRaisesRegex(ValueError, "Duplicate GeoNames"):

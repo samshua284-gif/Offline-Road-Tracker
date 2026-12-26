@@ -28,9 +28,11 @@ DATASET_SOURCES = (
     (SOURCE_ID, COLLECTION_ID, "waterway", "waterway", {"id", "geom", "waterway"}),
     ("hot-osm-oman-populated-places", "hotosm_omn_populated_places", "place", "place",
      {"id", "geom", "place"}),
+    ("hot-osm-oman-roads", "hotosm_omn_roads", "highway", "road",
+     {"id", "geom", "highway"}),
 )
 ATTRIBUTION = "© OpenStreetMap contributors"
-MAX_DATASET_BYTES = 32 * 1024 * 1024
+MAX_DATASET_BYTES = 64 * 1024 * 1024  # roads GeoParquet is ~56 MiB
 
 
 def _clean(value: Any) -> str:
@@ -73,6 +75,7 @@ def records_to_rows(records: list[dict[str, Any]], boundary=None, source_id: str
     rows: list[list[str]] = []
     seen_features: set[tuple[str, str]] = set()
     seen_ids: dict[int, tuple[str, str]] = {}
+    seen_names: set[tuple[str, str, int, int]] = set()
     for record in records:
         feature_id = _clean(record.get("id"))
         if not feature_id:
@@ -89,7 +92,7 @@ def records_to_rows(records: list[dict[str, Any]], boundary=None, source_id: str
         name = _clean(record.get("name"))
         name_en = _clean(record.get("name_en"))
         name_ar_raw = _clean(record.get("name_ar"))
-        name_ar = name_ar_raw if _has_arabic(name_ar_raw) else ""
+        name_ar = name_ar_raw if _has_arabic(name_ar_raw) else (name if _has_arabic(name) else "")
         name_latin = _clean(record.get("name_latin"))
         primary = name_en or name or name_latin or name_ar
         if not primary:
@@ -109,6 +112,14 @@ def records_to_rows(records: list[dict[str, Any]], boundary=None, source_id: str
                 continue
             search_geometry = shapely_wkb.dumps(clipped)
         lat, lon, _geometry_type = _search_point(search_geometry)
+        # Non-duplicated: one record per real name + family per ~5 km cell.
+        # Road/waterway segments repeating the same name nearby collapse to
+        # one search/label record; the same name far away stays distinct.
+        display_key = (name_ar or primary).casefold()
+        name_key = (category_prefix, display_key, round(lat * 20), round(lon * 20))
+        if name_key in seen_names:
+            continue
+        seen_names.add(name_key)
         identity_text = f"{source_id}\0{feature_id}\0{geometry_digest}".encode("utf-8")
         place_id = int.from_bytes(hashlib.sha256(identity_text).digest()[:8], "big") & 0x7fffffffffffffff
         if place_id == 0:
@@ -185,7 +196,9 @@ def make_manifest(tsv: bytes, feature_count: int, release: str, release_date: st
             "Search coordinates are representative points derived from each source geometry. "
             "They do not replace or alter the original geometry used by the offline map. "
             "Only source-named features are indexed; unnamed features remain in map tiles. "
-            "Populated places carry their source place class (city/town/village/hamlet) for label zoom."
+            "Roads/streets, waterways (wadis) and populated places are indexed from "
+            "HOT/OSM; repeated same-name segments within ~5 km are kept once. "
+            "Names are kept verbatim from the source, Arabic first where present."
         ),
     }
 
@@ -312,7 +325,7 @@ def build_dataset(
             raise ValueError("Refusing untrusted HOT GeoParquet URL")
         expected_size = asset.get("fileSize")
         if expected_size is not None and int(expected_size) > MAX_DATASET_BYTES:
-            raise ValueError(f"HOT {collection_id} GeoParquet exceeds the 32 MiB safety limit")
+            raise ValueError(f"HOT {collection_id} GeoParquet exceeds the 64 MiB safety limit")
         raw = download_asset(url, HOT_HOSTS, MAX_DATASET_BYTES)
         if expected_size is not None and len(raw) != int(expected_size):
             raise ValueError(f"Downloaded HOT {collection_id} size does not match release metadata")

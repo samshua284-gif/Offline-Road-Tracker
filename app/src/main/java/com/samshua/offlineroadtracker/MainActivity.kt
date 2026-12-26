@@ -127,7 +127,7 @@ private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNigh
     }
 }
 
-private const val PLACES_SEED_VERSION = 120
+private const val PLACES_SEED_VERSION = 121
 
 private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double)
 
@@ -419,7 +419,7 @@ private fun RoadTrackerApp(
                 failures.isNotEmpty() ->
                     "تعذر تحديث فهرس الأماكن دون إنترنت"
                 total > 0 ->
-                    "تم تجهيز $total من أسماء الأماكن والجبال والأودية للبحث دون إنترنت"
+                    "تم تجهيز $total من أسماء الأماكن والجبال والأودية والشعاب والطرق دون إنترنت"
                 else -> ""
             }
         }
@@ -604,9 +604,9 @@ private fun RoadTrackerApp(
         if (selectedPackageId != null) {
             val offlineStyleJson = withContext(Dispatchers.IO) {
                 offlineMapPackageManager.buildOfflineStyleJson(selectedPackageId)?.let { baseStyle ->
-                    // Draw populated-place and mountain names from the local
-                    // index above every offline layer, satellite and terrain
-                    // included, using local glyphs only (no network).
+                    // Draw place, mountain, valley/shaab, relief and wadi
+                    // names from the local index above every offline layer,
+                    // satellite and terrain included, local glyphs only.
                     runCatching {
                         val style = JSONObject(baseStyle)
                         if (!style.has("glyphs")) {
@@ -623,7 +623,7 @@ private fun RoadTrackerApp(
                                         .put("maxzoom", 24)
                                 )
                                 val layers = style.getJSONArray("layers")
-                                for (bucket in listOf(5, 7, 9, 11, 12)) {
+                                for (bucket in listOf(5, 7, 8, 9, 10, 11, 12)) {
                                     layers.put(
                                         JSONObject().put("id", "offline-place-labels-$bucket")
                                             .put("type", "symbol")
@@ -634,17 +634,19 @@ private fun RoadTrackerApp(
                                             .put("layout", JSONObject()
                                                 .put("text-field", JSONArray().put("get").put("name"))
                                                 .put("text-font", JSONArray().put("Noto Sans Regular"))
-                                                .put("text-size", JSONArray().put("interpolate")
-                                                    .put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
-                                                    .put(bucket.toDouble()).put(12.0)
-                                                    .put(16.0).put(16.0).put(20.0).put(18.0))
+                                                .put("text-size", JSONArray().put("+")
+                                                    .put(JSONArray().put("get").put("textSize"))
+                                                    .put(JSONArray().put("interpolate")
+                                                        .put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
+                                                        .put(bucket.toDouble()).put(0.0)
+                                                        .put(16.0).put(3.0).put(20.0).put(5.0)))
                                                 .put("symbol-sort-key", JSONArray().put("get").put("priority"))
                                                 .put("text-anchor", "center")
                                                 .put("text-allow-overlap", false)
                                                 .put("text-ignore-placement", false)
                                                 .put("text-padding", 1))
                                             .put("paint", JSONObject()
-                                                .put("text-color", "#1F2A33")
+                                                .put("text-color", JSONArray().put("get").put("color"))
                                                 .put("text-halo-color", "#FFFFFF")
                                                 .put("text-halo-width", 1.6))
                                     )
@@ -2179,7 +2181,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.11.0")
+                        Text("الإصدار 1.12.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

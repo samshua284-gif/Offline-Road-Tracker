@@ -22,8 +22,20 @@ SOURCE_URL = "https://download.geonames.org/export/dump/OM.zip"
 ALLOWED_HOST = "download.geonames.org"
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_TEXT_BYTES = 64 * 1024 * 1024
-MOUNTAIN_CODES = {"MT", "HLL", "PK", "RNG"}
-WATER_CODES = {"STM", "STMI", "RVN", "WAD"}
+# Real source feature codes only; no name or geometry is invented.
+# T: mountains/hills/peaks/ranges/ridges/spurs/slopes/passes and the
+# valleys/gorges/ravines (shaab) between them. H: wadis (incl. mouth,
+# sections and junctions), streams, ravines, canals, springs, falls, lakes.
+MOUNTAIN_CODES = {"MT", "MTS", "HLL", "HLLS", "PK", "RNG", "RDGE", "SPUR", "SLP", "PASS", "SDL"}
+VALLEY_CODES = {"VAL", "VALS", "GRGE", "CNYN"}
+RELIEF_CODES = {"DSRT", "PLN", "PLAT", "ERG", "DUNE", "SAND", "REG"}
+WATER_CODES = {"STM", "STMA", "STMB", "STMC", "STMD", "STMH", "STMI", "STMIX",
+               "STMM", "STMQ", "STMR", "STMS", "STMX", "RVN",
+               "WAD", "WADM", "WADS", "WADX", "WADJ",
+               "CNL", "CNLA", "CNLB", "CNLD", "CNLI", "CNLN", "CNLQ", "CNLS", "CNLX",
+               "DTCH", "DTCHD", "DTCHI", "SPNG", "SPNS", "FLLS", "FLLSX",
+               "LK", "LKS", "LKC", "LKI", "LKN", "LKO", "LKSB", "LKSC", "LKX",
+               "RSV", "RSVI", "RSVT", "BAY", "BAYS", "GULF"}
 HEADER = [
     "id", "name", "latitude", "longitude", "category", "country_code",
     "name_ar", "name_source", "source_id", "name_language",
@@ -80,6 +92,7 @@ def _parse_alternates(raw: str, primary: str, geoname_id: str) -> list[dict[str,
 def records_to_rows(text: str) -> list[list[str]]:
     rows: list[list[str]] = []
     seen_ids: set[int] = set()
+    seen_names: set[tuple[str, str, int, int]] = set()
     for line_number, line in enumerate(text.splitlines(), 1):
         if not line:
             continue
@@ -89,7 +102,8 @@ def records_to_rows(text: str) -> list[list[str]]:
         geoname_id, name, _ascii, alternate, latitude, longitude, feature_class, feature_code, country = fields[:9]
         if country != "OM" or not name.strip():
             continue
-        if not ((feature_class == "T" and feature_code in MOUNTAIN_CODES) or
+        if not ((feature_class == "T" and feature_code in
+                 MOUNTAIN_CODES | VALLEY_CODES | RELIEF_CODES) or
                 (feature_class == "H" and feature_code in WATER_CODES)):
             continue
         if not geoname_id.isdigit() or int(geoname_id) <= 0:
@@ -105,14 +119,34 @@ def records_to_rows(text: str) -> list[list[str]]:
         if not math.isfinite(lat) or not math.isfinite(lon) or not -90 <= lat <= 90 or not -180 <= lon <= 180:
             raise ValueError(f"Invalid GeoNames coordinates at row {line_number}")
         primary = " ".join(name.split())
+        # Non-duplicated: same source name + family in the same ~1 km cell
+        # is one feature for search/labels, however many records repeat it.
+        family = ("mountain" if feature_code in MOUNTAIN_CODES else
+                  "valley" if feature_code in VALLEY_CODES else
+                  "relief" if feature_code in RELIEF_CODES else "waterway")
+        name_key = (family, primary.casefold(), round(lat * 100), round(lon * 100))
+        if name_key in seen_names:
+            continue
+        seen_names.add(name_key)
         stable = int.from_bytes(hashlib.sha256(f"{SOURCE_ID}\0{geoname_id}".encode()).digest()[:8], "big") & 0x7fffffffffffffff
         if stable == 0:
             stable = 1
         aliases = _parse_alternates(alternate, primary, geoname_id)
-        category = ("mountain:T." if feature_class == "T" else "waterway:H.") + feature_code
+        # An Arabic-script alternate is a real source name, kept verbatim as
+        # the Arabic display name; nothing is transliterated or translated.
+        name_ar = ""
+        if not any("\u0600" <= ch <= "\u06ff" for ch in primary):
+            for alias in list(aliases):
+                if any("\u0600" <= ch <= "\u06ff" for ch in alias["name"]):
+                    name_ar = alias["name"]
+                    aliases.remove(alias)
+                    break
+        elif any("\u0600" <= ch <= "\u06ff" for ch in primary):
+            name_ar = primary
+        category = family + ":" + feature_class + "." + feature_code
         rows.append([
             str(stable), primary, format(lat, ".8f"), format(lon, ".8f"),
-            category, "OM", "", SOURCE_ID, geoname_id, "",
+            category, "OM", name_ar, SOURCE_ID, geoname_id, "",
             "|".join(item["name"] for item in aliases),
             json.dumps(aliases, ensure_ascii=False, separators=(",", ":")),
         ])
@@ -150,10 +184,12 @@ def make_manifest(tsv: bytes, archive: bytes, release_date: str) -> dict[str, An
         }],
         "sourceArchiveSha256": hashlib.sha256(archive).hexdigest(),
         "notes": (
-            "Point features only. Included feature codes are mountain/hill/peak/range "
-            "and stream/intermittent stream/river/wadi. GeoNames country-dump alternate "
-            "names have no per-alias language metadata; they remain searchable only. "
-            "No Arabic name is inferred and no line or polygon geometry is fabricated."
+            "Point features only: mountains/hills/peaks/ranges/ridges/passes, "
+            "valleys/gorges/ravines (shaab), desert/plain relief, and wadis/streams/"
+            "canals/springs/falls/lakes. Same name+family within ~1 km is kept once. "
+            "Arabic-script source alternates are kept verbatim as the Arabic name; "
+            "no name is translated, transliterated or inferred, and no line or "
+            "polygon geometry is fabricated."
         ),
     }
 

@@ -531,13 +531,17 @@ internal class OfflineMapPackageManager(context: Context) {
                     "raster" -> layers.put(
                         JSONObject().put("id", "offline-raster-layer").put("type", "raster")
                             .put("source", sourceId)
-                            .put("paint", JSONObject().put("raster-opacity", 1.0)
-                            .put("raster-resampling", "linear")
-                            .put("raster-fade-duration", 0)
-                            .put("raster-contrast", 0.14)
-                            .put("raster-saturation", 0.18)
-                            .put("raster-brightness-min", 0.03)
-                            .put("raster-brightness-max", 0.99))
+                            // Satellite stays pure true-colour imagery;
+                            // hybrid imagery is muted under its vector
+                            // geometry so the two never look the same.
+                            .put("paint", JSONObject()
+                                .put("raster-opacity", if (installed.layerType == "hybrid") 0.88 else 1.0)
+                                .put("raster-resampling", "linear")
+                                .put("raster-fade-duration", 0)
+                                .put("raster-contrast", if (installed.layerType == "hybrid") 0.05 else 0.14)
+                                .put("raster-saturation", if (installed.layerType == "hybrid") -0.08 else 0.18)
+                                .put("raster-brightness-min", 0.03)
+                                .put("raster-brightness-max", if (installed.layerType == "hybrid") 0.94 else 0.99))
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
@@ -711,11 +715,14 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("minzoom", label.getDouble("minZoom"))
                                     .put("maxzoom", maxOf(label.getDouble("maxZoom"), 24.0))
                                     .put("layout", JSONObject()
-                                        .put("text-field", label.optString("fallbackField").takeIf { it.isNotBlank() }?.let {
-                                            JSONArray().put("coalesce")
-                                                .put(JSONArray().put("get").put(label.getString("field")))
-                                                .put(JSONArray().put("get").put(it))
-                                        } ?: JSONArray().put("get").put(label.getString("field")))
+                                        // Verbatim source name only: Arabic,
+                                        // then the source local name, then
+                                        // English. Nothing is translated.
+                                        .put("text-field", JSONArray().put("coalesce")
+                                            .put(JSONArray().put("get").put(label.getString("field")))
+                                            .put(JSONArray().put("get").put("name"))
+                                            .put(JSONArray().put("get").put(
+                                                label.optString("fallbackField").ifBlank { "name_en" })))
                                         .put("text-font", JSONArray().put(label.getString("fontStack")))
                                         .put("text-size", JSONArray().put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
@@ -780,11 +787,13 @@ internal class OfflineMapPackageManager(context: Context) {
             if (manifest.optJSONObject("glyphs") != null) {
                 style.put("glyphs", "file://" + directory.absolutePath + "/glyphs/{fontstack}/{range}.pbf")
             }
-            // Terrain and satellite packages carry no vector landmarks or
-            // labels of their own, so at high zoom only sparse place names
-            // remained and the map looked incomplete. Draw the installed
-            // road package (roads, buildings, landmarks and their labels,
-            // overzoomed to 24) above the relief/imagery, fully offline.
+            // Satellite and hybrid must not look the same: satellite is
+            // pure imagery carrying labels only (road/street, wadi and
+            // landmark names, no drawn geometry), while hybrid is muted
+            // imagery under the full vector geometry. Terrain carries the
+            // full geometry above the relief. Overlay layers whose source
+            // layer the package already carries are skipped, so a current
+            // hybrid pack is never drawn twice.
             if (installed.layerType in setOf("terrain", "satellite", "hybrid")) {
                 runCatching {
                     val roadPackage = listInstalledLocked()
@@ -801,15 +810,17 @@ internal class OfflineMapPackageManager(context: Context) {
                             val key = roadSourceKeys.next()
                             sources.put("overlay-$key", roadSources.getJSONObject(key))
                         }
+                        val ownSourceLayers = (0 until assets.length())
+                            .map { assets.getJSONObject(it).optString("sourceLayer") }
+                            .filter { it.isNotBlank() }.toSet()
                         val roadLayers = roadStyle.getJSONArray("layers")
                         for (index in 0 until roadLayers.length()) {
                             val layer = roadLayers.getJSONObject(index)
                             if (layer.optString("type") == "background") continue
-                            // Hybrid already carries roads/waterways; overlay
-                            // only places, buildings and landmarks so they
-                            // stay clear even with an older hybrid package.
-                            if (installed.layerType == "hybrid" &&
-                                layer.optString("source-layer") in setOf("roads", "waterways")) continue
+                            if (layer.optString("source-layer") in ownSourceLayers) continue
+                            // Satellite: labels only over pure imagery.
+                            if (installed.layerType == "satellite" &&
+                                layer.optString("type") != "symbol") continue
                             layer.put("id", "overlay-" + layer.optString("id"))
                             if (layer.has("source")) {
                                 layer.put("source", "overlay-" + layer.optString("source"))

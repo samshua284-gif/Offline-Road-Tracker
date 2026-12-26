@@ -254,54 +254,100 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
 
     /**
      * GeoJSON point labels drawn on every offline layer (road, satellite,
-     * hybrid, terrain): populated places by their source place class and
-     * named mountains. Waterways are excluded here because the vector
-     * packages already draw their line labels; duplicating them would stack.
-     * Each feature carries minZoom (first zoom it appears) and priority.
+     * hybrid, terrain): populated places, mountains, valleys/gorges
+     * (shaab), relief, and wadi/waterway names that the vector packages do
+     * not already label. Road/street and HOT waterway line labels come from
+     * the vector packages themselves (label-only overlay on satellite), so
+     * they are not repeated here. Names are verbatim source names, Arabic
+     * first where the source carries it; the same name+family near the same
+     * place from two sources is drawn once (HOT geometry-backed first).
+     * Each feature carries minZoom, priority, textSize and colour.
      */
-    fun mapLabelFeaturesJson(limit: Int = 20000): String {
-        val features = JSONArray()
-        val db = readableDatabase
-        db.rawQuery(
-            """SELECT name, name_ar, latitude, longitude, category FROM places
+    fun mapLabelFeaturesJson(limit: Int = 30000): String {
+        fun nameKey(raw: String): String {
+            var key = raw.lowercase(java.util.Locale.ROOT)
+                .replace(Regex("[\\p{Punct}]+"), " ")
+                .replace(Regex("\\s+"), " ").trim()
+            for (prefix in listOf("wadi ", "wady ", "jabal ", "jebel ", "mount ",
+                    "وادي ", "شعب ", "جبل ", "ال")) {
+                if (key.startsWith(prefix)) { key = key.removePrefix(prefix).trim(); break }
+            }
+            return key
+        }
+        data class Row(val name: String, val category: String, val source: String,
+                       val lat: Double, val lon: Double)
+        val rows = mutableListOf<Row>()
+        readableDatabase.rawQuery(
+            """SELECT name, name_ar, latitude, longitude, category, name_source FROM places
                WHERE category LIKE 'place:%' OR category LIKE 'mountain:%'
-               ORDER BY CASE
-                   WHEN category = 'place:city' THEN 0
-                   WHEN category = 'place:town' THEN 1
-                   WHEN category LIKE 'mountain:%' THEN 2
-                   WHEN category = 'place:village' THEN 3
-                   WHEN category = 'place:hamlet' THEN 4
-                   ELSE 5 END, name
-               LIMIT ?""".trimIndent(),
-            arrayOf(limit.coerceIn(1, 50000).toString())
+                  OR category LIKE 'valley:%' OR category LIKE 'relief:%'
+                  OR category LIKE 'waterway:%'
+               ORDER BY name""".trimIndent(), null
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                val lat = cursor.getDouble(2)
-                val lon = cursor.getDouble(3)
+                val lat = cursor.getDouble(2); val lon = cursor.getDouble(3)
                 if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
-                val category = cursor.getString(4) ?: ""
-                val (minZoom, priority, textSize) = when (category) {
-                    "place:city" -> Triple(5, 1, 15.0)
-                    "place:town" -> Triple(7, 2, 13.0)
-                    "place:village" -> Triple(9, 4, 12.0)
-                    "place:hamlet" -> Triple(11, 6, 11.0)
-                    "place:isolated_dwelling" -> Triple(12, 7, 10.0)
-                    else -> Triple(9, 3, 11.0) // mountains and other named relief
-                }
-                val arabic = cursor.getString(1)?.takeIf { it.isNotBlank() }
-                val props = JSONObject()
-                    .put("name", arabic ?: cursor.getString(0) ?: "")
-                    .put("category", category)
-                    .put("minZoom", minZoom)
-                    .put("priority", priority)
-                    .put("textSize", textSize)
-                if (props.getString("name").isBlank()) continue
-                features.put(
-                    JSONObject().put("type", "Feature").put("properties", props)
-                        .put("geometry", JSONObject().put("type", "Point")
-                            .put("coordinates", JSONArray().put(lon).put(lat)))
-                )
+                val display = cursor.getString(1)?.takeIf { it.isNotBlank() }
+                    ?: cursor.getString(0)?.takeIf { it.isNotBlank() } ?: continue
+                rows.add(Row(display, cursor.getString(4) ?: "",
+                    cursor.getString(5) ?: "", lat, lon))
             }
+        }
+        // HOT waterways already carry line labels in every vector package;
+        // remember them only to suppress a duplicate GeoNames point label.
+        val vectorWaterwayKeys = rows
+            .filter { it.category.startsWith("waterway:") && it.source != "geonames-oman" }
+            .map { nameKey(it.name) to (kotlin.math.round(it.lat * 20).toInt() to
+                    kotlin.math.round(it.lon * 20).toInt()) }.toSet()
+        val seen = mutableSetOf<Triple<String, Int, Int>>()
+        val features = JSONArray()
+        val ordered = rows.sortedWith(compareBy<Row> { row ->
+            when {
+                row.category == "place:city" -> 0
+                row.category == "place:town" -> 1
+                row.category.startsWith("mountain:") -> 2
+                row.category.startsWith("valley:") -> 3
+                row.category == "place:village" -> 4
+                row.category.startsWith("waterway:") -> 5
+                row.category == "place:hamlet" -> 6
+                else -> 7
+            }
+        }.thenBy { it.name })
+        for (row in ordered) {
+            if (features.length() >= limit.coerceIn(1, 50000)) break
+            val family = row.category.substringBefore(':')
+            if (family == "waterway" && row.source != "geonames-oman") continue
+            val cellLat = kotlin.math.round(row.lat * 20).toInt()
+            val cellLon = kotlin.math.round(row.lon * 20).toInt()
+            if (family == "waterway" &&
+                (nameKey(row.name) to (cellLat to cellLon)) in vectorWaterwayKeys) continue
+            if (!seen.add(Triple(family + "|" + nameKey(row.name), cellLat, cellLon))) continue
+            val (minZoom, priority, textSize) = when {
+                row.category == "place:city" -> Triple(5, 1, 15.0)
+                row.category == "place:town" -> Triple(7, 2, 13.0)
+                row.category.startsWith("mountain:") -> Triple(8, 3, 11.5)
+                row.category.startsWith("valley:") -> Triple(9, 8, 11.0)
+                row.category == "place:village" -> Triple(9, 4, 12.0)
+                row.category.startsWith("waterway:") -> Triple(9, 9, 11.0)
+                row.category == "place:hamlet" -> Triple(11, 6, 11.0)
+                row.category == "place:isolated_dwelling" -> Triple(12, 7, 10.0)
+                row.category.startsWith("relief:") -> Triple(8, 10, 11.0)
+                else -> Triple(10, 11, 11.0)
+            }
+            val color = when (family) {
+                "waterway", "valley" -> "#1D5F7A"
+                "mountain", "relief" -> "#6B4A2A"
+                else -> "#1F2A33"
+            }
+            features.put(
+                JSONObject().put("type", "Feature")
+                    .put("properties", JSONObject()
+                        .put("name", row.name).put("category", row.category)
+                        .put("minZoom", minZoom).put("priority", priority)
+                        .put("textSize", textSize).put("color", color))
+                    .put("geometry", JSONObject().put("type", "Point")
+                        .put("coordinates", JSONArray().put(row.lon).put(row.lat)))
+            )
         }
         return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
     }
