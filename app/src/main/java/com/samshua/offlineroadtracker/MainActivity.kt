@@ -183,7 +183,9 @@ private data class TripSummary(
     val durationSeconds: Int,
     val distanceMeters: Float,
     val averageSpeedKmh: Float,
-    val savedAt: String
+    val savedAt: String,
+    val name: String = "",
+    val routePoints: List<LatLng> = emptyList()
 )
 
 class MainActivity : ComponentActivity() {
@@ -491,6 +493,9 @@ private fun RoadTrackerApp(
     var locationMessage by remember { mutableStateOf("الخريطة جاهزة") }
     var tripRecording by remember { mutableStateOf(false) }
     var tripPaused by remember { mutableStateOf(false) }
+    var showRouteNameDialog by remember { mutableStateOf(false) }
+    var routeNameDraft by remember { mutableStateOf("") }
+    var recordingFollowZoomDone by remember { mutableStateOf(false) }
     var tripPanelExpanded by remember { mutableStateOf(true) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
@@ -842,20 +847,27 @@ private fun RoadTrackerApp(
     }
     var routePolyline by remember { mutableStateOf<Polyline?>(null) }
     var selectedTrip by remember { mutableStateOf<TripSummary?>(null) }
-    var tripHistory by remember {
-        mutableStateOf(
-            runCatching {
-                val saved = context.getSharedPreferences("trip_history", android.content.Context.MODE_PRIVATE)
-                    .getString("items", "[]") ?: "[]"
-                val array = JSONArray(saved)
-                (0 until array.length()).map { index ->
-                    val item = array.getJSONObject(index)
-                    TripSummary(item.optInt("duration"), item.optDouble("distance").toFloat(),
-                        item.optDouble("averageSpeed").toFloat(), item.optString("savedAt"))
-                }
-            }.getOrDefault(emptyList())
-        )
-    }
+    fun loadTripHistory(): List<TripSummary> = runCatching {
+        val saved = context.getSharedPreferences("trip_history", android.content.Context.MODE_PRIVATE)
+            .getString("items", "[]") ?: "[]"
+        val array = JSONArray(saved)
+        (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            val pointsArray = item.optJSONArray("routePoints") ?: JSONArray()
+            val points = (0 until pointsArray.length()).mapNotNull { pointIndex ->
+                val point = pointsArray.optJSONObject(pointIndex) ?: return@mapNotNull null
+                val lat = point.optDouble("lat", Double.NaN)
+                val lon = point.optDouble("lon", Double.NaN)
+                if (lat.isFinite() && lon.isFinite()) LatLng(lat, lon) else null
+            }
+            TripSummary(
+                item.optInt("duration"), item.optDouble("distance").toFloat(),
+                item.optDouble("averageSpeed").toFloat(), item.optString("savedAt"),
+                item.optString("name"), points
+            )
+        }
+    }.getOrDefault(emptyList())
+    var tripHistory by remember { mutableStateOf(loadTripHistory()) }
     // Slightly smaller luminous blue dot with a subtle glow and a small
     // white ring, like Guardian. Added as the topmost style layers so it
     // draws above road, satellite, hybrid, terrain, clear-area imagery,
@@ -1483,7 +1495,24 @@ private fun RoadTrackerApp(
         val live = context.getSharedPreferences("trip_live", android.content.Context.MODE_PRIVATE)
         while (true) {
             val active = live.getBoolean("active", false)
+            if (active && !tripRecording) recordingFollowZoomDone = false
             tripRecording = active
+            // The recording service publishes every fix: the blue dot
+            // follows the recording itself, not only a location search.
+            val liveLat = live.getFloat("current_lat", Float.NaN)
+            val liveLon = live.getFloat("current_lon", Float.NaN)
+            if (active && liveLat.isFinite() && liveLon.isFinite()) {
+                currentLocationPoint = LatLng(liveLat.toDouble(), liveLon.toDouble())
+            }
+            // Refresh saved routes so the count rises as soon as the
+            // service finishes saving after stop (reading once in the
+            // click raced the service and left the count at zero).
+            val freshHistory = loadTripHistory()
+            if (freshHistory.size != tripHistory.size ||
+                freshHistory.firstOrNull()?.savedAt != tripHistory.firstOrNull()?.savedAt
+            ) {
+                tripHistory = freshHistory
+            }
             tripPaused = active && live.getBoolean("paused", false)
             tripDistanceMeters = live.getFloat("distance_meters", tripDistanceMeters)
             tripSpeedKmh = live.getFloat("speed_kmh", 0f)
@@ -1525,6 +1554,54 @@ private fun RoadTrackerApp(
                 PolylineOptions().addAll(routePoints).color(android.graphics.Color.BLUE).width(5f)
             )
         }
+    }
+
+    // Recording follow: keep the blue dot and the head of the line
+    // on screen above the trip panel. First fix centres and zooms
+    // to the place; afterwards the camera moves only when the dot
+    // nears a screen edge, preserving Hilal's zoom and bearing.
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints) {
+        val map = mapInstance ?: return@LaunchedEffect
+        val point = currentLocationPoint ?: return@LaunchedEffect
+        map.style?.let { style -> addCurrentLocationDot(style, point) }
+        if (!tripRecording || tripPaused || map.width <= 0 || map.height <= 0) {
+            return@LaunchedEffect
+        }
+        if (!recordingFollowZoomDone) {
+            recordingFollowZoomDone = true
+            map.moveCamera(
+                org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                    org.maplibre.android.camera.CameraPosition.Builder(map.cameraPosition)
+                        .target(point)
+                        .zoom(maxOf(map.cameraPosition.zoom, 15.0))
+                        .build()
+                )
+            )
+            return@LaunchedEffect
+        }
+        val screen = map.projection.toScreenLocation(point)
+        val safeLeft = 56f
+        val safeRight = map.width - 56f
+        val safeTop = 120f
+        val safeBottom = map.height * 0.58f
+        if (screen.x in safeLeft..safeRight && screen.y in safeTop..safeBottom) {
+            return@LaunchedEffect
+        }
+        val desiredX = map.width / 2f
+        val desiredY = map.height * 0.38f
+        val newTarget = map.projection.fromScreenLocation(
+            android.graphics.PointF(
+                desiredX - (desiredX - screen.x),
+                desiredY - (desiredY - screen.y)
+            )
+        )
+        map.moveCamera(
+            org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
+                org.maplibre.android.camera.CameraPosition.Builder(map.cameraPosition)
+                    .target(newTarget)
+                    .build()
+            )
+        )
     }
 
     val locationPermission = rememberLauncherForActivityResult(
@@ -2352,21 +2429,12 @@ private fun RoadTrackerApp(
                                 ),
                                 onClick = {
                                     if (tripRecording) {
-                                        context.startService(
-                                            Intent(context, TripTrackingService::class.java)
-                                                .setAction(TripTrackingService.ACTION_STOP)
-                                        )
-                                        tripSpeedKmh = 0f
-                                        locationMessage = "تم إيقاف التسجيل وحفظ ملخص الرحلة"
-                                        val historyPrefs = context.getSharedPreferences(
-                                            "trip_history", android.content.Context.MODE_PRIVATE
-                                        )
-                                        val saved = JSONArray(historyPrefs.getString("items", "[]") ?: "[]")
-                                        tripHistory = (0 until saved.length()).map { index ->
-                                            val item = saved.getJSONObject(index)
-                                            TripSummary(item.optInt("duration"), item.optDouble("distance").toFloat(),
-                                                item.optDouble("averageSpeed").toFloat(), item.optString("savedAt"))
-                                        }
+                                        // Name first, then stop: the service
+                                        // saves the route under this name.
+                                        routeNameDraft = "طريق " + java.text.SimpleDateFormat(
+                                            "yyyy-MM-dd HH:mm", Locale.getDefault()
+                                        ).format(java.util.Date())
+                                        showRouteNameDialog = true
                                     } else {
                                         val fine = ContextCompat.checkSelfPermission(
                                             context, Manifest.permission.ACCESS_FINE_LOCATION
@@ -2428,7 +2496,8 @@ private fun RoadTrackerApp(
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         if (tripPaused) "استئناف" else "إيقاف مؤقت",
-                                        style = MaterialTheme.typography.titleLarge
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -2689,10 +2758,43 @@ private fun RoadTrackerApp(
                 }
             )
         }
+        if (showRouteNameDialog) {
+            AlertDialog(
+                onDismissRequest = { showRouteNameDialog = false },
+                title = { Text("حفظ الطريق المسجل") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("اكتب اسم الطريق ثم احفظه، وسيظهر في الطرق المحفوظة.")
+                        OutlinedTextField(
+                            value = routeNameDraft,
+                            onValueChange = { routeNameDraft = it },
+                            singleLine = true,
+                            label = { Text("اسم الطريق") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showRouteNameDialog = false
+                        context.startService(
+                            Intent(context, TripTrackingService::class.java)
+                                .setAction(TripTrackingService.ACTION_STOP)
+                                .putExtra(TripTrackingService.EXTRA_ROUTE_NAME, routeNameDraft.trim())
+                        )
+                        tripSpeedKmh = 0f
+                        locationMessage = "تم إيقاف التسجيل وحفظ الطريق"
+                    }) { Text("حفظ الطريق") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showRouteNameDialog = false }) { Text("إلغاء") }
+                }
+            )
+        }
         selectedTrip?.let { trip ->
             AlertDialog(
                 onDismissRequest = { selectedTrip = null },
-                title = { Text("تفاصيل الرحلة المحفوظة") },
+                title = { Text(trip.name.ifBlank { "تفاصيل الرحلة المحفوظة" }) },
                 text = {
                     Text(
                         String.format(
@@ -2714,11 +2816,22 @@ private fun RoadTrackerApp(
                     ) {
                         TextButton(
                             onClick = {
-                                routeVisible = !routeVisible
-                                appPreferences.edit().putBoolean("route_visible", routeVisible).apply()
+                                if (!tripRecording && trip.routePoints.isNotEmpty()) {
+                                    routePoints = trip.routePoints
+                                    routeVisible = true
+                                    appPreferences.edit().putBoolean("route_visible", true).apply()
+                                    selectedTrip = null
+                                    mapInstance?.moveCamera(
+                                        org.maplibre.android.camera.CameraUpdateFactory
+                                            .newLatLngZoom(trip.routePoints.first(), 15.0)
+                                    )
+                                } else {
+                                    routeVisible = !routeVisible
+                                    appPreferences.edit().putBoolean("route_visible", routeVisible).apply()
+                                }
                             }
                         ) {
-                            Text(if (routeVisible) "إخفاء المسار" else "إظهار المسار")
+                            Text(if (!tripRecording && trip.routePoints.isNotEmpty()) "عرض الطريق" else if (routeVisible) "إخفاء المسار" else "إظهار المسار")
                         }
                         TextButton(onClick = { selectedTrip = null }) { Text("إغلاق") }
                     }
@@ -3040,7 +3153,7 @@ private fun RoadTrackerApp(
                                     tripHistory.forEachIndexed { index, item ->
                                         ListItem(
                                             modifier = Modifier.clickable { selectedTrip = item },
-                                            headlineContent = { Text("رحلة ${index + 1} • ${item.savedAt}") },
+                                            headlineContent = { Text(item.name.ifBlank { "رحلة ${index + 1}" } + " • ${item.savedAt}") },
                                             supportingContent = {
                                                 Text(String.format(
                                                     Locale.US, "%.2f كم • %02d:%02d:%02d • متوسط %.1f كم/س",
@@ -3602,7 +3715,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.66.0")
+                        Text("الإصدار 1.67.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

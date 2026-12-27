@@ -6,8 +6,8 @@ SCRIPT=(R/"scripts/build_oman_terrain_package.py").read_text()
 GRADLE=(R/"app/build.gradle.kts").read_text()
 class T(unittest.TestCase):
  def test_version(self):
-  self.assertIn("versionCode = 67",GRADLE);self.assertIn('versionName = "1.66.0"',GRADLE)
-  self.assertIn('Text("الإصدار 1.66.0")',MAIN)
+  self.assertIn("versionCode = 68",GRADLE);self.assertIn('versionName = "1.67.0"',GRADLE)
+  self.assertIn('Text("الإصدار 1.67.0")',MAIN)
  def test_pack_from_zoom0_revision(self):
   self.assertIn('"MINZOOM=0"',SCRIPT);self.assertIn('tile_info["minZoom"] != 0',SCRIPT)
   self.assertIn('+ ".4"',SCRIPT)

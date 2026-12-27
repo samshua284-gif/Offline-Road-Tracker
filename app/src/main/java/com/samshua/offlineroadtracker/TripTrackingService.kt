@@ -90,7 +90,7 @@ class TripTrackingService : Service(), LocationListener {
                 }
             }
             ACTION_STOP -> {
-                finishTrip()
+                finishTrip(intent.getStringExtra(EXTRA_ROUTE_NAME)?.trim().orEmpty())
                 stopForeground(true)
                 stopSelf()
                 return START_NOT_STICKY
@@ -104,6 +104,7 @@ class TripTrackingService : Service(), LocationListener {
                         .putLong("pause_started_at", 0L)
                         .putLong("started_at", System.currentTimeMillis())
                         .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
+                        .remove("current_lat").remove("current_lon")
                         .putString("route_points", "[]").apply()
                     previousLocation = null
                 } else if (!prefs.getBoolean("active", false)) {
@@ -143,6 +144,8 @@ class TripTrackingService : Service(), LocationListener {
         // Publish the real measured accuracy radius even for a rejected fix,
         // so the interface shows measurement, not a decorative label.
         getSharedPreferences(LIVE_PREFS, MODE_PRIVATE).edit()
+            .putFloat("current_lat", location.latitude.toFloat())
+            .putFloat("current_lon", location.longitude.toFloat())
             .putFloat("accuracy_meters", if (location.hasAccuracy()) location.accuracy else -1f)
             .putLong("accuracy_at", System.currentTimeMillis())
             .putString("accuracy_profile", profile.id)
@@ -180,7 +183,7 @@ class TripTrackingService : Service(), LocationListener {
         editor.apply()
     }
 
-    private fun finishTrip() {
+    private fun finishTrip(routeName: String = "") {
         try { locationManager.removeUpdates(this) } catch (_: Exception) { }
         val live = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
         val startedAt = live.getLong("started_at", 0L)
@@ -193,24 +196,49 @@ class TripTrackingService : Service(), LocationListener {
         val duration = ((System.currentTimeMillis() - startedAt - pausedMs) / 1000L)
             .toInt().coerceAtLeast(0)
         val distance = live.getFloat("distance_meters", 0f)
-        if (startedAt > 0L && duration > 0) {
-            val average = (distance / 1000f) / (duration / 3600f)
+        // Save the route itself, not only a summary: stored points
+        // plus the final fix, under the name Hilal chose. Commit
+        // synchronously so the saved count is true immediately.
+        val points = runCatching {
+            JSONArray(live.getString("route_points", "[]") ?: "[]")
+        }.getOrDefault(JSONArray())
+        previousLocation?.let { last ->
+            val lastStored = if (points.length() > 0) {
+                points.optJSONObject(points.length() - 1)
+            } else null
+            val sameAsLast = lastStored != null &&
+                kotlin.math.abs(lastStored.optDouble("lat") - last.latitude) < 1e-7 &&
+                kotlin.math.abs(lastStored.optDouble("lon") - last.longitude) < 1e-7
+            if (!sameAsLast && points.length() < 15000) {
+                points.put(JSONObject().apply {
+                    put("lat", last.latitude); put("lon", last.longitude)
+                    put("time", System.currentTimeMillis())
+                })
+            }
+        }
+        if (startedAt > 0L && (duration > 0 || distance > 0f || points.length() > 0)) {
+            val average = if (duration > 0) {
+                (distance / 1000f) / (duration / 3600f)
+            } else 0f
             val history = getSharedPreferences("trip_history", MODE_PRIVATE)
             val array = runCatching { JSONArray(history.getString("items", "[]") ?: "[]") }.getOrDefault(JSONArray())
+            val savedAt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
             val item = JSONObject().apply {
                 put("duration", duration); put("distance", distance.toDouble())
                 put("averageSpeed", average.toDouble())
-                put("savedAt", SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date()))
+                put("savedAt", savedAt)
+                put("name", routeName.ifBlank { "طريق $savedAt" })
+                put("routePoints", points)
             }
             val updated = JSONArray().apply {
                 put(item)
                 for (index in 0 until minOf(array.length(), 29)) put(array.getJSONObject(index))
             }
-            history.edit().putString("items", updated.toString()).apply()
+            history.edit().putString("items", updated.toString()).commit()
         }
         live.edit().putBoolean("active", false).putBoolean("paused", false)
             .putLong("pause_started_at", 0L)
-            .putFloat("speed_kmh", 0f).apply()
+            .putFloat("speed_kmh", 0f).commit()
         previousLocation = null
     }
 
@@ -245,6 +273,7 @@ class TripTrackingService : Service(), LocationListener {
         const val ACTION_PAUSE = "com.samshua.offlineroadtracker.action.PAUSE_TRIP"
         const val ACTION_RESUME = "com.samshua.offlineroadtracker.action.RESUME_TRIP"
         const val ACTION_UPDATE_PROFILE = "com.samshua.offlineroadtracker.action.UPDATE_PROFILE"
+        const val EXTRA_ROUTE_NAME = "route_name"
         private const val CHANNEL_ID = "trip_tracking"
         private const val NOTIFICATION_ID = 2001
         private const val LIVE_PREFS = "trip_live"
