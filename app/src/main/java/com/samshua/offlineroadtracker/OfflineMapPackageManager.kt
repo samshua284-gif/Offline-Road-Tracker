@@ -565,6 +565,118 @@ internal class OfflineMapPackageManager(context: Context) {
         return layers
     }
 
+
+    // Arabic first wherever a translation exists (Hilal field
+    // screenshot: English fortress point names beside Arabic map
+    // names). The source Arabic name always wins. When the pack
+    // carries no Arabic name, common landmark terms are translated
+    // offline inside the style and known Oman place names use
+    // their Arabic spelling; if no translation exists the English
+    // source name is kept exactly, never deleted.
+    private fun arabicLabelExpression(field: String, fallbackField: String): JSONArray {
+        fun get(name: String) = JSONArray().put("get").put(name)
+        fun coalesce(vararg values: Any): JSONArray {
+            val out = JSONArray().put("coalesce")
+            values.forEach { out.put(it) }
+            return out
+        }
+        fun base() = coalesce(get("name"), get(fallbackField), "")
+        fun lowerBase() = JSONArray().put("downcase").put(base())
+        fun indexOf(term: String) = JSONArray().put("index-of").put(term).put(lowerBase())
+        fun contains(term: String) = JSONArray().put(">=").put(indexOf(term)).put(0)
+        fun before(term: String) = JSONArray().put("slice").put(base()).put(0)
+            .put(JSONArray().put("-").put(indexOf(term)).put(1))
+        fun after(term: String) = JSONArray().put("slice").put(base())
+            .put(JSONArray().put("+").put(indexOf(term)).put(term.length))
+        fun concat(vararg values: Any): JSONArray {
+            val out = JSONArray().put("concat")
+            values.forEach { out.put(it) }
+            return out
+        }
+        val properNames = linkedMapOf(
+            "izki" to "إزكي", "nizwa" to "نزوى", "muscat" to "مسقط",
+            "salalah" to "صلالة", "sohar" to "صحار", "sur" to "صور",
+            "ibri" to "عبري", "rustaq" to "الرستاق", "bahla" to "بهلاء",
+            "nakhal" to "نخل", "bidbid" to "بدبد", "adam" to "أدم",
+            "manah" to "منح", "al hamra" to "الحمراء",
+            "masirah" to "مصيرة", "khasab" to "خصب",
+            "buraimi" to "البريمي", "sinaw" to "سناو",
+            "samail" to "سمائل", "seeb" to "السيب",
+            "mutrah" to "مطرح", "quriyat" to "قريات",
+            "barka" to "بركاء", "duqm" to "الدقم"
+        )
+        fun proper(value: JSONArray): JSONArray {
+            val out = JSONArray().put("match")
+                .put(JSONArray().put("downcase").put(value))
+            properNames.forEach { (english, arabic) -> out.put(english).put(arabic) }
+            out.put(value)
+            return out
+        }
+        // Longest terms first so "ruined fortress" wins over
+        // "fortress" and "archaeological site" over "site".
+        val terms = listOf(
+            "archaeological site" to "موقع أثري",
+            "heritage site" to "موقع تراثي",
+            "historic site" to "موقع تاريخي",
+            "ruined fortress" to "حصن متهدم",
+            "ruined castle" to "قلعة متهدمة",
+            "old fortress" to "حصن قديم",
+            "old castle" to "قلعة قديمة",
+            "old town" to "بلدة قديمة",
+            "post office" to "مكتب البريد",
+            "gas station" to "محطة وقود",
+            "petrol station" to "محطة وقود",
+            "police station" to "مركز شرطة",
+            "health centre" to "مركز صحي",
+            "health center" to "مركز صحي",
+            "medical centre" to "مركز طبي",
+            "medical center" to "مركز طبي",
+            "fortress" to "حصن", "fort" to "قلعة",
+            "castle" to "قلعة",
+            "mosque" to "مسجد", "school" to "مدرسة",
+            "hospital" to "مستشفى", "museum" to "متحف",
+            "tower" to "برج", "gate" to "بوابة",
+            "market" to "سوق",
+            "park" to "حديقة",
+            "bridge" to "جسر", "dam" to "سد",
+            "cave" to "كهف", "tomb" to "قبر", "library" to "مكتبة",
+            "university" to "جامعة", "college" to "كلية",
+            "clinic" to "عيادة", "pharmacy" to "صيدلية",
+            "hotel" to "فندق", "restaurant" to "مطعم", "bank" to "بنك",
+            "palace" to "قصر", "lighthouse" to "منارة",
+            "airport" to "مطار",
+            "harbor" to "ميناء", "port" to "ميناء",
+            "station" to "محطة", "centre" to "مركز",
+            "center" to "مركز", "mountain" to "جبل",
+            "wadi" to "وادي",
+            "ruins" to "آثار",
+        )
+        val translated = JSONArray().put("case")
+        // Exact known place name first.
+        translated.put(JSONArray().put("!=")
+            .put(proper(base())).put(base()))
+            .put(proper(base()))
+        for ((english, arabic) in terms) {
+            // "Izki ruined fortress" -> "حصن إزكي المتهدم" style:
+            // Arabic term first, then the place name in Arabic
+            // when known, otherwise kept as written.
+            translated.put(contains(" $english"))
+                .put(concat("$arabic ", proper(before(" $english"))))
+            // "Fortress of Izki" / "Mosque Al Noor" style.
+            translated.put(contains("$english of "))
+                .put(concat("$arabic ", proper(after("$english of "))))
+            translated.put(JSONArray().put("==").put(indexOf("$english ")).put(0))
+                .put(concat("$arabic ", proper(after("$english "))))
+        }
+        // No translation exists: keep the English source name.
+        translated.put(base())
+        return JSONArray().put("case")
+            .put(JSONArray().put("!=")
+                .put(coalesce(get(field), "")).put(""))
+            .put(get(field))
+            .put(translated)
+    }
+
     private fun worldLabelLayers(): List<JSONObject> =
         (0..6).map { bucket ->
             JSONObject().put("id", "world-labels-$bucket")
@@ -970,14 +1082,28 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("minzoom", labelMinZoom)
                                     .put("maxzoom", maxOf(label.getDouble("maxZoom"), 24.0))
                                     .put("layout", JSONObject()
-                                        // Verbatim source name only: Arabic,
-                                        // then the source local name, then
-                                        // English. Nothing is translated.
-                                        .put("text-field", JSONArray().put("coalesce")
+                                        // Arabic first wherever a
+                                        // translation exists; common
+                                        // landmark terms translate offline
+                                        // and English stays when no
+                                        // translation exists.
+                                        .put("text-field", if (
+                                            label.optString("geometryType") == "Point")
+                                            arabicLabelExpression(
+                                                label.getString("field"),
+                                                label.optString("fallbackField").ifBlank { "name_en" })
+                                        else JSONArray().put("case")
+                                            .put(JSONArray().put("!=")
+                                                .put(JSONArray().put("coalesce")
+                                                    .put(JSONArray().put("get")
+                                                        .put(label.getString("field"))).put(""))
+                                                .put(""))
                                             .put(JSONArray().put("get").put(label.getString("field")))
-                                            .put(JSONArray().put("get").put("name"))
-                                            .put(JSONArray().put("get").put(
-                                                label.optString("fallbackField").ifBlank { "name_en" })))
+                                            .put(JSONArray().put("coalesce")
+                                                .put(JSONArray().put("get").put("name"))
+                                                .put(JSONArray().put("get").put(
+                                                    label.optString("fallbackField").ifBlank { "name_en" }))
+                                                .put("")))
                                         .put("text-font", JSONArray().put(label.getString("fontStack")))
                                         .put("text-size", JSONArray().put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
@@ -1010,7 +1136,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                             // stack on each other or on the map
                                             // place names placed above them.
                                             label.optString("geometryType") == "Point" &&
-                                                label.getString("sourceLayer") in namedPointLayers -> 7
+                                                label.getString("sourceLayer") in namedPointLayers -> 30
                                             else -> minOf(maxOf(label.optInt("textPadding", 1), 2), 4)
                                         }))
                                     .put("paint", JSONObject()

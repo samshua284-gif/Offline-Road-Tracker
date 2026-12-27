@@ -38,12 +38,12 @@ class LandmarkPointNamesTest(unittest.TestCase):
         self.assertIn('.put("text-radial-offset", 0.85)', KT)
         self.assertIn('.put("text-max-width", 9.0)', KT)
         self.assertIn('.remove("text-anchor")', KT)
-        self.assertIn('label.getString("sourceLayer") in namedPointLayers -> 7', KT)
+        self.assertIn('label.getString("sourceLayer") in namedPointLayers -> 30', KT)
         self.assertIn('.put("text-allow-overlap", false)', KT)
         self.assertIn('.put("text-ignore-placement", false)', KT)
     def test_version(self):
-        self.assertIn("versionCode = 72", GRADLE)
-        self.assertIn('versionName = "1.71.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.71.0")', MAIN)
+        self.assertIn("versionCode = 73", GRADLE)
+        self.assertIn('versionName = "1.72.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.72.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()
