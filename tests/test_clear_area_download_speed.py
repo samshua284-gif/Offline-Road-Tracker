@@ -47,8 +47,8 @@ class DownloadSpeedTest(unittest.TestCase):
         # Rolling session speed, resumed bytes excluded.
         self.assertIn("sessionStartBytes", MGR)
         self.assertIn("speedSamples", MGR)
-        self.assertIn("السرعة المقاسة", MAIN)
-        self.assertIn("MB/s", MAIN)
+        self.assertIn("السرعة المقاسة", MGR)
+        self.assertIn("MB/s", MGR)
 
     def test_complete_pack_parallel(self):
         self.assertIn("PARALLEL_CONNECTIONS = 8", ATOMIC)
@@ -56,23 +56,23 @@ class DownloadSpeedTest(unittest.TestCase):
 
     def test_retry_resume_missing_adaptive(self):
         # Failed tiles retried in gentler passes; partial area resumed.
-        self.assertIn("for (pass in 0..3)", MGR)
+        self.assertIn("for (pass in 0..5)", MGR)
         self.assertIn("gate.capLimit", MGR)
         self.assertIn("resumable", MGR)
         self.assertIn("استئناف الناقص فقط", MGR)
         # Missing tile distinguished from network/server error.
         self.assertIn("response.code == 404", MGR)
         self.assertIn("missingTiles", MGR)
-        self.assertIn("غير موجودة عند المصدر", MAIN)
+        self.assertIn("غير موجودة عند المصدر", MGR)
         # Adaptive concurrency: single errors do not collapse it.
         self.assertIn("class AdaptiveGate", MGR)
         self.assertIn("errorStreak.incrementAndGet() >= 4", MGR)
-        self.assertIn("limit = maxOf(8, limit * 3 / 4)", MGR)
+        self.assertIn("limit = maxOf(6, limit * 3 / 4)", MGR)
         self.assertIn("fun onRateLimited()", MGR)
 
     def test_version_and_preserved(self):
-        self.assertIn('versionName = "1.49.0"', GRADLE)
-        self.assertIn("versionCode = 50", GRADLE)
+        self.assertIn('versionName = "1.50.0"', GRADLE)
+        self.assertIn("versionCode = 51", GRADLE)
         self.assertIn("MAX_SIDE_KM = 500.0", MGR)
         self.assertIn("نزّل الحزمة كاملة أولًا", MAIN)
 

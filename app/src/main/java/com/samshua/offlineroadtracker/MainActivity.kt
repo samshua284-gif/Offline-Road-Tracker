@@ -325,6 +325,21 @@ private fun RoadTrackerApp(
         )
     }
     val clearAreaManager = remember(context) { ClearAreaImageryManager(context) }
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        // A clear-area download persisted before process death
+        // resumes here, missing tiles only, never from zero.
+        ClearAreaDownloadService.resumeIfPending(context)
+    }
     var clearAreas by remember { mutableStateOf<List<ClearAreaInfo>>(emptyList()) }
     var clearAreaStatus by remember {
         mutableStateOf(
@@ -337,7 +352,10 @@ private fun RoadTrackerApp(
         mutableFloatStateOf(ClearAreaImageryManager.downloadProgress)
     }
     var clearAreaRunning by remember {
-        mutableStateOf(ClearAreaImageryManager.downloadRunning)
+        mutableStateOf(
+            ClearAreaImageryManager.downloadRunning ||
+                ClearAreaDownloadService.hasPending(context)
+        )
     }
     var showAreaSelection by remember { mutableStateOf(false) }
     // Centre of the square being downloaded, so «الذهاب إلى الخريطة»
@@ -347,6 +365,12 @@ private fun RoadTrackerApp(
     }
     var clearAreaDownloadCenterLon by remember {
         mutableStateOf(ClearAreaImageryManager.downloadCenterLon)
+    }
+    val appPreferences = remember {
+        context.getSharedPreferences("app_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var activeClearAreaId by remember {
+        mutableStateOf(appPreferences.getString("active_clear_area_id", null))
     }
     // The download lives in process-wide manager state, not in this
     // composition: closing the selection, opening settings, returning
@@ -365,12 +389,26 @@ private fun RoadTrackerApp(
                 clearAreaDownloadCenterLon =
                     ClearAreaImageryManager.downloadCenterLon
             } else if (clearAreaRunning) {
-                clearAreaRunning = false
-                clearAreaProgress = ClearAreaImageryManager.downloadProgress
-                if (ClearAreaImageryManager.downloadStatus.isNotBlank()) {
-                    clearAreaStatus = ClearAreaImageryManager.downloadStatus
+                if (ClearAreaDownloadService.hasPending(context)) {
+                    // Foreground service is between auto-resume
+                    // attempts: still running, partial preserved.
+                    if (ClearAreaImageryManager.downloadStatus.isNotBlank()) {
+                        clearAreaStatus = ClearAreaImageryManager.downloadStatus
+                    }
+                } else {
+                    clearAreaRunning = false
+                    clearAreaProgress = ClearAreaImageryManager.downloadProgress
+                    if (ClearAreaImageryManager.downloadStatus.isNotBlank()) {
+                        clearAreaStatus = ClearAreaImageryManager.downloadStatus
+                    }
+                    clearAreas = withContext(Dispatchers.IO) { clearAreaManager.list() }
+                    ClearAreaImageryManager.completedAreaId?.let { completedId ->
+                        activeClearAreaId = completedId
+                        appPreferences.edit()
+                            .putString("active_clear_area_id", completedId).apply()
+                        showAreaSelection = false
+                    }
                 }
-                clearAreas = withContext(Dispatchers.IO) { clearAreaManager.list() }
             }
             delay(500)
         }
@@ -401,12 +439,6 @@ private fun RoadTrackerApp(
     var showSettings by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
-    val appPreferences = remember {
-        context.getSharedPreferences("app_settings", android.content.Context.MODE_PRIVATE)
-    }
-    var activeClearAreaId by remember {
-        mutableStateOf(appPreferences.getString("active_clear_area_id", null))
-    }
     var voiceEnabled by remember {
         mutableStateOf(appPreferences.getBoolean("voice_enabled", true))
     }
@@ -1685,7 +1717,7 @@ private fun RoadTrackerApp(
                                     )
                                     if (!selectionPanelExpanded && clearAreaRunning) {
                                         OutlinedButton(onClick = {
-                                            clearAreaManager.cancelDownload()
+                                            ClearAreaDownloadService.cancel(context)
                                             clearAreaStatus = "جارٍ إلغاء التنزيل..."
                                         }) { Text("إلغاء التنزيل") }
                                     }
@@ -1764,7 +1796,7 @@ private fun RoadTrackerApp(
                                         OutlinedButton(
                                             modifier = Modifier.weight(1f),
                                             onClick = {
-                                                clearAreaManager.cancelDownload()
+                                                ClearAreaDownloadService.cancel(context)
                                                 clearAreaStatus = "جارٍ إلغاء التنزيل..."
                                             }
                                         ) { Text("إلغاء التنزيل") }
@@ -1786,72 +1818,11 @@ private fun RoadTrackerApp(
                                                     clearAreaProgress = 0f
                                                     clearAreaStatus =
                                                         "جارٍ تنزيل المربع المحدد: $plannedTiles بلاطة..."
-                                                    clearAreaManager.downloadBounds(
+                                                    ClearAreaDownloadService.start(
+                                                        context,
                                                         west = areaBounds[0], south = areaBounds[1],
                                                         east = areaBounds[2], north = areaBounds[3],
-                                                        cameraZoom = mapInstance?.cameraPosition?.zoom,
-                                                        onProgress = { doneTiles, totalTiles, doneBytes, bytesPerSecond ->
-                                                            android.os.Handler(
-                                                                android.os.Looper.getMainLooper()
-                                                            ).post {
-                                                                clearAreaProgress =
-                                                                    (doneTiles.toFloat() / totalTiles)
-                                                                        .coerceIn(0f, 1f)
-                                                                clearAreaStatus =
-                                                                    "تم تنزيل $doneTiles من $totalTiles بلاطة • " +
-                                                                        "${doneBytes / (1024 * 1024)} MB مقاسة فعليًا • " +
-                                                                        "السرعة المقاسة ${"%.1f".format(bytesPerSecond / 1048576.0)} MB/s"
-                                                            }
-                                                        },
-                                                        onDone = { area ->
-                                                            android.os.Handler(
-                                                                android.os.Looper.getMainLooper()
-                                                            ).post {
-                                                                clearAreaRunning = false
-                                                                clearAreaProgress = 1f
-                                                                clearAreas = clearAreaManager.list()
-                                                                activeClearAreaId = area.id
-                                                                appPreferences.edit().putString(
-                                                                    "active_clear_area_id", area.id
-                                                                ).apply()
-                                                                val satellitePack =
-                                                                    installedMapPackages.firstOrNull {
-                                                                        it.layerType == "satellite" &&
-                                                                            it.region == "OM"
-                                                                    } ?: installedMapPackages.firstOrNull {
-                                                                        it.layerType == "hybrid" &&
-                                                                            it.region == "OM"
-                                                                    }
-                                                                if (satellitePack != null) {
-                                                                    activeOfflineMapPackageId =
-                                                                        satellitePack.packageId
-                                                                    appPreferences.edit().putString(
-                                                                        "active_offline_map_package",
-                                                                        satellitePack.packageId
-                                                                    ).apply()
-                                                                }
-                                                                showAreaSelection = false
-                                                                selectionInitialFitDone = false
-                                                                selectionAnchorPanelHeightPx = 0
-                                                                clearAreaStatus =
-                                                                    "اكتمل المربع الواضح وفُعّل • " +
-                                                                        "${area.tileCount} بلاطة • " +
-                                                                        "${area.bytes / (1024 * 1024)} MB • دون إنترنت الآن" +
-                                                                        if (area.missingTiles > 0)
-                                                                            " • ${area.missingTiles} بلاطة غير موجودة عند المصدر"
-                                                                        else ""
-                                                            }
-                                                        },
-                                                        onError = { message ->
-                                                            android.os.Handler(
-                                                                android.os.Looper.getMainLooper()
-                                                            ).post {
-                                                                clearAreaRunning = false
-                                                                clearAreas = clearAreaManager.list()
-                                                                clearAreaStatus =
-                                                                    "تعذر إكمال المنطقة الواضحة: $message"
-                                                            }
-                                                        }
+                                                        zoom = mapInstance?.cameraPosition?.zoom
                                                     )
                                                 }
                                             }
@@ -1872,7 +1843,7 @@ private fun RoadTrackerApp(
                                 }
                                 if (clearAreaRunning) {
                                     Text(
-                                        "إغلاق التحديد والتنزيل يستمر في الإعدادات",
+                                        "إغلاق التحديد أو مغادرة التطبيق والتنزيل يستمر في الخلفية",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -2989,49 +2960,10 @@ private fun RoadTrackerApp(
                                         clearAreaStatus =
                                             "جارٍ توسيع الوضوح إلى تكبير 18؛ " +
                                                 "تُستأنف البلاطات الموجودة ويُنزَّل الناقص فقط..."
-                                        clearAreaManager.downloadBounds(
+                                        ClearAreaDownloadService.start(
+                                            context,
                                             west = area.west, south = area.south,
-                                            east = area.east, north = area.north,
-                                            onProgress = { doneTiles, totalTiles, doneBytes, bytesPerSecond ->
-                                                android.os.Handler(
-                                                    android.os.Looper.getMainLooper()
-                                                ).post {
-                                                    clearAreaProgress =
-                                                        (doneTiles.toFloat() / totalTiles)
-                                                            .coerceIn(0f, 1f)
-                                                    clearAreaStatus =
-                                                        "تم تنزيل $doneTiles من $totalTiles بلاطة • " +
-                                                            "${doneBytes / (1024 * 1024)} MB مقاسة فعليًا • " +
-                                                            "السرعة المقاسة ${"%.1f".format(bytesPerSecond / 1048576.0)} MB/s"
-                                                }
-                                            },
-                                            onDone = { upgraded ->
-                                                android.os.Handler(
-                                                    android.os.Looper.getMainLooper()
-                                                ).post {
-                                                    clearAreaRunning = false
-                                                    clearAreaProgress = 1f
-                                                    clearAreas = clearAreaManager.list()
-                                                    activeClearAreaId = upgraded.id
-                                                    appPreferences.edit().putString(
-                                                        "active_clear_area_id", upgraded.id
-                                                    ).apply()
-                                                    clearAreaStatus =
-                                                        "اكتمل توسيع الوضوح إلى تكبير 18 • " +
-                                                            "${upgraded.tileCount} بلاطة • " +
-                                                            "${upgraded.bytes / (1024 * 1024)} MB • دون إنترنت الآن"
-                                                }
-                                            },
-                                            onError = { message ->
-                                                android.os.Handler(
-                                                    android.os.Looper.getMainLooper()
-                                                ).post {
-                                                    clearAreaRunning = false
-                                                    clearAreas = clearAreaManager.list()
-                                                    clearAreaStatus =
-                                                        "تعذر إكمال توسيع الوضوح: $message"
-                                                }
-                                            }
+                                            east = area.east, north = area.north
                                         )
                                     }) { Text("توسيع الوضوح إلى 18") }
                                 }
@@ -3387,7 +3319,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.49.0")
+                        Text("الإصدار 1.50.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -7,7 +7,7 @@ class Lifecycle(unittest.TestCase):
     def test_meta_written_at_start_and_periodically(self):
         self.assertIn("writeMeta(\n                    resumable?.tileCount", MGR)
         self.assertIn("now - lastMeta >= 5_000", MGR)
-        self.assertLess(MGR.index("resumable?.tileCount"), MGR.index("for (pass in 0..3)"))
+        self.assertLess(MGR.index("resumable?.tileCount"), MGR.index("for (pass in 0..5)"))
     def test_process_wide_state(self):
         for token in ["@Volatile var downloadRunning","@Volatile var downloadProgress",
                       "@Volatile var downloadStatus","downloadCenterLat"]:
@@ -15,7 +15,7 @@ class Lifecycle(unittest.TestCase):
         self.assertIn("ClearAreaImageryManager.downloadRunning", UI)
     def test_only_explicit_cancel(self):
         # Explicit cancel in expanded panel and collapsed bar only.
-        self.assertEqual(UI.count("cancelDownload()"), 2)
+        self.assertEqual(UI.count("ClearAreaDownloadService.cancel(context)"), 2)
         self.assertIn("val complete = failures.get() == 0 && !cancelled", MGR)
     def test_double_start_guard(self):
         self.assertIn("if (downloadRunning)", MGR)

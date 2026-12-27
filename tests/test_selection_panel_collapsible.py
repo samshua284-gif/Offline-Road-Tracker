@@ -1,4 +1,4 @@
-"""1.49.0: panel folds by tap; square/camera never move on toggle.
+"""1.50.0: panel folds by tap; square/camera never move on toggle.
 
 Field order (Hilal screenshot): the selection square disappeared
 behind the tall panel; make the panel hide/show by tapping it like
@@ -83,9 +83,9 @@ class SelectionPanelCollapsibleTest(unittest.TestCase):
                 self.assertLessEqual(centre + square / 2, height - 12 - panel + 1)
 
     def test_version(self):
-        self.assertIn("versionCode = 50", GRADLE)
-        self.assertIn('versionName = "1.49.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.49.0")', MAIN)
+        self.assertIn("versionCode = 51", GRADLE)
+        self.assertIn('versionName = "1.50.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.50.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

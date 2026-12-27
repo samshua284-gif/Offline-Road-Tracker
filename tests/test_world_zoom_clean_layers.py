@@ -1,4 +1,4 @@
-"""1.49.0 field video: layer switching at world zoom.
+"""1.50.0 field video: layer switching at world zoom.
 
 Road/satellite Oman speckled or blank, hybrid milky rectangle,
 terrain green rectangle. Now: clean world base with tinted Oman
@@ -12,9 +12,9 @@ MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt")
 GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 class WorldZoomCleanTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 50", GRADLE)
-        self.assertIn('versionName = "1.49.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.49.0")', MAIN)
+        self.assertIn("versionCode = 51", GRADLE)
+        self.assertIn('versionName = "1.50.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.50.0")', MAIN)
     def test_oman_tint_and_imagery_fade(self):
         self.assertIn('"world-oman-tint"', MGR)
         self.assertIn('.put(4.5).put(0.95).put(6.5).put(0.0)', MGR)

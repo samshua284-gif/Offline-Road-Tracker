@@ -11,7 +11,7 @@ class PinnedSelectionTest(unittest.TestCase):
                      "downloadNorth", "downloadSideKm", "downloadZoom"):
             self.assertIn(name, MGR)
         self.assertIn("downloadWest = areaBounds?.get(0)", MGR)
-        self.assertIn("cameraZoom = mapInstance?.cameraPosition?.zoom", MAIN)
+        self.assertIn("zoom = mapInstance?.cameraPosition?.zoom", MAIN)
 
     def test_square_pinned_to_download_bounds_not_camera(self):
         self.assertIn("val pinnedBounds = if (clearAreaRunning)", MAIN)
@@ -26,15 +26,15 @@ class PinnedSelectionTest(unittest.TestCase):
         self.assertIn("(!clearAreaRunning && boxPixels > targetPixels)", MAIN)
 
     def test_close_note_beside_close_button(self):
-        note = MAIN.index("إغلاق التحديد والتنزيل يستمر في الإعدادات")
+        note = MAIN.index("إغلاق التحديد أو مغادرة التطبيق والتنزيل يستمر في الخلفية")
         close = MAIN.index('Text("إغلاق التحديد")')
         self.assertLess(close, note)
         self.assertLess(note - close, 600)
 
     def test_version(self):
-        self.assertIn("versionCode = 50", GRADLE)
-        self.assertIn('versionName = "1.49.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.49.0")', MAIN)
+        self.assertIn("versionCode = 51", GRADLE)
+        self.assertIn('versionName = "1.50.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.50.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

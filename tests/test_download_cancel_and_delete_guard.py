@@ -47,7 +47,7 @@ class CancelGuardTest(unittest.TestCase):
         self.assertIn("val pinnedBounds = if (clearAreaRunning)", MAIN)
         self.assertNotIn("setAllGesturesEnabled(false)", MAIN)
         self.assertIn("selectionInitialFitDone = false", MAIN)
-        self.assertIn("إغلاق التحديد والتنزيل يستمر في الإعدادات", MAIN)
+        self.assertIn("إغلاق التحديد أو مغادرة التطبيق والتنزيل يستمر في الخلفية", MAIN)
 
 if __name__ == "__main__":
     unittest.main()

@@ -117,6 +117,9 @@ internal class ClearAreaImageryManager(context: Context) {
         // delete button and delete() can refuse it while tiles are
         // still being written into its folder.
         @Volatile var downloadAreaId: String? = null
+        // Completed area id for the UI poller when the download
+        // finishes inside the foreground service.
+        @Volatile var completedAreaId: String? = null
     }
 
     /**
@@ -372,6 +375,7 @@ internal class ClearAreaImageryManager(context: Context) {
             return
         }
         downloadCancelled = false
+        completedAreaId = null
         downloadRunning = true
         downloadProgress = 0f
         downloadCenterLat = centerLat
@@ -521,11 +525,11 @@ internal class ClearAreaImageryManager(context: Context) {
                 sessionStartBytes.set(bytes.get())
                 reportProgress(force = true)
                 val gate = AdaptiveGate()
-                for (pass in 0..3) {
+                for (pass in 0..5) {
                     if (pending.isEmpty() || cancelled) break
                     if (pass > 0) {
                         Thread.sleep(2_000L shl (pass - 1))
-                        gate.capLimit(when (pass) { 1 -> 4; 2 -> 2; else -> 1 })
+                        gate.capLimit(when (pass) { 1 -> 6; 2 -> 4; 3 -> 2; else -> 1 })
                     }
                     val failed = java.util.Collections.synchronizedList(mutableListOf<Tile>())
                     val pool = Executors.newFixedThreadPool(PARALLEL_TILES)
@@ -613,6 +617,7 @@ internal class ClearAreaImageryManager(context: Context) {
             }.fold(
                 onSuccess = { area ->
                     downloadRunning = false
+                    completedAreaId = area.id
                     downloadAreaId = null
                     downloadProgress = 1f
                     downloadStatus = "اكتمل المربع الواضح وفُعّل • ${area.tileCount} بلاطة"
@@ -651,7 +656,7 @@ internal class ClearAreaImageryManager(context: Context) {
     private class AdaptiveGate {
         private val lock = Object()
         private var active = 0
-        @Volatile private var limit = 16
+        @Volatile private var limit = 12
         private val successStreak = AtomicInteger(0)
         private val errorStreak = AtomicInteger(0)
         fun capLimit(cap: Int) { synchronized(lock) { limit = minOf(limit, cap); lock.notifyAll() } }
@@ -677,7 +682,7 @@ internal class ClearAreaImageryManager(context: Context) {
             if (errorStreak.incrementAndGet() >= 4) {
                 errorStreak.set(0)
                 synchronized(lock) {
-                    limit = maxOf(8, limit * 3 / 4)
+                    limit = maxOf(6, limit * 3 / 4)
                     lock.notifyAll()
                 }
             }

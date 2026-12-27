@@ -13,6 +13,15 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.net.URL
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.ForegroundInfo
+import androidx.work.OutOfQuotaPolicy
 
 /**
  * Downloads verified offline assets into app-private storage.
@@ -47,6 +56,7 @@ class OfflineAssetDownloadWorker(
         }
 
         val workStartedAt = System.currentTimeMillis()
+        runCatching { setForeground(getForegroundInfo()) }
         return try {
             val root = File(applicationContext.filesDir, DOWNLOAD_DIRECTORY)
             if (!root.exists() && !root.mkdirs()) {
@@ -95,6 +105,11 @@ class OfflineAssetDownloadWorker(
                         }
                         speedSampleTimeMs = now
                         speedSampleBytes = downloadedBytes
+                        runCatching {
+                            setForegroundAsync(
+                                foregroundInfo(downloadedBytes, totalBytes, STAGE_DOWNLOADING)
+                            )
+                        }
                         setProgressAsync(
                             Data.Builder()
                                 .putString(KEY_PROGRESS_STAGE, STAGE_DOWNLOADING)
@@ -180,6 +195,62 @@ class OfflineAssetDownloadWorker(
                 .build()
         )
 
+    override suspend fun getForegroundInfo(): ForegroundInfo =
+        foregroundInfo(0, -1, STAGE_DOWNLOADING)
+
+    private fun foregroundInfo(bytes: Long, total: Long, stage: String): ForegroundInfo {
+        val manager = applicationContext.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID, "تنزيل حزم الخرائط",
+                    NotificationManager.IMPORTANCE_LOW
+                )
+            )
+        }
+        val percent = if (total > 0) (bytes * 100 / total).toInt() else 0
+        val text = if (stage == STAGE_INSTALLING) {
+            "جارٍ تثبيت الحزمة والتحقق منها..."
+        } else if (total > 0) {
+            "تم تنزيل ${bytes / (1024 * 1024)} من ${total / (1024 * 1024)} MB • $percent%"
+        } else {
+            "جارٍ تنزيل الحزمة في الخلفية..."
+        }
+        val uniqueName = inputData.getString(KEY_UNIQUE_NAME).orEmpty()
+        val cancelIntent = PendingIntent.getBroadcast(
+            applicationContext, uniqueName.hashCode(),
+            Intent(applicationContext, DownloadCancelReceiver::class.java)
+                .putExtra(DownloadCancelReceiver.EXTRA_UNIQUE_NAME, uniqueName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openIntent = PendingIntent.getActivity(
+            applicationContext, 0,
+            Intent(applicationContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("مسجل الطريق • حزمة خرائط")
+            .setContentText(text)
+            .setContentIntent(openIntent)
+            .setOngoing(true).setOnlyAlertOnce(true)
+            .setProgress(100, percent.coerceIn(0, 100), total <= 0)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "إلغاء التنزيل", cancelIntent
+            )
+            .build()
+        return if (Build.VERSION.SDK_INT >= 34) {
+            ForegroundInfo(
+                NOTIFICATION_ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            ForegroundInfo(NOTIFICATION_ID, notification)
+        }
+    }
+
     companion object {
         const val KEY_SOURCE_URL = "source_url"
         const val KEY_RELATIVE_PATH = "relative_path"
@@ -204,6 +275,9 @@ class OfflineAssetDownloadWorker(
         const val KEY_PROGRESS_BYTES = "progress_bytes"
         const val KEY_PROGRESS_TOTAL_BYTES = "progress_total_bytes"
         const val KEY_PROGRESS_SPEED_BPS = "progress_speed_bps"
+        const val KEY_UNIQUE_NAME = "unique_name"
+        private const val CHANNEL_ID = "map-pack-download"
+        private const val NOTIFICATION_ID = 4202
 
         const val TAG_OFFLINE_ASSET_DOWNLOAD = "offline-asset-download"
         const val TAG_LAYER_PREFIX = "offline-layer-"
@@ -256,9 +330,11 @@ class OfflineAssetDownloadWorker(
                 .putString(KEY_EXPECTED_SHA256, sha256)
                 .putBoolean(KEY_COUNTRY_BUNDLE, true)
                 .putString(KEY_EXPECTED_REGION, region)
+                .putString(KEY_UNIQUE_NAME, "offline-country-bundle-$region")
                 .build()
             val request = OneTimeWorkRequestBuilder<OfflineAssetDownloadWorker>()
                 .setInputData(input)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .addTag(TAG_OFFLINE_ASSET_DOWNLOAD)
                 .addTag(TAG_LAYER_PREFIX + "country")
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -292,6 +368,10 @@ class OfflineAssetDownloadWorker(
                 .putString(KEY_SOURCE_URL, sourceUrl)
                 .putString(KEY_RELATIVE_PATH, relativePath)
                 .apply {
+                    putString(
+                        KEY_UNIQUE_NAME,
+                        "offline-asset-${relativePath.replace('/', '-')}"
+                    )
                     if (expectedSha256 != null) putString(KEY_EXPECTED_SHA256, expectedSha256)
                     if (expectedLayerType != null) putString(KEY_EXPECTED_LAYER_TYPE, expectedLayerType)
                 }
@@ -300,6 +380,7 @@ class OfflineAssetDownloadWorker(
             val requestedAt = System.currentTimeMillis()
             val request = OneTimeWorkRequestBuilder<OfflineAssetDownloadWorker>()
                 .setInputData(input)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .addTag(TAG_OFFLINE_ASSET_DOWNLOAD)
                 .addTag(TAG_REQUESTED_AT_PREFIX + requestedAt)
                 .apply { expectedLayerType?.let { addTag(TAG_LAYER_PREFIX + it) } }
