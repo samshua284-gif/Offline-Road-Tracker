@@ -1,4 +1,4 @@
-"""1.45.0: Oman alone in black on satellite/hybrid/terrain, and
+"""1.46.0: Oman alone in black on satellite/hybrid/terrain, and
 layer switching delayed a little.
 
 Road showed neighbouring countries and sea; the other layers showed
@@ -26,9 +26,9 @@ ASSET = ROOT / "app/src/main/assets/world-base.geojson"
 
 class WorldBaseTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 46", GRADLE)
-        self.assertIn('versionName = "1.45.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.45.0")', MAIN)
+        self.assertIn("versionCode = 47", GRADLE)
+        self.assertIn('versionName = "1.46.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.46.0")', MAIN)
 
     def test_asset_neighbours_sea_and_mask(self):
         self.assertLess(ASSET.stat().st_size, 400_000)

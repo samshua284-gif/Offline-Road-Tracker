@@ -632,7 +632,15 @@ internal class OfflineMapPackageManager(context: Context) {
                 // Explicit DEM bounds from the PMTiles header, so tile
                 // requests stay inside the pack's real coverage instead
                 // of depending on TileJSON bounds parsing for raster-dem.
-                if (role == "raster-dem") {
+                // Clip raster/DEM to the pack's true bounds (1.46.0
+                // field screenshot: milky rectangle around Oman).
+                // Without bounds MapLibre draws whole low-zoom tiles
+                // far beyond Oman, and their opaque pale/black fill
+                // outside Oman showed as a rectangle whose edges did
+                // not match the world base. With bounds the imagery
+                // stops at the pack edge, where the sea/land mask
+                // colours match the base exactly, so no edge shows.
+                if (role == "raster" || role == "raster-dem") {
                     pmtilesBounds(file)?.let { bounds ->
                         source.put("bounds", JSONArray(bounds))
                     }

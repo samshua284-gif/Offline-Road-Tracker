@@ -1,4 +1,4 @@
-"""1.45.0: zoom stopped in some areas (position cap from 1.43.0).
+"""1.46.0: zoom stopped in some areas (position cap from 1.43.0).
 Now satellite/hybrid and the clear area always reach zoom 18 with
 no position-based stopping, the deep centre is wider (zoom 17 in
 about 20 km, zoom 18 in about 10 km for boxes up to 120 km), and
@@ -70,9 +70,9 @@ class Zoom18Test(unittest.TestCase):
         self.assertIn("تكبير 18 في وسط المربع", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 46", GRADLE)
-        self.assertIn('versionName = "1.45.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.45.0")', MAIN)
+        self.assertIn("versionCode = 47", GRADLE)
+        self.assertIn('versionName = "1.46.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.46.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()
