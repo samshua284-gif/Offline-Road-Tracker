@@ -1,4 +1,4 @@
-"""1.63.0: location zooms to point; pause beside stop (Hilal)."""
+"""1.64.0: location zooms to point; pause beside stop (Hilal)."""
 import math
 import pathlib
 import unittest
@@ -37,6 +37,9 @@ class LocationZoomPauseTest(unittest.TestCase):
         self.assertIn("if (!locationUserMovedMap)", body)
         self.assertIn("internal fun locationZoomTarget(", MAIN)
         self.assertIn("maxOf(currentZoom, 15.0)", MAIN)
+        # MapLibreMap width/height are Float; panel height is Int.
+        self.assertIn("(map.height - reserved.toFloat()).coerceAtLeast(1f)", body)
+        self.assertNotIn("(map.height - reserved).coerceAtLeast(1)", body)
 
     def test_pause_button_beside_stop_only_when_recording(self):
         self.assertIn("if (tripRecording) {", MAIN)
@@ -66,9 +69,9 @@ class LocationZoomPauseTest(unittest.TestCase):
         self.assertIn('.getBoolean("paused", false)\n        ) return', SERVICE)
 
     def test_version(self):
-        self.assertIn("versionCode = 64", GRADLE)
-        self.assertIn('versionName = "1.63.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.63.0")', MAIN)
+        self.assertIn("versionCode = 65", GRADLE)
+        self.assertIn('versionName = "1.64.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.64.0")', MAIN)
 
 
 if __name__ == "__main__":

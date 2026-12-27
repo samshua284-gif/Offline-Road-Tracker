@@ -1386,7 +1386,7 @@ private fun RoadTrackerApp(
                                 } else selectionPanelHeightPx
                                 val targetPixels = minOf(
                                     map.width.toDouble(),
-                                    (map.height - reserved).coerceAtLeast(1).toDouble()
+                                    (map.height - reserved.toFloat()).coerceAtLeast(1f).toDouble()
                                 ) * 0.92
                                 val boxPixels = selectionBoxPixelSize(
                                     sideKm,
@@ -3597,7 +3597,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.63.0")
+                        Text("الإصدار 1.64.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
