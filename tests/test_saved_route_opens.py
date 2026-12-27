@@ -1,4 +1,4 @@
-"""1.69.0: tapping a saved route opens its details and shows it (Hilal)."""
+"""1.70.0: فتح المسار button replaces إخفاء المسار, إغلاق stays; tapping a saved route opens its details and shows it (Hilal)."""
 import pathlib
 import unittest
 
@@ -9,8 +9,8 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class SavedRouteOpensTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 70", GRADLE)
-        self.assertIn('versionName = "1.69.0"', GRADLE)
+        self.assertIn("versionCode = 71", GRADLE)
+        self.assertIn('versionName = "1.70.0"', GRADLE)
 
     def test_tapping_saved_route_closes_settings_first(self):
         self.assertIn("fun openSavedTrip(item: TripSummary)", MAIN)
@@ -37,3 +37,11 @@ class SavedRouteOpensTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class OpenRouteButtonTest(unittest.TestCase):
+    def test_open_route_button_in_place_of_hide(self):
+        dialog = MAIN.split("selectedTrip?.let")[1].split("if (showSavedTrips)")[0]
+        self.assertIn('Text("فتح المسار")', dialog)
+        self.assertIn('Text("إغلاق")', dialog)
+        self.assertNotIn("إخفاء المسار", dialog)
+        self.assertIn("حذف المسار", dialog)

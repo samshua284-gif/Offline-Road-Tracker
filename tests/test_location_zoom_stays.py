@@ -1,4 +1,4 @@
-"""1.69.0: pinch zoom stays; location button keeps zoom/square size (Hilal)."""
+"""1.70.0: pinch zoom stays; location button keeps zoom/square size (Hilal)."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -18,8 +18,8 @@ class LocationZoomStaysTest(unittest.TestCase):
         self.assertIn("if (!locationUserMovedMap)", MAIN)
         self.assertIn("locationUserMovedMap = false", MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 70", GRADLE)
-        self.assertIn('versionName = "1.69.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.69.0")', MAIN)
+        self.assertIn("versionCode = 71", GRADLE)
+        self.assertIn('versionName = "1.70.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.70.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

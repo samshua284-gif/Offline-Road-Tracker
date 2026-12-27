@@ -1,4 +1,4 @@
-"""1.69.0: recording follow, hide/delete route, blue dot, named route save (Hilal)."""
+"""1.70.0: recording follow, hide/delete route, blue dot, named route save (Hilal)."""
 import pathlib
 import unittest
 
@@ -44,7 +44,7 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("previousLocation?.let { last ->", SERVICE)
         self.assertIn("duration > 0 || distance > 0f || points.length() > 0", SERVICE)
         # Saved route can be shown again on the map.
-        self.assertIn('"عرض الطريق"', MAIN)
+        self.assertIn('"فتح المسار"', MAIN)
         self.assertIn("routePoints = points", MAIN)
 
     def test_pause_label_not_clipped(self):
@@ -52,9 +52,9 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 70", GRADLE)
-        self.assertIn('versionName = "1.69.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.69.0")', MAIN)
+        self.assertIn("versionCode = 71", GRADLE)
+        self.assertIn('versionName = "1.70.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.70.0")', MAIN)
 
 
 if __name__ == "__main__":

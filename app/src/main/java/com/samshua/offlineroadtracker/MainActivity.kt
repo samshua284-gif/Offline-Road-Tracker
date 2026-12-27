@@ -2953,7 +2953,7 @@ private fun RoadTrackerApp(
                                 }
                             }
                         ) {
-                            Text("عرض الطريق")
+                            Text("فتح المسار")
                         }
                         TextButton(onClick = { selectedTrip = null }) { Text("إغلاق") }
                     }
@@ -3902,7 +3902,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.69.0")
+                        Text("الإصدار 1.70.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

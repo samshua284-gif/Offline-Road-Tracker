@@ -1,4 +1,4 @@
-"""1.69.0: deep-zoom squares fixed, medium appearance preserved (Hilal)."""
+"""1.70.0: deep-zoom squares fixed, medium appearance preserved (Hilal)."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -30,8 +30,8 @@ class DeepZoomNoSquaresTest(unittest.TestCase):
         self.assertIn('.put("raster-resampling", "linear")', MGR)
         self.assertIn('.put("raster-fade-duration", 300)', MGR)
     def test_version(self):
-        self.assertIn("versionCode = 70", GRADLE)
-        self.assertIn('versionName = "1.69.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.69.0")', MAIN)
+        self.assertIn("versionCode = 71", GRADLE)
+        self.assertIn('versionName = "1.70.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.70.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()
