@@ -89,6 +89,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.layers.PropertyFactory.circleRadius
 import org.maplibre.android.style.layers.PropertyFactory.circleColor
@@ -96,6 +97,11 @@ import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
 import org.maplibre.android.style.layers.PropertyFactory.circleOpacity
 import org.maplibre.android.style.layers.PropertyFactory.circleBlur
+import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
+import org.maplibre.android.style.layers.PropertyFactory.lineCap
+import org.maplibre.android.style.layers.PropertyFactory.lineJoin
 import org.maplibre.android.style.layers.PropertyFactory.textColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
@@ -103,8 +109,6 @@ import org.maplibre.android.style.layers.PropertyFactory.textAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.textIgnorePlacement
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
-import org.maplibre.android.annotations.Polyline
-import org.maplibre.android.annotations.PolylineOptions
 import java.util.Locale
 
 private fun isDaylightAtLocation(latitude: Double, longitude: Double, timeMillis: Long): Boolean {
@@ -849,7 +853,7 @@ private fun RoadTrackerApp(
             }.start()
         }
     }
-    var routePolyline by remember { mutableStateOf<Polyline?>(null) }
+    var mapStyleTick by remember { mutableStateOf(0) }
     var selectedTrip by remember { mutableStateOf<TripSummary?>(null) }
     fun loadTripHistory(): List<TripSummary> = runCatching {
         val saved = context.getSharedPreferences("trip_history", android.content.Context.MODE_PRIVATE)
@@ -948,6 +952,61 @@ private fun RoadTrackerApp(
                 )
             )
         }
+    }
+
+    // Hilal field fault: while walking the blue dot showed but the
+    // recording line did not. The old legacy annotation could sit
+    // under the offline style and vanished on style reload, and a
+    // persisted hide also suppressed a new recording. Draw the route
+    // as a top GeoJSON line (white casing + blue line) just below the
+    // blue dot, rebuilt after every style load/layer switch.
+    fun addRecordingRouteLine(style: Style, points: List<LatLng>, visible: Boolean) {
+        val feature = if (visible && points.size >= 2) {
+            org.maplibre.geojson.Feature.fromGeometry(
+                org.maplibre.geojson.LineString.fromLngLats(
+                    points.map {
+                        org.maplibre.geojson.Point.fromLngLat(it.longitude, it.latitude)
+                    }
+                )
+            )
+        } else {
+            org.maplibre.geojson.Feature.fromGeometry(
+                org.maplibre.geojson.LineString.fromLngLats(emptyList())
+            )
+        }
+        val existing = style.getSourceAs<GeoJsonSource>("recording-route")
+        if (existing != null) {
+            existing.setGeoJson(feature)
+        } else {
+            style.addSource(GeoJsonSource("recording-route", feature))
+        }
+        fun addRouteLayer(layer: LineLayer) {
+            if (style.getLayer(layer.id) != null) return
+            if (style.getLayer("current-location-glow") != null) {
+                style.addLayerBelow(layer, "current-location-glow")
+            } else {
+                style.addLayer(layer)
+            }
+        }
+        addRouteLayer(
+            LineLayer("recording-route-casing", "recording-route").withProperties(
+                lineColor("#FFFFFF"), lineWidth(8f), lineOpacity(0.9f),
+                lineCap("round"), lineJoin("round")
+            )
+        )
+        addRouteLayer(
+            LineLayer("recording-route-line", "recording-route").withProperties(
+                lineColor("#1565FF"), lineWidth(5f), lineOpacity(1f),
+                lineCap("round"), lineJoin("round")
+            )
+        )
+    }
+
+    fun displayedRoutePoints(): List<LatLng> {
+        val head = currentLocationPoint
+        return if (tripRecording && head != null &&
+            (routePoints.isEmpty() || routePoints.last() != head)
+        ) routePoints + head else routePoints
     }
 
     fun withCurrentLocationDot(styleJson: String, point: LatLng?): String {
@@ -1175,7 +1234,9 @@ private fun RoadTrackerApp(
             lastAppliedMaxZoom =
                 if (activeLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
             map.setStyle(Style.Builder().fromJson(offlineStyleJson)) { style ->
+                addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording)
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
+                mapStyleTick++
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
             }
             return@LaunchedEffect
@@ -1205,7 +1266,9 @@ private fun RoadTrackerApp(
             map.setMaxZoomPreference(18.0)
             lastAppliedMaxZoom = 18.0
             map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
+                addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording)
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
+                mapStyleTick++
                 mapPackageStatus = "المناطق الواضحة المنزّلة تعمل دون إنترنت • " +
                     ClearAreaImageryManager.ATTRIBUTION
             }
@@ -1244,7 +1307,9 @@ private fun RoadTrackerApp(
             if (styleUrl != lastAppliedStyle) {
                 map.setStyle(styleUrl) { style ->
                     applyMapLabelContrast(style, effectiveAppearance == "night")
+                    addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording)
                     currentLocationPoint?.let { addCurrentLocationDot(style, it) }
+                    mapStyleTick++
                 }
                 lastAppliedStyle = styleUrl
             }
@@ -1430,7 +1495,12 @@ private fun RoadTrackerApp(
                     // Ordered: current location draws a blue dot with a
                     // small white ring around it, like Guardian, centred
                     // exactly on the point and above every layer.
-                    map.style?.let { style -> addCurrentLocationDot(style, point) }
+                    map.style?.let { style ->
+                        addRecordingRouteLine(
+                            style, displayedRoutePoints(), routeVisible || tripRecording
+                        )
+                        addCurrentLocationDot(style, point)
+                    }
                     // Hilal: the location button centres AND zooms to
                     // the point/place (keeping the far zoom left the
                     // dot tiny in the country view), capped so an open
@@ -1545,6 +1615,10 @@ private fun RoadTrackerApp(
         val live = context.getSharedPreferences("trip_live", android.content.Context.MODE_PRIVATE)
         while (true) {
             val active = live.getBoolean("active", false)
+            if (active && !routeVisible) {
+                routeVisible = true
+                appPreferences.edit().putBoolean("route_visible", true).apply()
+            }
             if (active && !tripRecording) recordingFollowZoomDone = false
             tripRecording = active
             // The recording service publishes every fix: the blue dot
@@ -1597,14 +1671,16 @@ private fun RoadTrackerApp(
             delay(1000L)
         }
     }
-    LaunchedEffect(mapInstance, routePoints, routeVisible) {
+    LaunchedEffect(
+        mapInstance, routePoints, routeVisible, tripRecording,
+        currentLocationPoint, mapStyleTick, activeOfflineMapPackageId
+    ) {
         val map = mapInstance ?: return@LaunchedEffect
-        routePolyline?.let { map.removePolyline(it) }
-        routePolyline = null
-        if (routeVisible && routePoints.size >= 2) {
-            routePolyline = map.addPolyline(
-                PolylineOptions().addAll(routePoints).color(android.graphics.Color.BLUE).width(5f)
+        map.style?.let { style ->
+            addRecordingRouteLine(
+                style, displayedRoutePoints(), routeVisible || tripRecording
             )
+            currentLocationPoint?.let { addCurrentLocationDot(style, it) }
         }
     }
 
@@ -1615,7 +1691,10 @@ private fun RoadTrackerApp(
     LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
-        map.style?.let { style -> addCurrentLocationDot(style, point) }
+        map.style?.let { style ->
+            addRecordingRouteLine(style, displayedRoutePoints(), true)
+            addCurrentLocationDot(style, point)
+        }
         if (!tripRecording || tripPaused || map.width <= 0 || map.height <= 0) {
             return@LaunchedEffect
         }
@@ -2496,6 +2575,10 @@ private fun RoadTrackerApp(
                                         ) == PackageManager.PERMISSION_GRANTED
                                         if (fine || coarse) {
                                             displayedSavedTrip = null
+                                            routeVisible = true
+                                            appPreferences.edit()
+                                                .putBoolean("route_visible", true).apply()
+                                            routePoints = emptyList()
                                             tripSeconds = 0
                                             tripDistanceMeters = 0f
                                             tripSpeedKmh = 0f
@@ -3902,7 +3985,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.70.0")
+                        Text("الإصدار 1.71.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

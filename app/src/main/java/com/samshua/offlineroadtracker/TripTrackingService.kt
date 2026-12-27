@@ -160,8 +160,11 @@ class TripTrackingService : Service(), LocationListener {
         }
         previousLocation = location
         val now = System.currentTimeMillis()
+        // Store walking points densely enough for a continuous line
+        // (every 2 m), not only at the profile distance, while the
+        // accuracy gate above still rejects coarse fixes.
         val shouldStorePoint = previous == null ||
-            previous.distanceTo(location) >= profile.minDistanceMeters ||
+            previous.distanceTo(location) >= 2f ||
             now - lastRouteSaveAt >= profile.intervalMs
         val editor = prefs.edit()
             .putFloat("distance_meters", distance)
