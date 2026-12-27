@@ -15,7 +15,7 @@ class DownloadNotificationCleared(unittest.TestCase):
         self.assertIn('clear any notification left',s)
     def test_pack_worker_clears_notification_on_every_exit(self):
         s=read('app/src/main/java/com/samshua/offlineroadtracker/OfflineAssetDownloadWorker.kt')
-        self.assertIn('override fun onStopped()',s)
+        self.assertNotIn('override fun onStopped()',s)
         self.assertIn('} finally {',s)
         self.assertIn('finished = true',s)
         self.assertIn('if (!finished) runCatching',s)

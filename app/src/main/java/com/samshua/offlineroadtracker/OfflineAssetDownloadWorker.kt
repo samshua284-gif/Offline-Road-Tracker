@@ -36,11 +36,9 @@ class OfflineAssetDownloadWorker(
 
     @Volatile private var finished = false
 
-    override fun onStopped() {
-        finished = true
-        clearNotification(applicationContext)
-        super.onStopped()
-    }
+    // ListenableWorker.onStopped() is final in the bundled WorkManager:
+    // cancellation is observed through isStopped in the download loop and
+    // the finally block in doWork clears the notification on every exit.
 
     override suspend fun doWork(): Result {
         val sourceUrl = inputData.getString(KEY_SOURCE_URL) ?: return Result.failure()
