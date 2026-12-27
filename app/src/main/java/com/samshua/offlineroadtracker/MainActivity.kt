@@ -313,6 +313,7 @@ private fun RoadTrackerApp(
     var savedOfflineRegions by remember { mutableStateOf<List<OfflineMapRegionInfo>>(emptyList()) }
     var offlineRegionsMessage by remember { mutableStateOf("لم يتم تحميل قائمة المناطق بعد") }
     var regionPendingDelete by remember { mutableStateOf<OfflineMapRegionInfo?>(null) }
+    var clearAreaPendingDelete by remember { mutableStateOf<ClearAreaInfo?>(null) }
     val offlineRegionManager = remember(context) { OfflineMapRegionManager(context) }
     fun refreshOfflineRegions() {
         offlineRegionManager.list(
@@ -1378,42 +1379,15 @@ private fun RoadTrackerApp(
                             selectionMapPaddingPx = -1
                         }
                     }
-                    // Pin the map itself while the download runs: no pan,
-                    // zoom, rotate or tilt can drift the square or change
-                    // the coverage, and any programmatic camera move is
-                    // restored to the exact download centre and zoom.
-                    // Gestures return when the selection closes or the
-                    // download ends. The download itself never stops.
-                    DisposableEffect(map, clearAreaRunning) {
-                        if (map != null && clearAreaRunning) {
-                            map.uiSettings.setAllGesturesEnabled(false)
-                        }
-                        onDispose { map?.uiSettings?.setAllGesturesEnabled(true) }
-                    }
-                    LaunchedEffect(showAreaSelection, clearAreaRunning, tick) {
-                        if (clearAreaRunning && map != null) {
-                            val pinLat = ClearAreaImageryManager.downloadCenterLat
-                            val pinLon = ClearAreaImageryManager.downloadCenterLon
-                            val pinZoom = ClearAreaImageryManager.downloadZoom
-                            if (pinLat != null && pinLon != null) {
-                                val target = map.cameraPosition.target
-                                val currentZoom = map.cameraPosition.zoom
-                                if (target == null ||
-                                    kotlin.math.abs(target.latitude - pinLat) > 1e-6 ||
-                                    kotlin.math.abs(target.longitude - pinLon) > 1e-6 ||
-                                    (pinZoom != null &&
-                                        kotlin.math.abs(currentZoom - pinZoom) > 0.01)
-                                ) {
-                                    map.moveCamera(
-                                        org.maplibre.android.camera.CameraUpdateFactory
-                                            .newLatLngZoom(
-                                                LatLng(pinLat, pinLon),
-                                                (pinZoom ?: currentZoom).coerceIn(2.0, 20.0)
-                                            )
-                                    )
-                                }
-                            }
-                        }
+                    // The square stays anchored to the exact download
+                    // bounds, but the map itself moves freely: pan and
+                    // zoom never change the coverage being downloaded.
+                    // On reopening via «الذهاب إلى الخريطة» the fit below
+                    // frames the whole square above the panel once, then
+                    // the user can move the map as they like.
+                    DisposableEffect(map) {
+                        map?.uiSettings?.setAllGesturesEnabled(true)
+                        onDispose { }
                     }
                     // One reserved column: the selection rectangle gets
                     // only the space left above the panel, so the panel
@@ -1444,8 +1418,24 @@ private fun RoadTrackerApp(
                                 showAreaSelection, selectionSideKm, tick,
                                 selectionPanelHeightPx
                             ) {
-                                if (!clearAreaRunning && map != null && center != null &&
-                                    boxPixels > 0.0 && targetPixels > 0.0
+                                // Fit once on opening (including reopening
+                                // a running download via «الذهاب إلى
+                                // الخريطة») so the whole square is visible
+                                // above the panel; wait until the panel
+                                // height is measured so its bottom edge is
+                                // not hidden behind it. After that the map
+                                // moves freely and is never refitted.
+                                val fitCenter = if (pinnedBounds != null) {
+                                    LatLng(
+                                        (pinnedBounds[1] + pinnedBounds[3]) / 2.0,
+                                        (pinnedBounds[0] + pinnedBounds[2]) / 2.0
+                                    )
+                                } else center
+                                if (map != null && fitCenter != null &&
+                                    boxPixels > 0.0 && targetPixels > 0.0 &&
+                                    selectionPanelHeightPx > 0 &&
+                                    (!selectionInitialFitDone ||
+                                        (!clearAreaRunning && boxPixels > targetPixels))
                                 ) {
                                     val currentZoom = map.cameraPosition.zoom
                                     val fitZoom = when {
@@ -1456,13 +1446,16 @@ private fun RoadTrackerApp(
                                             selectionFitZoom(currentZoom, boxPixels, targetPixels)
                                         else -> currentZoom
                                     }
-                                    if (!selectionInitialFitDone) {
+                                    val firstFit = !selectionInitialFitDone
+                                    if (firstFit) {
                                         selectionInitialFitDone = true
                                     }
-                                    if (kotlin.math.abs(fitZoom - currentZoom) > 0.01) {
+                                    if (firstFit ||
+                                        kotlin.math.abs(fitZoom - currentZoom) > 0.01
+                                    ) {
                                         map.moveCamera(
                                             org.maplibre.android.camera.CameraUpdateFactory
-                                                .newLatLngZoom(center, fitZoom.coerceIn(2.0, 20.0))
+                                                .newLatLngZoom(fitCenter, fitZoom.coerceIn(2.0, 20.0))
                                         )
                                     }
                                 }
@@ -2088,6 +2081,37 @@ private fun RoadTrackerApp(
         }
     )
 }
+                clearAreaPendingDelete?.let { area ->
+    AlertDialog(
+        onDismissRequest = { clearAreaPendingDelete = null },
+        title = { Text("حذف المنطقة الواضحة نهائياً؟") },
+        text = { Text("سيتم حذف بلاطات هذه المنطقة الواضحة من الهاتف. لا يمكن استعادتها دون تنزيلها مرة أخرى.") },
+        confirmButton = {
+            TextButton(onClick = {
+                clearAreaPendingDelete = null
+                Thread {
+                    val deleted = clearAreaManager.delete(area.id)
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (deleted) {
+                            if (activeClearAreaId == area.id) {
+                                activeClearAreaId = null
+                                appPreferences.edit()
+                                    .remove("active_clear_area_id").apply()
+                            }
+                            clearAreas = clearAreaManager.list()
+                            clearAreaStatus = "حُذفت المنطقة الواضحة وبلاطاتها"
+                        } else {
+                            clearAreaStatus = "تعذر حذف المنطقة الواضحة"
+                        }
+                    }
+                }.start()
+            }) { Text("حذف نهائي", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = {
+            TextButton(onClick = { clearAreaPendingDelete = null }) { Text("إلغاء") }
+        }
+    )
+}
         if (showPlaceNameDialog) {
             AlertDialog(
                 onDismissRequest = { showPlaceNameDialog = false },
@@ -2653,21 +2677,10 @@ private fun RoadTrackerApp(
                             if (installedOmanLayers < 4 && !clearAreaRunning) {
                                 completePackNoticeTick++
                             } else {
-                                val downloadLat = clearAreaDownloadCenterLat
-                                val downloadLon = clearAreaDownloadCenterLon
-                                if (clearAreaRunning && downloadLat != null &&
-                                    downloadLon != null
-                                ) {
-                                    mapInstance?.moveCamera(
-                                        org.maplibre.android.camera.CameraUpdateFactory
-                                            .newLatLngZoom(
-                                                LatLng(downloadLat, downloadLon),
-                                                (ClearAreaImageryManager.downloadZoom
-                                                    ?: mapInstance?.cameraPosition?.zoom
-                                                    ?: 6.0).coerceIn(2.0, 20.0)
-                                            )
-                                    )
-                                }
+                                // The selection fit frames the whole
+                                // pinned square above the panel once;
+                                // afterwards the map moves freely.
+                                selectionInitialFitDone = false
                                 showSettings = false
                                 showAreaSelection = true
                             }
@@ -2760,25 +2773,17 @@ private fun RoadTrackerApp(
                                             .remove("active_clear_area_id").apply()
                                     }) { Text("إيقاف الواضحة") }
                                 }
-                                TextButton(onClick = {
-                                    Thread {
-                                        val deleted = clearAreaManager.delete(area.id)
-                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                            if (deleted) {
-                                                if (activeClearAreaId == area.id) {
-                                                    activeClearAreaId = null
-                                                    appPreferences.edit()
-                                                        .remove("active_clear_area_id").apply()
-                                                }
-                                                clearAreas = clearAreaManager.list()
-                                                clearAreaStatus = "حُذفت المنطقة الواضحة وبلاطاتها"
-                                            } else {
-                                                clearAreaStatus = "تعذر حذف المنطقة الواضحة"
-                                            }
-                                        }
-                                    }.start()
-                                }) {
-                                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                                // No delete for the area downloading
+                                // right now: its folder is being written.
+                                // Other areas ask for confirmation first.
+                                val isDownloadingArea = clearAreaRunning &&
+                                    area.id == ClearAreaImageryManager.downloadAreaId
+                                if (!isDownloadingArea) {
+                                    TextButton(onClick = {
+                                        clearAreaPendingDelete = area
+                                    }) {
+                                        Text("حذف", color = MaterialTheme.colorScheme.error)
+                                    }
                                 }
                             }
                         }
@@ -2870,6 +2875,14 @@ private fun RoadTrackerApp(
                     TextButton(onClick = { catalogRefreshToken++ }) { Text("تحديث الفهرس") }
                 }
                 val countryBundle = publishedMapCatalog?.countryBundle
+                // Any pack download in flight blocks conflicting starts:
+                // individual layers must not duplicate the complete pack
+                // and waste the user's balance.
+                val packDownloadActive = offlineDownloadWorkInfos.any { workInfo ->
+                    workInfo.state == WorkInfo.State.ENQUEUED ||
+                        workInfo.state == WorkInfo.State.RUNNING ||
+                        workInfo.state == WorkInfo.State.BLOCKED
+                }
                 // Complete-pack counter directly above its download button.
                 val visibleDownloadWorkInfos = offlineDownloadWorkInfos
                     .filter { workInfo ->
@@ -2947,6 +2960,23 @@ private fun RoadTrackerApp(
                                 workInfo.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_ERROR)
                                     ?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             }
+                            // Explicit cancel for the complete pack and
+                            // for individual layers. Partial segments
+                            // stay on the phone and resume next start.
+                            // Not offered while installing, so a verified
+                            // package is never interrupted mid-activation.
+                            val cancellable = workInfo.state == WorkInfo.State.ENQUEUED ||
+                                workInfo.state == WorkInfo.State.BLOCKED ||
+                                (workInfo.state == WorkInfo.State.RUNNING &&
+                                    stage != OfflineAssetDownloadWorker.STAGE_INSTALLING)
+                            if (cancellable) {
+                                OutlinedButton(onClick = {
+                                    WorkManager.getInstance(context)
+                                        .cancelWorkById(workInfo.id)
+                                    mapPackageStatus =
+                                        "أُلغي تنزيل $layerName؛ الجزء المنزّل محفوظ ويُستأنف عند التنزيل من جديد"
+                                }) { Text("إلغاء التنزيل") }
+                            }
                         }
                     }
                 }
@@ -2966,7 +2996,8 @@ private fun RoadTrackerApp(
                             mapPackageStatus = "تعذر بدء تنزيل الدولة: ${error.message ?: "تحقق من اتصال الشبكة"}"
                         }
                     },
-                    enabled = !mapPackageImportRunning && countryBundle != null,
+                    enabled = !mapPackageImportRunning && !packDownloadActive &&
+                        countryBundle != null,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 ) {
                     Text(if (countryBundle == null) "تنزيل عُمان كاملة • الحزمة غير منشورة"
@@ -3000,7 +3031,8 @@ private fun RoadTrackerApp(
                             mapPackageStatus = "تعذر بدء التحديثات: ${error.message ?: "تحقق من اتصال الشبكة"}"
                         }
                     },
-                    enabled = !mapPackageImportRunning && packagesWithUpdates.isNotEmpty(),
+                    enabled = !mapPackageImportRunning && !packDownloadActive &&
+                        packagesWithUpdates.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 ) { Text("تحديث جميع الطبقات المثبتة (${packagesWithUpdates.size})") }
                 if (installedOmanLayers < 4) listOf("road", "satellite", "hybrid", "terrain").forEach { layerType ->
@@ -3035,7 +3067,8 @@ private fun RoadTrackerApp(
                                 mapPackageStatus = "تعذر بدء التنزيل: ${error.message ?: "تحقق من اتصال الشبكة"}"
                             }
                         },
-                        enabled = !mapPackageImportRunning && publishedPackage != null && !alreadyCurrent,
+                        enabled = !mapPackageImportRunning && !packDownloadActive &&
+                            publishedPackage != null && !alreadyCurrent,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                     ) {
                         Text(when {
@@ -3048,7 +3081,7 @@ private fun RoadTrackerApp(
                 }
                 Button(
                     onClick = { mapPackagePicker.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
-                    enabled = !mapPackageImportRunning,
+                    enabled = !mapPackageImportRunning && !packDownloadActive,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 ) { Text(if (mapPackageImportRunning) "جارٍ فحص الحزمة..." else "استيراد حزمة خرائط ZIP") }
                 Text(mapPackageStatus, modifier = Modifier.padding(horizontal = 24.dp),
@@ -3059,7 +3092,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.41.0")
+                        Text("الإصدار 1.42.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

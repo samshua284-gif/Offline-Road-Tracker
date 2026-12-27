@@ -1,4 +1,4 @@
-"""1.41.0: square and map pinned while download runs; close note."""
+"""Square pinned to download bounds; map moves freely (1.42.0)."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -17,12 +17,13 @@ class PinnedSelectionTest(unittest.TestCase):
         self.assertIn("val pinnedBounds = if (clearAreaRunning)", MAIN)
         self.assertIn("val areaBounds = pinnedBounds ?:", MAIN)
 
-    def test_map_pinned_while_running(self):
-        self.assertIn("map.uiSettings.setAllGesturesEnabled(false)", MAIN)
+    def test_map_moves_freely_while_running(self):
+        # 1.42.0: gestures stay enabled; no camera restore fighting user.
+        self.assertNotIn("setAllGesturesEnabled(false)", MAIN)
         self.assertIn("map?.uiSettings?.setAllGesturesEnabled(true)", MAIN)
-        # No refit zoom while running; camera restored deterministically.
-        self.assertIn("if (!clearAreaRunning && map != null", MAIN)
-        self.assertIn("ClearAreaImageryManager.downloadZoom", MAIN)
+        # Fit once above panel on reopen, then never refit while running.
+        self.assertIn("selectionPanelHeightPx > 0", MAIN)
+        self.assertIn("(!clearAreaRunning && boxPixels > targetPixels)", MAIN)
 
     def test_close_note_beside_close_button(self):
         note = MAIN.index("إغلاق التحديد والتنزيل يستمر في الإعدادات")
@@ -31,9 +32,9 @@ class PinnedSelectionTest(unittest.TestCase):
         self.assertLess(note - close, 600)
 
     def test_version(self):
-        self.assertIn("versionCode = 42", GRADLE)
-        self.assertIn('versionName = "1.41.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.41.0")', MAIN)
+        self.assertIn("versionCode = 43", GRADLE)
+        self.assertIn('versionName = "1.42.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.42.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

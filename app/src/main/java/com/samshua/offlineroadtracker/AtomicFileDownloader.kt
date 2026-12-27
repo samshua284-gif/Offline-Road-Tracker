@@ -38,7 +38,8 @@ object AtomicFileDownloader {
         connectTimeoutMs: Int = 15_000,
         readTimeoutMs: Int = 60_000,
         maxBytes: Long = Long.MAX_VALUE,
-        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
+        shouldContinue: () -> Boolean = { true }
     ): Result {
         require(isSafeHttpsUrl(sourceUrl)) { "A valid HTTPS URL without embedded credentials is required" }
         require(connectTimeoutMs > 0 && readTimeoutMs > 0) { "Timeouts must be positive" }
@@ -97,10 +98,19 @@ object AtomicFileDownloader {
             val futures = segments.mapIndexed { i, file ->
                 pool.submit(Callable {
                     downloadSegment(sourceUrl, file, bounds[i].first, bounds[i].second,
-                        rangesSupported, connectTimeoutMs, readTimeoutMs, maxBytes, progress)
+                        rangesSupported, connectTimeoutMs, readTimeoutMs, maxBytes, progress,
+                        shouldContinue)
                 })
             }
-            futures.forEach { it.get() }
+            try {
+                futures.forEach { it.get() }
+            } catch (error: java.util.concurrent.ExecutionException) {
+                // Unwrap so an explicit cancel is not mistaken for a
+                // retryable failure; segment files stay for resume.
+                val cause = error.cause
+                if (cause is java.util.concurrent.CancellationException) throw cause
+                throw error
+            }
         } finally { pool.shutdownNow() }
 
         // Assemble segments in order, hashing as we go, then atomic rename.
@@ -184,6 +194,14 @@ object AtomicFileDownloader {
                         BufferedOutputStream(FileOutputStream(file, append), BUFFER_BYTES).use { output ->
                             val buffer = ByteArray(BUFFER_BYTES)
                             while (true) {
+                                // Cooperative cancel: segment files stay
+                                // on the phone, so resuming later only
+                                // fetches the missing bytes.
+                                if (!shouldContinue()) {
+                                    throw java.util.concurrent.CancellationException(
+                                        "Download cancelled"
+                                    )
+                                }
                                 val count = input.read(buffer)
                                 if (count < 0) break
                                 require(segmentBytes <= maxBytes - count) {
@@ -206,6 +224,8 @@ object AtomicFileDownloader {
                 val nowHave = if (file.exists()) file.length() else 0L
                 if (expected < 0 || nowHave >= expected) return
                 if (attempt >= SEGMENT_ATTEMPTS) throw IllegalStateException("Incomplete download")
+            } catch (error: java.util.concurrent.CancellationException) {
+                throw error
             } catch (error: Exception) {
                 if (attempt >= SEGMENT_ATTEMPTS) throw error
                 Thread.sleep(1_000L * attempt)

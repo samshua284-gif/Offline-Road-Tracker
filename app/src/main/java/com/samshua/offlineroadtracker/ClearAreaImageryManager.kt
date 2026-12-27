@@ -87,6 +87,10 @@ internal class ClearAreaImageryManager(context: Context) {
         @Volatile var downloadSideKm: Double? = null
         @Volatile var downloadZoom: Double? = null
         @Volatile var downloadCancelled = false
+        // Id of the area being downloaded, so settings can hide its
+        // delete button and delete() can refuse it while tiles are
+        // still being written into its folder.
+        @Volatile var downloadAreaId: String? = null
     }
 
     /** Deep zoom reaches a smaller radius so a 25 km area stays downloadable. */
@@ -224,6 +228,9 @@ internal class ClearAreaImageryManager(context: Context) {
         id?.let { wanted -> list().firstOrNull { it.id == wanted && it.complete } }
 
     fun delete(id: String): Boolean {
+        // Never delete the area currently downloading: its folder is
+        // being written by the tile threads right now.
+        if (downloadRunning && id == downloadAreaId) return false
         if (!id.matches(Regex("[A-Za-z0-9._-]{1,80}"))) return false
         val dir = File(root, id).canonicalFile
         if (!dir.path.startsWith(root.canonicalPath + File.separator)) return false
@@ -325,23 +332,29 @@ internal class ClearAreaImageryManager(context: Context) {
         downloadSideKm = widthKm
         downloadZoom = cameraZoom
         downloadStatus = "جارٍ تنزيل المربع المحدد: ${tiles.size} بلاطة..."
+        // Resume a partial area with the same bounds instead of
+        // restarting: tiles already on the phone are kept and only
+        // the missing ones are fetched again. Determined before the
+        // thread starts so downloadAreaId is known immediately.
+        val resumableArea = list().firstOrNull { area ->
+            !area.complete && areaBounds != null &&
+                kotlin.math.abs(area.west - areaBounds[0]) < 1e-9 &&
+                kotlin.math.abs(area.south - areaBounds[1]) < 1e-9 &&
+                kotlin.math.abs(area.east - areaBounds[2]) < 1e-9 &&
+                kotlin.math.abs(area.north - areaBounds[3]) < 1e-9
+        }
+        val downloadId = resumableArea?.id ?: "area-${System.currentTimeMillis()}"
+        downloadAreaId = downloadId
         Thread {
             runCatching {
                 require(tiles.size <= MAX_TILES) {
                     "المنطقة كبيرة: ${tiles.size} بلاطة، والحد $MAX_TILES. اختر نصف قطر أصغر."
                 }
-                // Resume a partial area with the same bounds instead of
-                // restarting: tiles already on the phone are kept and
-                // only the missing ones are fetched again.
-                val resumable = list().firstOrNull { area ->
-                    !area.complete && areaBounds != null &&
-                        kotlin.math.abs(area.west - areaBounds[0]) < 1e-9 &&
-                        kotlin.math.abs(area.south - areaBounds[1]) < 1e-9 &&
-                        kotlin.math.abs(area.east - areaBounds[2]) < 1e-9 &&
-                        kotlin.math.abs(area.north - areaBounds[3]) < 1e-9
-                }
-                val createdAt = resumable?.createdAt ?: System.currentTimeMillis()
-                val id = resumable?.id ?: "area-$createdAt"
+                val resumable = resumableArea
+                val createdAt = resumable?.createdAt
+                    ?: downloadId.removePrefix("area-").toLongOrNull()
+                    ?: System.currentTimeMillis()
+                val id = downloadId
                 val dir = File(root, id)
                 dir.mkdirs()
                 // Write meta.json at the START and refresh it during
@@ -484,12 +497,14 @@ internal class ClearAreaImageryManager(context: Context) {
             }.fold(
                 onSuccess = { area ->
                     downloadRunning = false
+                    downloadAreaId = null
                     downloadProgress = 1f
                     downloadStatus = "اكتمل المربع الواضح وفُعّل • ${area.tileCount} بلاطة"
                     onDone(area)
                 },
                 onFailure = { error ->
                     downloadRunning = false
+                    downloadAreaId = null
                     downloadStatus = "تعذر إكمال المنطقة الواضحة: " +
                         (error.message ?: "تعذر تنزيل المنطقة الواضحة")
                     onError(error.message ?: "تعذر تنزيل المنطقة الواضحة")

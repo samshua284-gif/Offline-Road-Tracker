@@ -23,7 +23,7 @@ class Lifecycle(unittest.TestCase):
         self.assertNotIn("كالحارس", UI)
         self.assertIn("مناطق واضحة", UI)
     def test_resume_partial(self):
-        self.assertIn("val resumable = list().firstOrNull", MGR)
+        self.assertIn("val resumableArea = list().firstOrNull", MGR)
         self.assertIn("isValidJpeg(file)", MGR)
 
 if __name__ == "__main__":

@@ -80,6 +80,7 @@ class OfflineAssetDownloadWorker(
                 destination = canonicalDestination,
                 expectedSha256 = expectedSha256,
                 maxBytes = if (isCountryBundle) MAX_COUNTRY_DOWNLOAD_BYTES else MAX_DOWNLOAD_BYTES,
+                shouldContinue = { !isStopped },
                 onProgress = { downloadedBytes, totalBytes ->
                     val now = android.os.SystemClock.elapsedRealtime()
                     val timeElapsed = now - lastProgressTimeMs >= PROGRESS_MIN_INTERVAL_MS
@@ -158,6 +159,10 @@ class OfflineAssetDownloadWorker(
                     }
                     .build()
             )
+        } catch (error: java.util.concurrent.CancellationException) {
+            // Explicit cancel: partial segments stay for resume and
+            // WorkManager must not retry a cancelled download.
+            throw error
         } catch (error: IllegalArgumentException) {
             failure(error, workStartedAt)
         } catch (error: SecurityException) {
@@ -220,6 +225,19 @@ class OfflineAssetDownloadWorker(
                 }
             }.getOrDefault(false)
 
+        /** Cancels the complete country-bundle download; partial
+         *  segments stay on the phone and resume on the next start. */
+        fun cancelCountryBundle(context: Context, region: String = "OM") {
+            WorkManager.getInstance(context)
+                .cancelUniqueWork("offline-country-bundle-$region")
+        }
+
+        /** Cancels one individual layer download, partial preserved. */
+        fun cancelLayer(context: Context, layerType: String) {
+            WorkManager.getInstance(context)
+                .cancelUniqueWork("offline-asset-packages-$layerType.zip")
+        }
+
         fun enqueueCountryBundle(
             context: Context,
             sourceUrl: String,
@@ -248,7 +266,9 @@ class OfflineAssetDownloadWorker(
                     java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
-                "offline-country-bundle-$region", ExistingWorkPolicy.APPEND_OR_REPLACE, request
+                // KEEP: a second tap while this download runs must not
+                // queue a duplicate that wastes the user's balance.
+                "offline-country-bundle-$region", ExistingWorkPolicy.KEEP, request
             )
         }
 
@@ -297,8 +317,9 @@ class OfflineAssetDownloadWorker(
 
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "offline-asset-${relativePath.replace('/', '-')}",
-                // Serialize repeated requests for the same destination instead of silently dropping the newest request.
-                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                // KEEP: repeated requests for the same destination while
+                // one is running are duplicates, not new work.
+                ExistingWorkPolicy.KEEP,
                 request
             )
         }
