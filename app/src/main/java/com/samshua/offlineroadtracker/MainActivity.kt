@@ -453,6 +453,12 @@ private fun RoadTrackerApp(
     var voiceEnabled by remember {
         mutableStateOf(appPreferences.getBoolean("voice_enabled", true))
     }
+    // Single guarded entry point for spoken navigation guidance.
+    // It must stay declared before any UI or guidance call site:
+    // build 1.60.0 failed with an unresolved navigationVoice.
+    val navigationVoice: (String) -> Unit = { message ->
+        if (voiceEnabled && voiceAvailable) onSpeak(message)
+    }
     var travelMode by remember {
         mutableStateOf(appPreferences.getString("travel_mode", "walking") ?: "walking")
     }
@@ -2834,6 +2840,7 @@ private fun RoadTrackerApp(
                                 onCheckedChange = {
                                     voiceEnabled = it
                                     appPreferences.edit().putBoolean("voice_enabled", it).apply()
+                                    if (it) navigationVoice("تم تفعيل الإرشاد الصوتي")
                                 }
                             )
                         }
@@ -3486,7 +3493,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.60.0")
+                        Text("الإصدار 1.61.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
