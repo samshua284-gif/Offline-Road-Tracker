@@ -67,6 +67,12 @@ internal class ClearAreaImageryManager(context: Context) {
         const val MAX_SIDE_KM = 500.0
         const val ATTRIBUTION =
             "Esri, Maxar, Earthstar Geographics, and the GIS User Community"
+        // Feather steps: inset fraction of the area width/height
+        // and that step's opacity. The core step is full clarity.
+        val FEATHER_INSETS = listOf(0.0, 0.002, 0.004, 0.006, 0.008, 0.010)
+        val FEATHER_OPACITIES = listOf(0.18, 0.36, 0.54, 0.72, 0.88, 1.0)
+        fun featherSourceId(step: Int) = "clear-area-imagery-$step"
+        fun featherLayerId(step: Int) = "clear-area-imagery-layer-$step"
         // 32 parallel tile connections: tile download is latency-bound
         // (about 13 KB a tile), so width, not bandwidth, is what a fast
         // Wi-Fi needs. The adaptive gate below still backs off hard on
@@ -292,11 +298,17 @@ internal class ClearAreaImageryManager(context: Context) {
     }
 
     /** Raster source for the downloaded tiles, bounded to the area. */
-    fun sourceJson(area: ClearAreaInfo): JSONObject {
+    fun sourceJson(area: ClearAreaInfo, insetFraction: Double = 0.0): JSONObject {
         val dir = File(root, area.id)
-        val b = if (area.east > area.west && area.north > area.south) {
+        val raw = if (area.east > area.west && area.north > area.south) {
             doubleArrayOf(area.west, area.south, area.east, area.north)
         } else bounds(area.centerLat, area.centerLon, area.radiusKm)
+        val insetLon = (raw[2] - raw[0]) * insetFraction
+        val insetLat = (raw[3] - raw[1]) * insetFraction
+        val b = doubleArrayOf(
+            raw[0] + insetLon, raw[1] + insetLat,
+            raw[2] - insetLon, raw[3] - insetLat
+        )
         return JSONObject()
             .put("type", "raster")
             .put(
@@ -312,15 +324,63 @@ internal class ClearAreaImageryManager(context: Context) {
             .put("attribution", ATTRIBUTION)
     }
 
-    fun layerJson(opacity: Double): JSONObject = JSONObject()
-        .put("id", "clear-area-imagery")
+    /**
+     * Feathered clear-area stack (field screenshot: pale rectangle).
+     * The downloaded imagery is a different source from the whole-
+     * country base, and it was drawn with no colour grading while
+     * the base satellite/hybrid raster is contrast/saturation/
+     * brightness graded, so the rectangle read pale with a hard
+     * edge. Every feather step now carries the exact base grading
+     * for its layer, and six inset copies rise in opacity from the
+     * boundary to full clarity inside, so the edge dissolves into
+     * the base instead of cutting across it. Labels are inserted
+     * after this stack by the caller and stay above it.
+     */
+    fun sourcesJson(area: ClearAreaInfo): JSONObject {
+        val sources = JSONObject()
+        FEATHER_INSETS.indices.forEach { step ->
+            sources.put(featherSourceId(step), sourceJson(area, FEATHER_INSETS[step]))
+        }
+        return sources
+    }
+
+    fun layersJson(layerType: String?): List<JSONObject> =
+        FEATHER_OPACITIES.indices.map { step ->
+            layerJson(
+                opacity = FEATHER_OPACITIES[step] *
+                    if (layerType == "hybrid") 0.96 else 1.0,
+                layerType = layerType,
+                id = featherLayerId(step),
+                source = featherSourceId(step)
+            )
+        }
+
+    fun layerJson(
+        opacity: Double,
+        layerType: String? = "satellite",
+        id: String = "clear-area-imagery",
+        source: String = "clear-area-imagery"
+    ): JSONObject = JSONObject()
+        .put("id", id)
         .put("type", "raster")
-        .put("source", "clear-area-imagery")
+        .put("source", source)
         .put(
             "paint", JSONObject()
                 .put("raster-opacity", opacity)
                 .put("raster-resampling", "linear")
                 .put("raster-fade-duration", 0)
+                // Exact base satellite/hybrid grading, so clear
+                // imagery and the country base share one colour.
+                .put("raster-contrast", 0.06)
+                .put(
+                    "raster-saturation",
+                    if (layerType == "hybrid") -0.08 else -0.04
+                )
+                .put("raster-brightness-min", 0.0)
+                .put(
+                    "raster-brightness-max",
+                    if (layerType == "hybrid") 0.80 else 0.82
+                )
         )
 
     /**

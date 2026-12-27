@@ -927,9 +927,12 @@ private fun RoadTrackerApp(
                             .firstOrNull { it.packageId == selectedPackageId }?.layerType
                         val clearArea = clearAreaManager.find(activeClearAreaId)
                         if (clearArea != null && layerType in setOf("satellite", "hybrid")) {
-                            style.getJSONObject("sources").put(
-                                "clear-area-imagery", clearAreaManager.sourceJson(clearArea)
-                            )
+                            val clearSources = clearAreaManager.sourcesJson(clearArea)
+                            clearSources.keys().forEach { key ->
+                                style.getJSONObject("sources").put(
+                                    key, clearSources.getJSONObject(key)
+                                )
+                            }
                             val allLayers = style.getJSONArray("layers")
                             var insertAt = allLayers.length()
                             for (i in 0 until allLayers.length()) {
@@ -941,16 +944,16 @@ private fun RoadTrackerApp(
                             }
                             val rebuilt = JSONArray()
                             for (i in 0 until allLayers.length()) {
-                                if (i == insertAt) rebuilt.put(
-                                    clearAreaManager.layerJson(
-                                        if (layerType == "hybrid") 0.96 else 1.0
-                                    )
-                                )
+                                if (i == insertAt) {
+                                    clearAreaManager.layersJson(layerType)
+                                        .forEach { rebuilt.put(it) }
+                                }
                                 rebuilt.put(allLayers.getJSONObject(i))
                             }
-                            if (insertAt == allLayers.length()) rebuilt.put(
-                                clearAreaManager.layerJson(1.0)
-                            )
+                            if (insertAt == allLayers.length()) {
+                                clearAreaManager.layersJson(layerType)
+                                    .forEach { rebuilt.put(it) }
+                            }
                             style.put("layers", rebuilt)
                         }
                         style.toString()
@@ -3342,7 +3345,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.52.0")
+                        Text("الإصدار 1.53.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

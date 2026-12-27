@@ -71,9 +71,9 @@ class GeographicSelectionBoxTest(unittest.TestCase):
         self.assertIn("delay(3000)", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 53", GRADLE)
-        self.assertIn('versionName = "1.52.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.52.0")', MAIN)
+        self.assertIn("versionCode = 54", GRADLE)
+        self.assertIn('versionName = "1.53.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.53.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()
