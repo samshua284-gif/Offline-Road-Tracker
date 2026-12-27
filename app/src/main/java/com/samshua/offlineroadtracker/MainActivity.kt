@@ -2540,11 +2540,12 @@ private fun RoadTrackerApp(
                             }
                         }
                     ) { Text("تحديد مربع على الخريطة وتنزيله") }
-                    // Beside it: go to the map with the same square, panel
-                    // and download progress. Closing the selection never
-                    // cancels the download, and reopening it here does not
-                    // interrupt it either.
-                    OutlinedButton(
+                    // Beside it, only while a download is running: go to
+                    // the map with the same square, panel and download
+                    // progress. Closing the selection never cancels the
+                    // download, and reopening it here does not interrupt
+                    // it either. Hidden when idle, completed or failed.
+                    if (clearAreaRunning) OutlinedButton(
                         modifier = Modifier.weight(1f),
                         enabled = mapInstance != null,
                         onClick = {

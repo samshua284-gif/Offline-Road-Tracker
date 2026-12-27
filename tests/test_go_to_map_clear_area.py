@@ -32,6 +32,9 @@ class GoToMapClearAreaTest(unittest.TestCase):
         self.assertIn("installedOmanLayers < 4 && !clearAreaRunning", block)
         self.assertIn("completePackNoticeTick++", block)
 
+    def test_go_to_map_only_while_running(self):
+        self.assertIn("if (clearAreaRunning) OutlinedButton(", MAIN)
+
     def test_version(self):
         self.assertIn("versionCode = 40", GRADLE)
         self.assertIn('versionName = "1.39.0"', GRADLE)
