@@ -1267,211 +1267,204 @@ private fun RoadTrackerApp(
                             areaBounds[0], areaBounds[1], areaBounds[2], areaBounds[3]
                         )
                     } else 0
-                    // Download button directly under the selection box;
-                    // downloading and its progress happen on the map, and
-                    // the saved area is listed in settings.
-                    BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val boxMaxWidth = maxWidth
-                        val boxMaxHeight = maxHeight
-                        Column(
-                            modifier = Modifier.align(Alignment.Center)
-                                .width(boxMaxWidth * fractionW),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    // One reserved column: the selection rectangle gets
+                    // only the space left above the panel, so the panel
+                    // (slider, sizes, download and close buttons) can
+                    // never cover the download button, at any box size,
+                    // phone height or orientation. The trip panel is
+                    // hidden while selecting for the same reason.
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BoxWithConstraints(
+                            Modifier.fillMaxWidth().weight(1f)
                         ) {
+                            val rectWidth = maxWidth * fractionW
+                            val rectHeight = minOf(maxHeight * fractionH, maxHeight)
                             Box(
-                                Modifier.fillMaxWidth().height(boxMaxHeight * fractionH)
+                                Modifier.align(Alignment.Center)
+                                    .width(rectWidth).height(rectHeight)
                                     .border(
                                         3.dp, Color(0xFFD32F2F),
                                         RoundedCornerShape(4.dp)
                                     )
                                     .background(Color(0xFFD32F2F).copy(alpha = 0.08f))
                             )
-                            if (clearAreaRunning) {
-                                LinearProgressIndicator(
-                                    progress = { clearAreaProgress },
-                                    modifier = Modifier.fillMaxWidth()
+                        }
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                            )
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    "مربع التحديد: ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
+                                        " (الحد الأقصى 500 كم) • حرّك الخريطة تحت المربع",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Slider(
+                                    value = selectionSideKm,
+                                    onValueChange = {
+                                        selectionSideKm = it
+                                        selectionConfirmLarge = false
+                                    },
+                                    valueRange = 5f..500f,
+                                    enabled = !clearAreaRunning
+                                )
+                                val estimatedPackage = clearAreaManager
+                                    .estimatedPackageBytes(plannedTiles)
+                                val estimatedLowMb =
+                                    estimatedPackage.first / (1024.0 * 1024.0)
+                                val estimatedHighMb =
+                                    estimatedPackage.last / (1024.0 * 1024.0)
+                                Text(
+                                    "المسافة: ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
+                                        " • المساحة: ${(sideKm * sideKm).toInt()} كم²" +
+                                        " • البلاطات: $plannedTiles",
+                                    style = MaterialTheme.typography.bodySmall
                                 )
                                 Text(
-                                    clearAreaStatus,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFB71C1C)
+                                    "حجم الحزمة التقديري: " +
+                                        String.format(
+                                            java.util.Locale.US, "%.1f–%.1f MB",
+                                            estimatedLowMb, estimatedHighMb
+                                        ) +
+                                        " (تقدير فقط؛ الحجم الفعلي يُقاس أثناء التنزيل)",
+                                    style = MaterialTheme.typography.bodySmall
                                 )
-                            } else {
-                                Button(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    enabled = areaBounds != null &&
-                                        plannedTiles in 1..25_000,
-                                    onClick = {
-                            if (plannedTiles > 3000 && !selectionConfirmLarge) {
-                                selectionConfirmLarge = true
-                                clearAreaStatus =
-                                    "منطقة كبيرة: $plannedTiles بلاطة. اضغط التأكيد للمتابعة."
-                            } else if (areaBounds != null) {
-                                selectionConfirmLarge = false
-                                clearAreaRunning = true
-                                clearAreaProgress = 0f
-                                clearAreaStatus =
-                                    "جارٍ تنزيل المربع المحدد: $plannedTiles بلاطة..."
-                                clearAreaManager.downloadBounds(
-                                    west = areaBounds[0], south = areaBounds[1],
-                                    east = areaBounds[2], north = areaBounds[3],
-                                    onProgress = { doneTiles, totalTiles, doneBytes ->
-                                        android.os.Handler(
-                                            android.os.Looper.getMainLooper()
-                                        ).post {
-                                            clearAreaProgress =
-                                                (doneTiles.toFloat() / totalTiles)
-                                                    .coerceIn(0f, 1f)
-                                            clearAreaStatus =
-                                                "تم تنزيل $doneTiles من $totalTiles بلاطة • " +
-                                                    "${doneBytes / (1024 * 1024)} MB مقاسة فعليًا"
-                                        }
-                                    },
-                                    onDone = { area ->
-                                        android.os.Handler(
-                                            android.os.Looper.getMainLooper()
-                                        ).post {
-                                            clearAreaRunning = false
-                                            clearAreaProgress = 1f
-                                            clearAreas = clearAreaManager.list()
-                                            activeClearAreaId = area.id
-                                            appPreferences.edit().putString(
-                                                "active_clear_area_id", area.id
-                                            ).apply()
-                                            val satellitePack =
-                                                installedMapPackages.firstOrNull {
-                                                    it.layerType == "satellite" &&
-                                                        it.region == "OM"
-                                                } ?: installedMapPackages.firstOrNull {
-                                                    it.layerType == "hybrid" &&
-                                                        it.region == "OM"
-                                                }
-                                            if (satellitePack != null) {
-                                                activeOfflineMapPackageId =
-                                                    satellitePack.packageId
-                                                appPreferences.edit().putString(
-                                                    "active_offline_map_package",
-                                                    satellitePack.packageId
-                                                ).apply()
-                                            }
-                                            showAreaSelection = false
-                                            clearAreaStatus =
-                                                "اكتمل المربع الواضح وفُعّل • " +
-                                                    "${area.tileCount} بلاطة • " +
-                                                    "${area.bytes / (1024 * 1024)} MB • دون إنترنت الآن"
-                                        }
-                                    },
-                                    onError = { message ->
-                                        android.os.Handler(
-                                            android.os.Looper.getMainLooper()
-                                        ).post {
-                                            clearAreaRunning = false
-                                            clearAreas = clearAreaManager.list()
-                                            clearAreaStatus =
-                                                "تعذر إكمال المنطقة الواضحة: $message"
-                                        }
-                                    }
-                                )
-                            }
-                                    }
-                                ) {
+                                if (plannedTiles > 3000) {
                                     Text(
-                                        if (plannedTiles > 3000 && selectionConfirmLarge)
-                                            "أؤكد تنزيل المنطقة الكبيرة"
-                                        else "تنزيل المربع المحدد"
+                                        "تنبيه: منطقة كبيرة. التنزيل قد يطول ويستهلك مساحة ورصيدًا" +
+                                            " كبيرين، والتفاصيل العميقة تتركز قرب وسط المربع كالحارس.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
                                     )
                                 }
-                            }
-                        }
-                    }
-                    Card(
-                        modifier = Modifier.fillMaxWidth()
-                            .align(Alignment.BottomCenter).padding(12.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
-                        )
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                "مربع التحديد: ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
-                                    " (الحد الأقصى 500 كم) • حرّك الخريطة تحت المربع",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Slider(
-                                value = selectionSideKm,
-                                onValueChange = {
-                                    selectionSideKm = it
-                                    selectionConfirmLarge = false
-                                },
-                                valueRange = 5f..500f,
-                                enabled = !clearAreaRunning
-                            )
-                            val estimatedPackage = clearAreaManager
-                                .estimatedPackageBytes(plannedTiles)
-                            val estimatedLowMb =
-                                estimatedPackage.first / (1024.0 * 1024.0)
-                            val estimatedHighMb =
-                                estimatedPackage.last / (1024.0 * 1024.0)
-                            Text(
-                                "المسافة: ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
-                                    " • المساحة: ${(sideKm * sideKm).toInt()} كم²",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                "عدد البلاطات المحسوب بدقة قبل التنزيل: $plannedTiles بلاطة",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                "حجم الحزمة التقديري: " +
-                                    String.format(
-                                        java.util.Locale.US, "%.1f–%.1f MB",
-                                        estimatedLowMb, estimatedHighMb
-                                    ) +
-                                    " (تقدير فقط؛ الحجم الفعلي يُقاس أثناء التنزيل)",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            if (plannedTiles > 3000) {
-                                Text(
-                                    "تنبيه: منطقة كبيرة. التنزيل قد يطول ويستهلك مساحة ورصيدًا" +
-                                        " كبيرين، والتفاصيل العميقة تتركز قرب وسط المربع كالحارس.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                            if (clearAreaRunning) {
-                                LinearProgressIndicator(
-                                    progress = { clearAreaProgress },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-
                                 if (clearAreaRunning) {
-                                    OutlinedButton(onClick = {
-                                        clearAreaManager.cancelDownload()
-                                        clearAreaStatus = "جارٍ إلغاء التنزيل..."
-                                    }) { Text("إلغاء التنزيل") }
-                                } else {
+                                    LinearProgressIndicator(
+                                        progress = { clearAreaProgress },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
+                                }
+                                // Download button directly under the
+                                // selection box, inside the reserved
+                                // panel; close beside it, both visible.
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (clearAreaRunning) {
+                                        OutlinedButton(
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                clearAreaManager.cancelDownload()
+                                                clearAreaStatus = "جارٍ إلغاء التنزيل..."
+                                            }
+                                        ) { Text("إلغاء التنزيل") }
+                                    } else {
+                                        Button(
+                                            modifier = Modifier.weight(1f),
+                                            enabled = areaBounds != null &&
+                                                plannedTiles in 1..25_000,
+                                            onClick = {
+                                                if (plannedTiles > 3000 && !selectionConfirmLarge) {
+                                                    selectionConfirmLarge = true
+                                                    clearAreaStatus =
+                                                        "منطقة كبيرة: $plannedTiles بلاطة. اضغط التأكيد للمتابعة."
+                                                } else if (areaBounds != null) {
+                                                    selectionConfirmLarge = false
+                                                    clearAreaRunning = true
+                                                    clearAreaProgress = 0f
+                                                    clearAreaStatus =
+                                                        "جارٍ تنزيل المربع المحدد: $plannedTiles بلاطة..."
+                                                    clearAreaManager.downloadBounds(
+                                                        west = areaBounds[0], south = areaBounds[1],
+                                                        east = areaBounds[2], north = areaBounds[3],
+                                                        onProgress = { doneTiles, totalTiles, doneBytes ->
+                                                            android.os.Handler(
+                                                                android.os.Looper.getMainLooper()
+                                                            ).post {
+                                                                clearAreaProgress =
+                                                                    (doneTiles.toFloat() / totalTiles)
+                                                                        .coerceIn(0f, 1f)
+                                                                clearAreaStatus =
+                                                                    "تم تنزيل $doneTiles من $totalTiles بلاطة • " +
+                                                                        "${doneBytes / (1024 * 1024)} MB مقاسة فعليًا"
+                                                            }
+                                                        },
+                                                        onDone = { area ->
+                                                            android.os.Handler(
+                                                                android.os.Looper.getMainLooper()
+                                                            ).post {
+                                                                clearAreaRunning = false
+                                                                clearAreaProgress = 1f
+                                                                clearAreas = clearAreaManager.list()
+                                                                activeClearAreaId = area.id
+                                                                appPreferences.edit().putString(
+                                                                    "active_clear_area_id", area.id
+                                                                ).apply()
+                                                                val satellitePack =
+                                                                    installedMapPackages.firstOrNull {
+                                                                        it.layerType == "satellite" &&
+                                                                            it.region == "OM"
+                                                                    } ?: installedMapPackages.firstOrNull {
+                                                                        it.layerType == "hybrid" &&
+                                                                            it.region == "OM"
+                                                                    }
+                                                                if (satellitePack != null) {
+                                                                    activeOfflineMapPackageId =
+                                                                        satellitePack.packageId
+                                                                    appPreferences.edit().putString(
+                                                                        "active_offline_map_package",
+                                                                        satellitePack.packageId
+                                                                    ).apply()
+                                                                }
+                                                                showAreaSelection = false
+                                                                clearAreaStatus =
+                                                                    "اكتمل المربع الواضح وفُعّل • " +
+                                                                        "${area.tileCount} بلاطة • " +
+                                                                        "${area.bytes / (1024 * 1024)} MB • دون إنترنت الآن"
+                                                            }
+                                                        },
+                                                        onError = { message ->
+                                                            android.os.Handler(
+                                                                android.os.Looper.getMainLooper()
+                                                            ).post {
+                                                                clearAreaRunning = false
+                                                                clearAreas = clearAreaManager.list()
+                                                                clearAreaStatus =
+                                                                    "تعذر إكمال المنطقة الواضحة: $message"
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        ) {
+                                            Text(
+                                                if (plannedTiles > 3000 && selectionConfirmLarge)
+                                                    "أؤكد تنزيل المنطقة الكبيرة"
+                                                else "تنزيل المربع المحدد"
+                                            )
+                                        }
+                                    }
                                     OutlinedButton(onClick = {
                                         showAreaSelection = false
                                         selectionConfirmLarge = false
                                     }) { Text("إغلاق التحديد") }
                                 }
-                            }
-                            if (!clearAreaRunning && clearAreaStatus.isNotBlank()) {
-                                Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
+                                if (!clearAreaRunning && clearAreaStatus.isNotBlank()) {
+                                    Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
-                }
                 Column(
                     Modifier.fillMaxSize().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1699,7 +1692,7 @@ private fun RoadTrackerApp(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    if (tripPanelExpanded) {
+                    if (tripPanelExpanded && !showAreaSelection) {
                         var dragDistance = 0f
                         Column(
                             Modifier.fillMaxWidth().pointerInput(Unit) {
@@ -1839,7 +1832,7 @@ private fun RoadTrackerApp(
                                 }
                             }
                         }
-                    } else {
+                    } else if (!showAreaSelection) {
                         FilledTonalButton(
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { tripPanelExpanded = true }
@@ -2826,7 +2819,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.33.0")
+                        Text("الإصدار 1.34.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

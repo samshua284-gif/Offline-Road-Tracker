@@ -1,4 +1,4 @@
-"""1.33.0: current location blue dot with small white ring, like Guardian.
+"""1.34.0: current location blue dot with small white ring, like Guardian.
 
 Field report: location centred the map but drew no blue dot with a small
 white circle around it. Root cause: showLocation only animated the
@@ -11,9 +11,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class CurrentLocationBlueDot(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 34", GRADLE)
-        self.assertIn('versionName = "1.33.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.33.0")', MAIN)
+        self.assertIn("versionCode = 35", GRADLE)
+        self.assertIn('versionName = "1.34.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.34.0")', MAIN)
 
     def test_blue_dot_white_ring_drawn(self):
         self.assertIn("fun addCurrentLocationDot(style: Style, point: LatLng)", MAIN)
