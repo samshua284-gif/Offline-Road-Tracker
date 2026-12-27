@@ -8,8 +8,8 @@ SAT=(R/"scripts/build_oman_satellite_package.py").read_text()
 HYB=(R/"scripts/build_oman_hybrid_package.py").read_text()
 class T(unittest.TestCase):
   def test_version(self):
-    self.assertIn("versionCode = 56",GRADLE);self.assertIn('versionName = "1.55.0"',GRADLE)
-    self.assertIn('Text("الإصدار 1.55.0")',MAIN)
+    self.assertIn("versionCode = 57",GRADLE);self.assertIn('versionName = "1.56.0"',GRADLE)
+    self.assertIn('Text("الإصدار 1.56.0")',MAIN)
   def test_no_white_city_squares(self):
     self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08',KT)
     self.assertIn('onImagery && sourceLayer == "buildings" -> 0.55',KT)

@@ -1,6 +1,12 @@
 package com.samshua.offlineroadtracker
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.system.Os
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
@@ -74,10 +80,15 @@ internal class ClearAreaImageryManager(context: Context) {
         const val MAX_SIDE_KM = 500.0
         const val ATTRIBUTION =
             "Esri, Maxar, Earthstar Geographics, and the GIS User Community"
-        // Feather steps: inset fraction of the area width/height
-        // and that step's opacity. The core step is full clarity.
-        val FEATHER_INSETS = listOf(0.0, 0.002, 0.004, 0.006, 0.008, 0.010)
-        val FEATHER_OPACITIES = listOf(0.18, 0.36, 0.54, 0.72, 0.88, 1.0)
+        // True per-pixel alpha feather baked into boundary tiles.
+        // The previous inset-source stack did not clip raster tiles
+        // in MapLibre, so every step drew the same rectangle and the
+        // edge stayed hard on Hilal's phone. Feather width is wide:
+        // 18% of the side, at least 0.8 km, at most 4 km.
+        const val FEATHER_VERSION = 2
+        fun featherKm(sideKm: Double): Double =
+            (sideKm * 0.18).coerceIn(0.8, 4.0)
+        private val feathering = mutableSetOf<String>()
         // Per-area ids: every downloaded clear area is drawn at
         // once, with no enable toggle (Hilal's order), so each
         // area's feather stack needs its own source/layer ids.
@@ -337,17 +348,14 @@ internal class ClearAreaImageryManager(context: Context) {
     }
 
     /** Raster source for the downloaded tiles, bounded to the area. */
-    fun sourceJson(area: ClearAreaInfo, insetFraction: Double = 0.0): JSONObject {
-        val dir = File(root, area.id)
+    fun sourceJson(area: ClearAreaInfo): JSONObject {
+        val areaDir = File(root, area.id)
+        val feathered = File(areaDir, "feathered")
+        val dir = if (File(feathered, ".ready-$FEATHER_VERSION").isFile) feathered else areaDir
         val raw = if (area.east > area.west && area.north > area.south) {
             doubleArrayOf(area.west, area.south, area.east, area.north)
         } else bounds(area.centerLat, area.centerLon, area.radiusKm)
-        val insetLon = (raw[2] - raw[0]) * insetFraction
-        val insetLat = (raw[3] - raw[1]) * insetFraction
-        val b = doubleArrayOf(
-            raw[0] + insetLon, raw[1] + insetLat,
-            raw[2] - insetLon, raw[3] - insetLat
-        )
+        val b = raw
         return JSONObject()
             .put("type", "raster")
             .put(
@@ -364,27 +372,16 @@ internal class ClearAreaImageryManager(context: Context) {
     }
 
     /**
-     * Feathered clear-area stack (field screenshot: pale rectangle).
-     * The downloaded imagery is a different source from the whole-
-     * country base, and it was drawn with no colour grading while
-     * the base satellite/hybrid raster is contrast/saturation/
-     * brightness graded, so the rectangle read pale with a hard
-     * edge. Every feather step now carries the exact base grading
-     * for its layer, and six inset copies rise in opacity from the
-     * boundary to full clarity inside, so the edge dissolves into
-     * the base instead of cutting across it. Labels are inserted
-     * after this stack by the caller and stay above it.
+     * One clear-area raster per downloaded area. Its boundary
+     * tiles carry a real alpha gradient (see ensureFeatheredAsync),
+     * so no rectangle edge can appear at any zoom; the core is
+     * full clarity and labels inserted after it stay above.
+     * Colour is graded darker/less saturated than the base:
+     * measured on Hilal's screenshot the clear imagery read about
+     * 8% lighter and redder than the surrounding base desert.
      */
-    fun sourcesJson(area: ClearAreaInfo): JSONObject {
-        val sources = JSONObject()
-        FEATHER_INSETS.indices.forEach { step ->
-            sources.put(
-                featherSourceId(area.id, step),
-                sourceJson(area, FEATHER_INSETS[step])
-            )
-        }
-        return sources
-    }
+    fun sourcesJson(area: ClearAreaInfo): JSONObject =
+        JSONObject().put(featherSourceId(area.id, 0), sourceJson(area))
 
     /** Sources for every downloaded area at once. */
     fun sourcesJson(areas: List<ClearAreaInfo>): JSONObject {
@@ -399,17 +396,16 @@ internal class ClearAreaImageryManager(context: Context) {
     }
 
     fun layersJson(layerType: String?, area: ClearAreaInfo): List<JSONObject> =
-        FEATHER_OPACITIES.indices.map { step ->
+        listOf(
             layerJson(
-                opacity = FEATHER_OPACITIES[step] *
-                    if (layerType == "hybrid") 0.96 else 1.0,
+                opacity = if (layerType == "hybrid") 0.97 else 1.0,
                 layerType = layerType,
-                id = featherLayerId(area.id, step),
-                source = featherSourceId(area.id, step)
+                id = featherLayerId(area.id, 0),
+                source = featherSourceId(area.id, 0)
             )
-        }
+        )
 
-    /** Feather stacks for every downloaded area at once. */
+    /** Clear layers for every downloaded area at once. */
     fun layersJson(
         layerType: String?, areas: List<ClearAreaInfo>
     ): List<JSONObject> = areas.flatMap { layersJson(layerType, it) }
@@ -428,19 +424,135 @@ internal class ClearAreaImageryManager(context: Context) {
                 .put("raster-opacity", opacity)
                 .put("raster-resampling", "linear")
                 .put("raster-fade-duration", 0)
-                // Exact base satellite/hybrid grading, so clear
-                // imagery and the country base share one colour.
-                .put("raster-contrast", 0.06)
+                .put("raster-contrast", 0.02)
                 .put(
                     "raster-saturation",
-                    if (layerType == "hybrid") -0.08 else -0.04
+                    if (layerType == "hybrid") -0.18 else -0.14
                 )
                 .put("raster-brightness-min", 0.0)
                 .put(
                     "raster-brightness-max",
-                    if (layerType == "hybrid") 0.80 else 0.82
+                    if (layerType == "hybrid") 0.72 else 0.74
                 )
+                .put("raster-hue-rotate", -4.0)
         )
+
+    /**
+     * Build the alpha-feathered tile tree for existing and new
+     * areas in the background, once per area. Boundary tiles are
+     * re-encoded as PNG data (the native tile decoder sniffs the
+     * format) with per-pixel alpha rising smoothly from 0 at the
+     * rectangle edge to 1 a feather-width inside; interior tiles
+     * are hard-linked unchanged, so storage barely grows and the
+     * core keeps full clarity. Originals stay untouched.
+     */
+    fun ensureFeatheredAsync(areas: List<ClearAreaInfo>, onReady: () -> Unit) {
+        val todo = areas.filter { area ->
+            area.complete && area.east > area.west && area.north > area.south &&
+                !File(root, area.id + "/feathered/.ready-$FEATHER_VERSION").isFile
+        }
+        if (todo.isEmpty()) return
+        synchronized(feathering) {
+            val fresh = todo.filter { feathering.add(it.id) }
+            if (fresh.isEmpty()) return
+            Thread {
+                var changed = false
+                fresh.forEach { area ->
+                    runCatching { buildFeathered(area); changed = true }
+                    synchronized(feathering) { feathering.remove(area.id) }
+                }
+                if (changed) Handler(Looper.getMainLooper()).post { onReady() }
+            }.start()
+        }
+    }
+
+    private fun buildFeathered(area: ClearAreaInfo) {
+        val areaDir = File(root, area.id)
+        val outRoot = File(areaDir, "feathered")
+        val sideKm = if (area.widthKm > 0) area.widthKm else area.radiusKm * 2
+        val feather = featherKm(sideKm)
+        val kmPerLon = 111.32 * cos(Math.toRadians(area.centerLat)).coerceAtLeast(0.2)
+        val featherLon = feather / kmPerLon
+        val featherLat = feather / 110.57
+        areaDir.listFiles().orEmpty()
+            .filter { it.isDirectory && it.name != "feathered" }
+            .forEach { zoomDir ->
+                val z = zoomDir.name.toIntOrNull() ?: return@forEach
+                zoomDir.listFiles().orEmpty().filter { it.isDirectory }.forEach { xDir ->
+                    val x = xDir.name.toIntOrNull() ?: return@forEach
+                    xDir.listFiles().orEmpty()
+                        .filter { it.name.endsWith(".jpg") }
+                        .forEach { tileFile ->
+                            val y = tileFile.name.removeSuffix(".jpg")
+                                .toIntOrNull() ?: return@forEach
+                            val out = File(outRoot, "$z/$x/${tileFile.name}")
+                            if (out.isFile && out.length() > 100) return@forEach
+                            out.parentFile?.mkdirs()
+                            val n = 2.0.pow(z)
+                            val tileWest = x / n * 360.0 - 180.0
+                            val tileEast = (x + 1) / n * 360.0 - 180.0
+                            fun latOf(yy: Double) = Math.toDegrees(
+                                kotlin.math.atan(kotlin.math.sinh(PI * (1 - 2 * yy / n)))
+                            )
+                            val tileNorth = latOf(y.toDouble())
+                            val tileSouth = latOf(y + 1.0)
+                            val interior =
+                                tileWest >= area.west + featherLon &&
+                                tileEast <= area.east - featherLon &&
+                                tileSouth >= area.south + featherLat &&
+                                tileNorth <= area.north - featherLat
+                            if (interior) {
+                                runCatching { Os.link(tileFile.absolutePath, out.absolutePath) }
+                                    .onFailure { tileFile.copyTo(out, overwrite = true) }
+                            } else {
+                                maskTile(
+                                    tileFile, out, area, feather,
+                                    tileWest, tileEast, tileSouth, tileNorth, kmPerLon
+                                )
+                            }
+                        }
+                }
+            }
+        File(outRoot, ".ready-$FEATHER_VERSION").writeText("ok")
+    }
+
+    private fun maskTile(
+        src: File, out: File, area: ClearAreaInfo, featherKm: Double,
+        tileWest: Double, tileEast: Double,
+        tileSouth: Double, tileNorth: Double, kmPerLon: Double
+    ) {
+        val decoded = BitmapFactory.decodeFile(src.absolutePath) ?: run {
+            src.copyTo(out, overwrite = true); return
+        }
+        val w = decoded.width; val h = decoded.height
+        val pixels = IntArray(w * h)
+        decoded.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (row in 0 until h) {
+            val lat = tileNorth - (row + 0.5) / h * (tileNorth - tileSouth)
+            val dLatKm = minOf(lat - area.south, area.north - lat) * 110.57
+            for (col in 0 until w) {
+                val lon = tileWest + (col + 0.5) / w * (tileEast - tileWest)
+                val dLonKm = minOf(lon - area.west, area.east - lon) * kmPerLon
+                val d = minOf(dLatKm, dLonKm)
+                val t = (d / featherKm).coerceIn(0.0, 1.0)
+                val alpha = (t * t * (3 - 2 * t) * 255).toInt()
+                val i = row * w + col
+                pixels[i] = Color.argb(
+                    alpha, Color.red(pixels[i]),
+                    Color.green(pixels[i]), Color.blue(pixels[i])
+                )
+            }
+        }
+        val masked = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        masked.setPixels(pixels, 0, w, 0, 0, w, h)
+        val tmp = File(out.parentFile, out.name + ".tmp")
+        tmp.outputStream().buffered().use { stream ->
+            masked.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        }
+        if (out.exists()) out.delete()
+        tmp.renameTo(out)
+        decoded.recycle(); masked.recycle()
+    }
 
     /**
      * Downloads the area on a background thread. Progress reports the real

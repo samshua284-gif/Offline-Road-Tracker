@@ -487,6 +487,17 @@ private fun RoadTrackerApp(
     // with every area present.
     val clearAreasSignature = clearAreas.filter { it.complete }
         .joinToString(",") { it.id + "@" + it.tileCount + "@" + it.bytes }
+    // Build true alpha-feathered boundary tiles for downloaded
+    // areas in the background; when ready the style rebuilds and
+    // the pale rectangle edge is gone at every zoom.
+    LaunchedEffect(clearAreasSignature) {
+        val areas = clearAreas.filter { it.complete }
+        if (areas.isNotEmpty()) {
+            clearAreaManager.ensureFeatheredAsync(areas) {
+                clearAreaStyleTick++
+            }
+        }
+    }
     var mapBearing by remember { mutableStateOf(0.0) }
     // Compass stays visible in the interface: needle follows map bearing.
     DisposableEffect(mapInstance) {
@@ -3446,7 +3457,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.55.0")
+                        Text("الإصدار 1.56.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
