@@ -21,6 +21,12 @@ class CancelGuardTest(unittest.TestCase):
         cancel_block = DL[DL.index("Cooperative cancel"):DL.index("Cooperative cancel")+400]
         self.assertNotIn("delete()", cancel_block)
 
+    def test_compile_regressions_337(self):
+        # Build #337: downloadSegment must declare shouldContinue, and
+        # RATE_LIMITED must be defined where fetchTile returns it.
+        self.assertIn("progress: ProgressReporter,\n        shouldContinue: () -> Boolean", DL)
+        self.assertIn("private const val RATE_LIMITED = -2L", MGR)
+
     def test_no_conflicting_duplicate_downloads(self):
         self.assertIn("packDownloadActive", MAIN)
         self.assertGreaterEqual(MAIN.count("!packDownloadActive"), 4)

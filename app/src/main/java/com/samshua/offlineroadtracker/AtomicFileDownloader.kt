@@ -168,7 +168,8 @@ object AtomicFileDownloader {
 
     private fun downloadSegment(
         sourceUrl: String, file: File, start: Long, end: Long, rangesSupported: Boolean,
-        connectTimeoutMs: Int, readTimeoutMs: Int, maxBytes: Long, progress: ProgressReporter
+        connectTimeoutMs: Int, readTimeoutMs: Int, maxBytes: Long, progress: ProgressReporter,
+        shouldContinue: () -> Boolean
     ) {
         val expected = if (end >= 0) end - start + 1 else -1L
         var attempt = 0

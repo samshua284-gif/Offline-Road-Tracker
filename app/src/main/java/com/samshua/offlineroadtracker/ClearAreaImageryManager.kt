@@ -67,6 +67,9 @@ internal class ClearAreaImageryManager(context: Context) {
         // Wi-Fi needs. The adaptive gate below still backs off hard on
         // 429/503 so this never hammers the tile server.
         const val PARALLEL_TILES = 32
+        // fetchTile sentinel for 429/503 (distinct from -1 failure and
+        // 0 missing-at-source): retried in a later pass, gate capped.
+        private const val RATE_LIMITED = -2L
         // One shared client: connection pool and HTTP/2 multiplexing are
         // reused for every tile instead of a fresh TLS handshake each.
         private val tileClient: OkHttpClient by lazy {
