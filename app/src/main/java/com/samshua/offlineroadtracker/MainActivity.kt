@@ -2778,7 +2778,25 @@ private fun RoadTrackerApp(
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
-                Row(
+                // After the complete pack is installed, layer data
+                // details hide so they take no space in settings; only
+                // a compact status and short source attribution stay.
+                // No map data is deleted.
+                if (installedOmanLayers == 4) {
+                    Text(
+                        "عُمان كاملة مثبتة • الطبقات الأربع دون إنترنت",
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    val shortAttribution = installedMapPackages
+                        .flatMap { it.attribution }.distinct().joinToString("؛ ")
+                    if (shortAttribution.isNotBlank()) Text(
+                        "المصادر: $shortAttribution",
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                if (installedOmanLayers < 4) Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -2867,7 +2885,7 @@ private fun RoadTrackerApp(
                         }
                     }
                 }
-                OutlinedButton(
+                if (installedOmanLayers < 4) OutlinedButton(
                     onClick = {
                         val bundle = countryBundle ?: return@OutlinedButton
                         runCatching {
@@ -2889,7 +2907,7 @@ private fun RoadTrackerApp(
                     Text(if (countryBundle == null) "تنزيل عُمان كاملة • الحزمة غير منشورة"
                         else "تنزيل عُمان كاملة • الطبقات الأربع والمعالم والتسميات")
                 }
-                Text(
+                if (installedOmanLayers < 4) Text(
                     countryBundle?.let { "حجم الحزمة: ${it.sizeBytes / (1024L * 1024L)} MB" }
                         ?: "سيظهر تنزيل الدولة بعد نشر حزمة الطبقات الأربع.",
                     modifier = Modifier.padding(horizontal = 24.dp),
@@ -2898,7 +2916,7 @@ private fun RoadTrackerApp(
                 val packagesWithUpdates = publishedMapCatalog?.packages.orEmpty().filter { published ->
                     installedMapPackages.any { installed -> isPublishedMapPackageNewer(published, installed) }
                 }
-                OutlinedButton(
+                if (installedOmanLayers < 4 || packagesWithUpdates.isNotEmpty()) OutlinedButton(
                     onClick = {
                         val queued = runCatching {
                             packagesWithUpdates.forEach { pack ->
@@ -2920,7 +2938,7 @@ private fun RoadTrackerApp(
                     enabled = !mapPackageImportRunning && packagesWithUpdates.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 ) { Text("تحديث جميع الطبقات المثبتة (${packagesWithUpdates.size})") }
-                listOf("road", "satellite", "hybrid", "terrain").forEach { layerType ->
+                if (installedOmanLayers < 4) listOf("road", "satellite", "hybrid", "terrain").forEach { layerType ->
                     val layerLabel = when (layerType) {
                         "road" -> "الطرق"
                         "satellite" -> "صور الأقمار الصناعية"
@@ -2970,7 +2988,7 @@ private fun RoadTrackerApp(
                 ) { Text(if (mapPackageImportRunning) "جارٍ فحص الحزمة..." else "استيراد حزمة خرائط ZIP") }
                 Text(mapPackageStatus, modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall)
-                installedMapPackages.forEach { pack ->
+                if (installedOmanLayers < 4) installedMapPackages.forEach { pack ->
                     ListItem(
                         headlineContent = { Text("${pack.region} • ${pack.layerType} • ${pack.version}") },
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }

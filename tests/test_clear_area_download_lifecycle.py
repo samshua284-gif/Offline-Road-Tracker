@@ -28,3 +28,10 @@ class Lifecycle(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CompactSettingsAfterComplete(unittest.TestCase):
+    def test_layer_details_hidden_when_complete(self):
+        self.assertIn("عُمان كاملة مثبتة • الطبقات الأربع دون إنترنت", UI)
+        self.assertIn("if (installedOmanLayers < 4) installedMapPackages.forEach", UI)
+        self.assertIn('if (installedOmanLayers < 4) listOf("road"', UI)
+        self.assertIn("المصادر: $shortAttribution", UI)
