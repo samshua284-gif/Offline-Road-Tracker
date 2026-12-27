@@ -15,6 +15,17 @@ class BackgroundDownloadResume(unittest.TestCase):
     def test_pack_worker_expedited_foreground(self):
         s=read('app/src/main/java/com/samshua/offlineroadtracker/OfflineAssetDownloadWorker.kt')
         self.assertIn('setExpedited',s); self.assertIn('getForegroundInfo',s); self.assertIn('DownloadCancelReceiver',s)
+    def test_workmanager_foreground_service_type_declared(self):
+        # Android 15 crash: SystemForegroundService started with dataSync
+        # (0x1) while merged manifest declared no type (0x0).
+        m=read('app/src/main/AndroidManifest.xml')
+        self.assertIn('xmlns:tools=',m)
+        self.assertIn('androidx.work.impl.foreground.SystemForegroundService',m)
+        self.assertIn('tools:node="merge"',m)
+        self.assertGreaterEqual(m.count('android:foregroundServiceType="dataSync"'),2)
+        self.assertIn('android.permission.FOREGROUND_SERVICE_DATA_SYNC',m)
+        s=read('app/src/main/java/com/samshua/offlineroadtracker/OfflineAssetDownloadWorker.kt')
+        self.assertIn('FOREGROUND_SERVICE_TYPE_DATA_SYNC',s)
     def test_gentler_retry_passes(self):
         s=read('app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryManager.kt')
         self.assertIn('for (pass in 0..5)',s); self.assertIn('private var limit = 12',s)

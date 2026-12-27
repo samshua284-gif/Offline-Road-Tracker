@@ -29,8 +29,8 @@ class MapInterfaceLayoutTest(unittest.TestCase):
         self.assertEqual(MAIN.count('contentColor = Color(0xFF616161)'),5)
         self.assertGreaterEqual(MAIN.count('tint = Color(0xFF616161)'),4)
     def test_version(self):
-        self.assertIn('versionCode = 66',GRADLE); self.assertIn('versionName = "1.65.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.65.0")',MAIN)
+        self.assertIn('versionCode = 67',GRADLE); self.assertIn('versionName = "1.66.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.66.0")',MAIN)
         self.assertIn('contentDescription = "البوصلة"',MAIN)
         self.assertIn('addOnCameraMoveListener',MAIN)
         self.assertIn('.bearing(0.0)',MAIN)

@@ -42,7 +42,7 @@ EXPECTED_COLLECTIONS = {
         "classification": "harbour", "minZoom": 6, "textSize": 12, "priority": 11, "symbolSpacing": 300},
     "hotosm_omn_cultural_places": {"layer": "cultural_places", "file": "oman-cultural-places.pmtiles",
         "sourceId": "hot-osm-oman-cultural-places", "labelId": "cultural-names",
-        "classification": "amenity", "minZoom": 9, "textSize": 11, "priority": 30, "symbolSpacing": 260},
+        "classification": "amenity", "minZoom": 8, "textSize": 11, "priority": 30, "symbolSpacing": 260},
     "hotosm_omn_health_facilities": {"layer": "health_facilities", "file": "oman-health-facilities.pmtiles",
         "sourceId": "hot-osm-oman-health-facilities", "labelId": "health-names",
         "classification": "amenity", "minZoom": 10, "textSize": 11, "priority": 32, "symbolSpacing": 260},

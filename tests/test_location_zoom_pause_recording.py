@@ -1,4 +1,4 @@
-"""1.65.0: one location press zooms fully; pause beside stop (Hilal)."""
+"""1.66.0: one location press zooms fully; pause beside stop (Hilal)."""
 import math
 import pathlib
 import unittest
@@ -78,9 +78,9 @@ class LocationZoomPauseTest(unittest.TestCase):
         self.assertIn('.getBoolean("paused", false)\n        ) return', SERVICE)
 
     def test_version(self):
-        self.assertIn("versionCode = 66", GRADLE)
-        self.assertIn('versionName = "1.65.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.65.0")', MAIN)
+        self.assertIn("versionCode = 67", GRADLE)
+        self.assertIn('versionName = "1.66.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.66.0")', MAIN)
 
 
 if __name__ == "__main__":

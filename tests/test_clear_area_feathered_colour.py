@@ -1,4 +1,4 @@
-"""1.65.0: true alpha feather, measured colour match (Hilal)."""
+"""1.66.0: true alpha feather, measured colour match (Hilal)."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryManager.kt").read_text(encoding="utf-8")
@@ -20,6 +20,6 @@ class FeatheredColourTest(unittest.TestCase):
         self.assertIn('sourcesJson(downloadedAreas)',MAIN)
         self.assertIn('layersJson(layerType, downloadedAreas)',MAIN)
     def test_version(self):
-        self.assertIn('versionCode = 66',GRADLE);self.assertIn('versionName = "1.65.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.65.0")',MAIN)
+        self.assertIn('versionCode = 67',GRADLE);self.assertIn('versionName = "1.66.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.66.0")',MAIN)
 if __name__=="__main__": unittest.main()

@@ -741,6 +741,28 @@ internal class OfflineMapPackageManager(context: Context) {
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
                         val sourceLayer = asset.getString("sourceLayer")
+                        // Landmark point layers (Hilal field screenshot:
+                        // purple cultural dots with no names): a dot is
+                        // drawn only for a feature that carries a source
+                        // name, from the same zoom its name label starts,
+                        // so no nameless dot cluster ever appears and
+                        // every shown dot can be named beside it.
+                        val namedPointLayers = setOf(
+                            "cultural_places", "points_of_interest",
+                            "health_facilities", "education_facilities",
+                            "financial_services", "airports", "sea_ports")
+                        val namedPointMinZoom = when (sourceLayer) {
+                            "cultural_places" -> 8.0
+                            "points_of_interest" -> 9.0
+                            "health_facilities", "education_facilities" -> 10.0
+                            "financial_services" -> 11.0
+                            "airports", "sea_ports" -> 6.0
+                            else -> 6.0
+                        }
+                        fun hasSourceName(field: String) = JSONArray().put("!=")
+                            .put(JSONArray().put("coalesce")
+                                .put(JSONArray().put("get").put(field)).put(""))
+                            .put("")
                         val onImagery = overImagery || installed.layerType in setOf("satellite", "hybrid", "terrain")
                         if (isWaterwayLayer) {
                             // The verified HOT waterways MVT contains Point, LineString,
@@ -879,12 +901,25 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("paint", linePaint)
                             )
                             if (sourceLayer != "buildings") {
+                                val pointFilter = JSONArray().put("all")
+                                    .put(JSONArray().put("==")
+                                        .put(JSONArray().put("geometry-type")).put("Point"))
+                                if (sourceLayer in namedPointLayers) {
+                                    // Arabic first, then source name, then
+                                    // English: the same fields the label
+                                    // reads, so dot and name always agree.
+                                    pointFilter.put(JSONArray().put("any")
+                                        .put(hasSourceName("name_ar"))
+                                        .put(hasSourceName("name"))
+                                        .put(hasSourceName("name_en")))
+                                }
                                 layers.put(
                                     JSONObject().put("id", "offline-vector-points-$assetIndex")
                                         .put("type", "circle").put("source", sourceId)
-                                        .put("source-layer", sourceLayer).put("minzoom", minZoom)
-                                        .put("filter", JSONArray().put("==")
-                                            .put(JSONArray().put("geometry-type")).put("Point"))
+                                        .put("source-layer", sourceLayer)
+                                        .put("minzoom", if (sourceLayer in namedPointLayers)
+                                            maxOf(minZoom, namedPointMinZoom) else minZoom)
+                                        .put("filter", pointFilter)
                                         .put("paint", JSONObject()
                                             .put("circle-radius", JSONArray().put("interpolate")
                                                 .put(JSONArray().put("linear")).put(JSONArray().put("zoom"))
@@ -919,12 +954,20 @@ internal class OfflineMapPackageManager(context: Context) {
                             val orderedLabels = (0 until configs.length()).map { configs.getJSONObject(it) }
                                 .sortedBy { it.getInt("priority") }
                             for (label in orderedLabels) {
+                                // Cultural names start with their dots at
+                                // zoom 8 even when an older installed pack
+                                // declares 9, so dot and name appear together.
+                                val labelMinZoom = if (
+                                    label.getString("sourceLayer") == "cultural_places" &&
+                                    label.optString("geometryType") == "Point")
+                                    minOf(label.getDouble("minZoom"), 8.0)
+                                else label.getDouble("minZoom")
                                 val labelLayer = JSONObject()
                                     .put("id", "offline-label-$assetIndex-" + label.getString("id"))
                                     .put("type", "symbol")
                                     .put("source", sourceId)
                                     .put("source-layer", label.getString("sourceLayer"))
-                                    .put("minzoom", label.getDouble("minZoom"))
+                                    .put("minzoom", labelMinZoom)
                                     .put("maxzoom", maxOf(label.getDouble("maxZoom"), 24.0))
                                     .put("layout", JSONObject()
                                         // Verbatim source name only: Arabic,
@@ -938,7 +981,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("text-font", JSONArray().put(label.getString("fontStack")))
                                         .put("text-size", JSONArray().put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(label.getDouble("minZoom")).put(label.getDouble("textSize"))
+                                        .put(labelMinZoom).put(label.getDouble("textSize"))
                                         .put(16.0).put(label.getDouble("textSize") + 3.0)
                                         .put(20.0).put(label.getDouble("textSize") + 5.0))
                                         .put("symbol-sort-key", label.getInt("priority"))
@@ -961,6 +1004,13 @@ internal class OfflineMapPackageManager(context: Context) {
                                             label.optString("geometryType") == "Polygon" &&
                                                 label.getString("sourceLayer") == "populated_places" -> 140
                                             label.optString("geometryType") == "Polygon" -> 90
+                                            // Landmark point names: a wider
+                                            // collision box thins dense clusters
+                                            // (mosques, shops) so names never
+                                            // stack on each other or on the map
+                                            // place names placed above them.
+                                            label.optString("geometryType") == "Point" &&
+                                                label.getString("sourceLayer") in namedPointLayers -> 7
                                             else -> minOf(maxOf(label.optInt("textPadding", 1), 2), 4)
                                         }))
                                     .put("paint", JSONObject()
@@ -968,12 +1018,27 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("text-halo-color", label.optString("haloColor", "#FFF8EC"))
                                         .put("text-halo-width", if (onImagery) maxOf(label.optDouble("haloWidth", 1.25), 2.0) else label.optDouble("haloWidth", 1.25)))
                                 if (label.optString("placement", "point") == "point") {
-                                    // Edge point labels may pull inside the
-                                    // land instead of hanging over the coast.
+                                    // Point names sit beside their dot, never
+                                    // on it: eight variable anchors let the
+                                    // collision engine pick the free side, so
+                                    // landmark names overlap neither each
+                                    // other nor the map place names above
+                                    // them (text-allow-overlap stays false).
+                                    // Viewport rotation is required with a
+                                    // variable anchor; the pack manifest's
+                                    // map rotation dropped these labels
+                                    // entirely (purple dots, no names).
                                     labelLayer.getJSONObject("layout")
-                                        .put("text-variable-anchor", JSONArray().put("center").put("right")
-                                            .put("left").put("top").put("bottom"))
-                                        .put("text-radial-offset", 0.3)
+                                        .put("text-rotation-alignment", "viewport")
+                                        .put("text-variable-anchor", JSONArray()
+                                            .put("right").put("left")
+                                            .put("top").put("bottom")
+                                            .put("top-right").put("top-left")
+                                            .put("bottom-right").put("bottom-left"))
+                                        .put("text-radial-offset", 0.85)
+                                        .put("text-max-width", 9.0)
+                                        .put("text-justify", "auto")
+                                        .remove("text-anchor")
                                 }
                                 label.optString("geometryType").takeIf { it.isNotBlank() }?.let { geometryType ->
                                     labelLayer.put("filter", JSONArray().put("==")

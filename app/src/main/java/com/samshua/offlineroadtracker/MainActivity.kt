@@ -3602,7 +3602,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.65.0")
+                        Text("الإصدار 1.66.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

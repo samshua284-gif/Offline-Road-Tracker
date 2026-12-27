@@ -44,9 +44,9 @@ class SelectionButtonVisibleTest(unittest.TestCase):
             self.assertLessEqual(rect + panel + 24, height)
 
     def test_version(self):
-        self.assertIn("versionCode = 66", GRADLE)
-        self.assertIn('versionName = "1.65.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.65.0")', MAIN)
+        self.assertIn("versionCode = 67", GRADLE)
+        self.assertIn('versionName = "1.66.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.66.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()
