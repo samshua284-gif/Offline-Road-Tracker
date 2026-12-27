@@ -1559,10 +1559,18 @@ private fun RoadTrackerApp(
                                         (!clearAreaRunning && boxPixels > targetPixels))
                                 ) {
                                     val currentZoom = map.cameraPosition.zoom
+                                    // Hilal: the square as shown is the
+                                    // size he chose. Fitting may only
+                                    // zoom OUT when it would overflow
+                                    // the frame, never zoom in to fill
+                                    // it, and reopening a running
+                                    // download restores the exact zoom
+                                    // captured when download was pressed
+                                    // so the square keeps that size.
                                     val fitZoom = when {
-                                        !selectionInitialFitDone ->
-                                            currentZoom -
-                                                kotlin.math.log2(boxPixels / (targetPixels * 0.82))
+                                        pinnedBounds != null &&
+                                            ClearAreaImageryManager.downloadZoom != null ->
+                                            ClearAreaImageryManager.downloadZoom!!
                                         boxPixels > targetPixels ->
                                             selectionFitZoom(currentZoom, boxPixels, targetPixels)
                                         else -> currentZoom
@@ -1777,12 +1785,20 @@ private fun RoadTrackerApp(
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 }
-                                if (clearAreaRunning) {
-                                    LinearProgressIndicator(
-                                        progress = { clearAreaProgress },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
+                                // Reserved progress space, present
+                                // before download too, so the panel
+                                // height never grows on pressing
+                                // download and never covers the square.
+                                Box(Modifier.fillMaxWidth().height(52.dp)) {
+                                    if (clearAreaRunning) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            LinearProgressIndicator(
+                                                progress = { clearAreaProgress },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
                                 }
                                 // Download button directly under the
                                 // selection box, inside the reserved
@@ -1812,6 +1828,11 @@ private fun RoadTrackerApp(
                                                         "منطقة كبيرة: $plannedTiles بلاطة. اضغط التأكيد للمتابعة."
                                                 } else if (areaBounds != null) {
                                                     selectionConfirmLarge = false
+                                                    // Freeze camera and square
+                                                    // exactly as shown: pressing
+                                                    // download must not refit,
+                                                    // enlarge or move the square.
+                                                    selectionInitialFitDone = true
                                                     clearAreaRunning = true
                                                     clearAreaDownloadCenterLat = center?.latitude
                                                     clearAreaDownloadCenterLon = center?.longitude
@@ -1841,11 +1862,13 @@ private fun RoadTrackerApp(
                                         selectionConfirmLarge = false
                                     }) { Text("إغلاق التحديد") }
                                 }
-                                if (clearAreaRunning) {
-                                    Text(
-                                        "إغلاق التحديد أو مغادرة التطبيق والتنزيل يستمر في الخلفية",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
+                                Box(Modifier.fillMaxWidth().height(24.dp)) {
+                                    if (clearAreaRunning) {
+                                        Text(
+                                            "إغلاق التحديد أو مغادرة التطبيق والتنزيل يستمر في الخلفية",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
                                 }
                                 if (!clearAreaRunning && clearAreaStatus.isNotBlank()) {
                                     Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
@@ -3319,7 +3342,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.51.0")
+                        Text("الإصدار 1.52.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

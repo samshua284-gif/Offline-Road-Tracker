@@ -1,4 +1,4 @@
-"""1.51.0 build #346 compile regression must not return.
+"""1.52.0 build #346 compile regression must not return.
 
 CameraUpdateFactory.zoomBy(delta, focus) takes an integer
 android.graphics.Point focus, not the PointF that projection uses.
@@ -17,8 +17,8 @@ class CompileRegressions346Test(unittest.TestCase):
         self.assertNotIn("anchorPoint\n", zoom_by)
 
     def test_version_unchanged(self):
-        self.assertIn("versionCode = 52", GRADLE)
-        self.assertIn('versionName = "1.51.0"', GRADLE)
+        self.assertIn("versionCode = 53", GRADLE)
+        self.assertIn('versionName = "1.52.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()
