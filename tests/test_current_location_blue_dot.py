@@ -1,8 +1,8 @@
-"""1.34.0: current location blue dot with small white ring, like Guardian.
+"""1.35.0: smaller luminous current-location dot with white ring.
 
-Field report: location centred the map but drew no blue dot with a small
-white circle around it. Root cause: showLocation only animated the
-camera; no marker/layer was ever drawn for the current location.
+Field order: the blue circle works; make it a little smaller and luminous.
+The dot shrinks from radius 8 to 6.5, brightens to #00A6FF, keeps a small
+white ring, and gains a subtle blurred glow beneath it on every style path.
 """
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -11,17 +11,22 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class CurrentLocationBlueDot(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 35", GRADLE)
-        self.assertIn('versionName = "1.34.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.34.0")', MAIN)
+        self.assertIn("versionCode = 36", GRADLE)
+        self.assertIn('versionName = "1.35.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.35.0")', MAIN)
 
-    def test_blue_dot_white_ring_drawn(self):
+    def test_smaller_luminous_dot_white_ring_drawn(self):
         self.assertIn("fun addCurrentLocationDot(style: Style, point: LatLng)", MAIN)
+        self.assertIn('CircleLayer("current-location-glow", "current-location")', MAIN)
         self.assertIn('CircleLayer("current-location-dot", "current-location")', MAIN)
-        self.assertIn('circleColor("#1E88E5")', MAIN)
+        self.assertIn("circleRadius(6.5f)", MAIN)
+        self.assertNotIn("circleRadius(8f)", MAIN)
+        self.assertIn('circleColor("#00A6FF")', MAIN)
+        self.assertIn('circleColor("#29B6F6")', MAIN)
+        self.assertIn("circleOpacity(0.35f)", MAIN)
+        self.assertIn("circleBlur(0.8f)", MAIN)
+        self.assertIn("circleStrokeWidth(2.5f)", MAIN)
         self.assertIn('circleStrokeColor("#FFFFFF")', MAIN)
-        self.assertIn("circleRadius(8f)", MAIN)
-        self.assertIn("circleStrokeWidth(3f)", MAIN)
         # showLocation records the point and draws/updates the dot.
         self.assertIn("currentLocationPoint = point", MAIN)
         self.assertIn("addCurrentLocationDot(style, point)", MAIN)
@@ -29,21 +34,31 @@ class CurrentLocationBlueDot(unittest.TestCase):
 
     def test_dot_above_all_layers_and_clear_area(self):
         # JSON styles (offline packs incl. clear-area imagery, standalone
-        # clear area) get the dot appended as the topmost layer.
+        # clear area) get glow then dot appended as the topmost layers.
         self.assertIn("withCurrentLocationDot(offlineStyleJson, currentLocationPoint)", MAIN)
         self.assertIn("withCurrentLocationDot(styleJson, currentLocationPoint)", MAIN)
+        self.assertIn('.put("id", "current-location-glow")', MAIN)
         self.assertIn('.put("id", "current-location-dot")', MAIN)
-        self.assertIn('.put("circle-color", "#1E88E5")', MAIN)
+        self.assertLess(MAIN.index('.put("id", "current-location-glow")'),
+                        MAIN.index('.put("id", "current-location-dot")'))
+        self.assertIn('.put("circle-radius", 6.5)', MAIN)
+        self.assertIn('.put("circle-color", "#00A6FF")', MAIN)
+        self.assertIn('.put("circle-color", "#29B6F6")', MAIN)
+        self.assertIn('.put("circle-opacity", 0.35)', MAIN)
+        self.assertIn('.put("circle-blur", 0.8)', MAIN)
+        self.assertIn('.put("circle-stroke-width", 2.5)', MAIN)
         self.assertIn('.put("circle-stroke-color", "#FFFFFF")', MAIN)
         # Online style path re-adds it after style load.
         self.assertIn("currentLocationPoint?.let { addCurrentLocationDot(style, it) }", MAIN)
 
     def test_prior_behaviour_preserved(self):
-        # Location first try, red search pin 20s, complete-pack notice.
+        # Location first try, red search pin 20s, complete-pack notice,
+        # selection download button fix from 1.34.0.
         self.assertIn("manager.requestLocationUpdates(provider, 0L, 0f, listener", MAIN)
         self.assertIn("handler.postDelayed(removal, 20_000L)", MAIN)
         self.assertIn("نزّل الحزمة كاملة أولًا", MAIN)
         self.assertNotIn("تنزيل المنطقة الظاهرة", MAIN)
+        self.assertIn("تنزيل المربع المحدد", MAIN)
 
 if __name__ == "__main__":
     unittest.main()

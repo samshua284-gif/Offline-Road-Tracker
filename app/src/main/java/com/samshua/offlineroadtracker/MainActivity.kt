@@ -87,6 +87,8 @@ import org.maplibre.android.style.layers.PropertyFactory.circleRadius
 import org.maplibre.android.style.layers.PropertyFactory.circleColor
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
+import org.maplibre.android.style.layers.PropertyFactory.circleOpacity
+import org.maplibre.android.style.layers.PropertyFactory.circleBlur
 import org.maplibre.android.style.layers.PropertyFactory.textColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
@@ -638,9 +640,10 @@ private fun RoadTrackerApp(
             }.getOrDefault(emptyList())
         )
     }
-    // Blue dot with a small white ring, like Guardian. Added as the
-    // topmost style layers so it draws above road, satellite, hybrid,
-    // terrain, clear-area imagery, geometry and labels alike.
+    // Slightly smaller luminous blue dot with a subtle glow and a small
+    // white ring, like Guardian. Added as the topmost style layers so it
+    // draws above road, satellite, hybrid, terrain, clear-area imagery,
+    // geometry and labels alike.
     fun addCurrentLocationDot(style: Style, point: LatLng) {
         val feature = org.maplibre.geojson.Feature.fromGeometry(
             org.maplibre.geojson.Point.fromLngLat(point.longitude, point.latitude)
@@ -651,10 +654,18 @@ private fun RoadTrackerApp(
         } else {
             style.addSource(GeoJsonSource("current-location", feature))
             style.addLayer(
+                CircleLayer("current-location-glow", "current-location").withProperties(
+                    circleRadius(12f),
+                    circleColor("#29B6F6"),
+                    circleOpacity(0.35f),
+                    circleBlur(0.8f)
+                )
+            )
+            style.addLayer(
                 CircleLayer("current-location-dot", "current-location").withProperties(
-                    circleRadius(8f),
-                    circleColor("#1E88E5"),
-                    circleStrokeWidth(3f),
+                    circleRadius(6.5f),
+                    circleColor("#00A6FF"),
+                    circleStrokeWidth(2.5f),
                     circleStrokeColor("#FFFFFF")
                 )
             )
@@ -680,12 +691,22 @@ private fun RoadTrackerApp(
                 )
             )
             style.getJSONArray("layers").put(
+                JSONObject().put("id", "current-location-glow")
+                    .put("type", "circle").put("source", "current-location")
+                    .put(
+                        "paint", JSONObject().put("circle-radius", 12)
+                            .put("circle-color", "#29B6F6")
+                            .put("circle-opacity", 0.35)
+                            .put("circle-blur", 0.8)
+                    )
+            )
+            style.getJSONArray("layers").put(
                 JSONObject().put("id", "current-location-dot")
                     .put("type", "circle").put("source", "current-location")
                     .put(
-                        "paint", JSONObject().put("circle-radius", 8)
-                            .put("circle-color", "#1E88E5")
-                            .put("circle-stroke-width", 3)
+                        "paint", JSONObject().put("circle-radius", 6.5)
+                            .put("circle-color", "#00A6FF")
+                            .put("circle-stroke-width", 2.5)
                             .put("circle-stroke-color", "#FFFFFF")
                     )
             )
@@ -1465,6 +1486,7 @@ private fun RoadTrackerApp(
                             }
                         }
                     }
+                }
                 Column(
                     Modifier.fillMaxSize().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2819,7 +2841,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.34.0")
+                        Text("الإصدار 1.35.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
