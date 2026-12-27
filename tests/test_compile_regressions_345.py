@@ -1,4 +1,4 @@
-"""1.50.0 build #345 compile regressions must not return.
+"""1.51.0 build #345 compile regressions must not return.
 
 - CameraUpdateFactory.zoomTo takes the zoom only; zooming around the
   fixed square anchor point uses zoomBy(delta, anchorPoint).
@@ -24,8 +24,8 @@ class CompileRegressions345Test(unittest.TestCase):
         self.assertNotIn("(mapHeightPx * 0.55f)", MAIN)
 
     def test_version_unchanged(self):
-        self.assertIn("versionCode = 51", GRADLE)
-        self.assertIn('versionName = "1.50.0"', GRADLE)
+        self.assertIn("versionCode = 52", GRADLE)
+        self.assertIn('versionName = "1.51.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()
