@@ -19,9 +19,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class StrictPackPyramids(unittest.TestCase):
     def test_version_1_25_0(self):
-        self.assertIn("versionCode = 36", GRADLE)
-        self.assertIn('versionName = "1.35.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.35.0")', MAIN)
+        self.assertIn("versionCode = 37", GRADLE)
+        self.assertIn('versionName = "1.36.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.36.0")', MAIN)
 
     def test_terrain_builds_explicit_overview_pyramid_to_zoom0(self):
         # gdal_translate MBTILES alone writes only the base zoom; the
@@ -69,9 +69,9 @@ class StrictPackPyramids(unittest.TestCase):
         self.assertIn("MAX_TILE_ZOOM = 14", SATELLITE)
         self.assertIn('"gdaladdo"', SATELLITE)
 
-    def test_settings_show_installed_pack_versions(self):
-        self.assertIn("layerNamesAr", MAIN)
-        self.assertIn("pack.version", MAIN)
+    def test_settings_show_installed_layer_count(self):
+        self.assertIn("installedOmanLayers", MAIN)
+        self.assertIn("الطبقات المحلية المثبتة فعلياً", MAIN)
 
 
 if __name__ == "__main__":

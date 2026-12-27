@@ -1,4 +1,4 @@
-"""1.35.0: selection download button never hidden behind panels.
+"""1.36.0: selection download button never hidden behind panels.
 
 Field fault (Hilal screenshot): at 500 km the centred rectangle filled
 the screen, its download button sat under the bottom selection card,
@@ -42,9 +42,9 @@ class SelectionButtonVisibleTest(unittest.TestCase):
                 self.assertLessEqual(rect + panel + 24, height)
 
     def test_version(self):
-        self.assertIn("versionCode = 36", GRADLE)
-        self.assertIn('versionName = "1.35.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.35.0")', MAIN)
+        self.assertIn("versionCode = 37", GRADLE)
+        self.assertIn('versionName = "1.36.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.36.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

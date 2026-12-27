@@ -8,9 +8,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class FastDownloadTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 36", GRADLE)
-        self.assertIn('versionName = "1.35.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.35.0")', MAIN)
+        self.assertIn("versionCode = 37", GRADLE)
+        self.assertIn('versionName = "1.36.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.36.0")', MAIN)
     def test_parallel_ranges(self):
         self.assertIn("PARALLEL_CONNECTIONS = 6", DL)
         self.assertIn('"bytes=0-0"', DL)               # probe learns size + ranges
@@ -27,7 +27,7 @@ class FastDownloadTest(unittest.TestCase):
         self.assertIn("PROGRESS_MIN_INTERVAL_MS = 250L", DL)
     def test_measured_speed_shown(self):
         self.assertIn("KEY_PROGRESS_SPEED_BPS", WK)
-        self.assertIn("السرعة المقاسة", MAIN)
+        self.assertIn("السرعة ${speedBps", MAIN)
     def test_long_press_small_coordinates_box(self):
         self.assertIn("addOnMapLongClickListener", MAIN)
         self.assertNotIn("addOnMapClickListener", MAIN)

@@ -566,8 +566,7 @@ private fun RoadTrackerApp(
             onSuccess = { catalog ->
                 publishedMapCatalog = catalog
                 val available = catalog.packages.map { it.layerType }.distinct().size
-                mapCatalogStatus = "فهرس موثّق • ${catalog.region} • $available من 4 طبقات منشورة" +
-                    catalog.publishedAt.takeIf { it.isNotBlank() }?.let { " • نُشر: $it" }.orEmpty()
+                mapCatalogStatus = "الحزم المنشورة: $available من 4 طبقات"
             },
             onFailure = { error ->
                 publishedMapCatalog = null
@@ -2413,112 +2412,16 @@ private fun RoadTrackerApp(
                     style = MaterialTheme.typography.titleSmall,
                     color = if (installedOmanLayers == 4) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
-                // Installed pack versions, so the exact data on the phone
-                // is visible instead of guessed when a layer misbehaves.
-                val layerNamesAr = mapOf(
-                    "road" to "الطرق", "satellite" to "القمر الصناعي",
-                    "hybrid" to "الهجين", "terrain" to "التضاريس"
-                )
-                installedMapPackages
-                    .filter { it.region == "OM" && it.layerType in layerNamesAr }
-                    .sortedBy { it.layerType }
-                    .forEach { pack ->
-                        Text(
-                            "${layerNamesAr[pack.layerType]}: ${pack.version}",
-                            modifier = Modifier.padding(horizontal = 24.dp),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
                 Text(
                     "صورة القمر والهجين بدقة ١٠ أمتار؛ التكبير بعد حدّها يكبّر الصورة ولا يضيف تفاصيل جديدة.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
-                val visibleDownloadWorkInfos = offlineDownloadWorkInfos
-                    .filter { workInfo ->
-                        workInfo.tags.any { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) } ||
-                            workInfo.state == WorkInfo.State.ENQUEUED ||
-                            workInfo.state == WorkInfo.State.RUNNING ||
-                            workInfo.state == WorkInfo.State.BLOCKED
-                    }
-                    .groupBy { workInfo ->
-                        workInfo.tags.firstOrNull { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
-                            ?: "other-" + workInfo.id
-                    }
-                    .values
-                    .mapNotNull { group ->
-                        group.maxByOrNull { workInfo ->
-                            workInfo.tags.firstNotNullOfOrNull { tag ->
-                                tag.removePrefix(OfflineAssetDownloadWorker.TAG_REQUESTED_AT_PREFIX)
-                                    .takeIf { tag.startsWith(OfflineAssetDownloadWorker.TAG_REQUESTED_AT_PREFIX) }
-                                    ?.toLongOrNull()
-                            } ?: maxOf(
-                                workInfo.outputData.getLong(OfflineAssetDownloadWorker.KEY_RESULT_STARTED_AT, 0L),
-                                workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_STARTED_AT, 0L)
-                            )
-                        }
-                    }
-                if (visibleDownloadWorkInfos.isEmpty()) {
-                    Text("لا توجد تنزيلات قيد التشغيل حالياً", modifier = Modifier.padding(horizontal = 24.dp))
-                } else {
-                    visibleDownloadWorkInfos.forEach { workInfo ->
-                        val downloaded = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_BYTES, 0L)
-                        val total = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_TOTAL_BYTES, -1L)
-                        val layerType = workInfo.tags.firstOrNull { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
-                            ?.removePrefix(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX)
-                        val layerName = when (layerType) {
-                            "road" -> "الطرق"
-                            "satellite" -> "صور الأقمار الصناعية"
-                            "hybrid" -> "الخريطة الهجينة"
-                            "terrain" -> "التضاريس"
-                            else -> "بيانات الخرائط"
-                        }
-                        val stage = workInfo.progress.getString(OfflineAssetDownloadWorker.KEY_PROGRESS_STAGE)
-                        val status = when (workInfo.state) {
-                            WorkInfo.State.ENQUEUED -> "في قائمة الانتظار • $layerName"
-                            WorkInfo.State.RUNNING -> if (stage == OfflineAssetDownloadWorker.STAGE_INSTALLING)
-                                "جارٍ التحقق والتثبيت تلقائياً • $layerName" else "جارٍ التنزيل • $layerName"
-                            WorkInfo.State.SUCCEEDED -> "اكتمل التنزيل والتثبيت • $layerName"
-                            WorkInfo.State.FAILED -> "فشل التنزيل أو التثبيت • $layerName"
-                            WorkInfo.State.BLOCKED -> "بانتظار مهمة أخرى • $layerName"
-                            WorkInfo.State.CANCELLED -> "أُلغي التنزيل • $layerName"
-                        }
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(status, style = MaterialTheme.typography.bodyMedium)
-                            if (workInfo.state == WorkInfo.State.RUNNING &&
-                                stage == OfflineAssetDownloadWorker.STAGE_INSTALLING) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                Text("اكتمل نقل الملف؛ يجري فحص البصمات وتجهيز الطبقة محلياً",
-                                    style = MaterialTheme.typography.bodySmall)
-                            } else if (workInfo.state == WorkInfo.State.RUNNING && total > 0L) {
-                                val fraction = (downloaded.toFloat() / total).coerceIn(0f, 1f)
-                                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                                val speedBps = workInfo.progress.getLong(
-                                    OfflineAssetDownloadWorker.KEY_PROGRESS_SPEED_BPS, 0L)
-                                val speedText = if (speedBps > 0L)
-                                    " • السرعة المقاسة ${speedBps / 1024} KB/s" else ""
-                                Text("${(fraction * 100).toInt()}% • ${downloaded / 1024} / ${total / 1024} KB$speedText",
-                                    style = MaterialTheme.typography.bodySmall)
-                            } else if (workInfo.state == WorkInfo.State.RUNNING) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                if (downloaded > 0L) Text("تم تنزيل ${downloaded / 1024} KB",
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (workInfo.state == WorkInfo.State.FAILED) {
-                                workInfo.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_ERROR)
-                                    ?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                            }
-                        }
-                    }
-                }
                 Divider(Modifier.padding(vertical = 8.dp))
                 Text("مناطق واضحة كالحارس", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
-                    "ضع مربع تحديد على الخريطة واضبط حجمه بنفسك حتى 500 كم كحد أقصى، ثم نزّله بصور قمر واضحة حقيقية حتى تكبير 17. يظهر عدد البلاطات وتحذير الحجم قبل التنزيل. تُحفظ على هاتفك وتظهر فوق القمر الصناعي والهجين دون إنترنت، وتبقى عُمان كاملة بدقة ١٠ أمتار أساسًا خارجها. التكبير العميق يغطي نصف القطر الأقرب للمركز حتى لا يتضخم التنزيل.",
+                    "حدّد مربعًا حتى 500 كم ونزّله بصور واضحة حتى تكبير 17؛ يظهر عدد البلاطات والحجم قبل التنزيل، وتُحفظ المنطقة على هاتفك دون إنترنت.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -2702,15 +2605,9 @@ private fun RoadTrackerApp(
                 Text("حزم الخرائط المحلية", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
-                    "حزمة المعالم والتسميات مدمجة مع تنزيل عُمان مباشرة ولا تحتاج ملف ZIP منفصلاً. الاستيراد اليدوي اختياري فقط لحزمة PMTiles موثقة، ويتم التحقق من المصدر والترخيص والبصمة قبل التفعيل.",
+                    "المعالم والتسميات مدمجة مع تنزيل عُمان كاملة.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
-                )
-                Text("حزم الخرائط الرسمية المنشورة", style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-                Text(
-                    "يقرأ التطبيق روابط التنزيل وبصمات SHA-256 من فهرس الإصدار المنشور. لا يمكن تنزيل طبقة غير منشورة أو استخدام بصمة طبقة أخرى.",
-                    modifier = Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
@@ -2721,6 +2618,86 @@ private fun RoadTrackerApp(
                     TextButton(onClick = { catalogRefreshToken++ }) { Text("تحديث الفهرس") }
                 }
                 val countryBundle = publishedMapCatalog?.countryBundle
+                // Complete-pack counter directly above its download button.
+                val visibleDownloadWorkInfos = offlineDownloadWorkInfos
+                    .filter { workInfo ->
+                        workInfo.tags.any { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) } ||
+                            workInfo.state == WorkInfo.State.ENQUEUED ||
+                            workInfo.state == WorkInfo.State.RUNNING ||
+                            workInfo.state == WorkInfo.State.BLOCKED
+                    }
+                    .groupBy { workInfo ->
+                        workInfo.tags.firstOrNull { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
+                            ?: "other-" + workInfo.id
+                    }
+                    .values
+                    .mapNotNull { group ->
+                        group.maxByOrNull { workInfo ->
+                            workInfo.tags.firstNotNullOfOrNull { tag ->
+                                tag.removePrefix(OfflineAssetDownloadWorker.TAG_REQUESTED_AT_PREFIX)
+                                    .takeIf { tag.startsWith(OfflineAssetDownloadWorker.TAG_REQUESTED_AT_PREFIX) }
+                                    ?.toLongOrNull()
+                            } ?: maxOf(
+                                workInfo.outputData.getLong(OfflineAssetDownloadWorker.KEY_RESULT_STARTED_AT, 0L),
+                                workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_STARTED_AT, 0L)
+                            )
+                        }
+                    }
+                if (visibleDownloadWorkInfos.isNotEmpty()) {
+                    visibleDownloadWorkInfos.forEach { workInfo ->
+                        val downloaded = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_BYTES, 0L)
+                        val total = workInfo.progress.getLong(OfflineAssetDownloadWorker.KEY_PROGRESS_TOTAL_BYTES, -1L)
+                        val layerType = workInfo.tags.firstOrNull { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) }
+                            ?.removePrefix(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX)
+                        val layerName = when (layerType) {
+                            "road" -> "الطرق"
+                            "satellite" -> "صور الأقمار الصناعية"
+                            "hybrid" -> "الخريطة الهجينة"
+                            "terrain" -> "التضاريس"
+                            "country" -> "عُمان كاملة"
+                            else -> "بيانات الخرائط"
+                        }
+                        val stage = workInfo.progress.getString(OfflineAssetDownloadWorker.KEY_PROGRESS_STAGE)
+                        val status = when (workInfo.state) {
+                            WorkInfo.State.ENQUEUED -> "في قائمة الانتظار • $layerName"
+                            WorkInfo.State.RUNNING -> if (stage == OfflineAssetDownloadWorker.STAGE_INSTALLING)
+                                "جارٍ التثبيت • $layerName" else "جارٍ التنزيل • $layerName"
+                            WorkInfo.State.SUCCEEDED -> "اكتمل التنزيل والتثبيت • $layerName"
+                            WorkInfo.State.FAILED -> "فشل التنزيل أو التثبيت • $layerName"
+                            WorkInfo.State.BLOCKED -> "بانتظار مهمة أخرى • $layerName"
+                            WorkInfo.State.CANCELLED -> "أُلغي التنزيل • $layerName"
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(status, style = MaterialTheme.typography.bodyMedium)
+                            if (workInfo.state == WorkInfo.State.RUNNING &&
+                                stage == OfflineAssetDownloadWorker.STAGE_INSTALLING) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text("اكتمل التنزيل؛ يجري تجهيز الحزمة على هاتفك",
+                                    style = MaterialTheme.typography.bodySmall)
+                            } else if (workInfo.state == WorkInfo.State.RUNNING && total > 0L) {
+                                val fraction = (downloaded.toFloat() / total).coerceIn(0f, 1f)
+                                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                                val speedBps = workInfo.progress.getLong(
+                                    OfflineAssetDownloadWorker.KEY_PROGRESS_SPEED_BPS, 0L)
+                                val speedText = if (speedBps > 0L)
+                                    " • السرعة ${speedBps / (1024 * 1024)} MB/s" else ""
+                                Text("${(fraction * 100).toInt()}% • ${downloaded / (1024 * 1024)} / ${total / (1024 * 1024)} MB$speedText",
+                                    style = MaterialTheme.typography.bodySmall)
+                            } else if (workInfo.state == WorkInfo.State.RUNNING) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                if (downloaded > 0L) Text("تم تنزيل ${downloaded / (1024 * 1024)} MB",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (workInfo.state == WorkInfo.State.FAILED) {
+                                workInfo.outputData.getString(OfflineAssetDownloadWorker.KEY_RESULT_ERROR)
+                                    ?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                }
                 OutlinedButton(
                     onClick = {
                         val bundle = countryBundle ?: return@OutlinedButton
@@ -2732,7 +2709,7 @@ private fun RoadTrackerApp(
                                 region = bundle.region
                             )
                         }.onSuccess {
-                            mapPackageStatus = "بدأ تنزيل عُمان كاملة • ${bundle.version} • الطبقات الأربع والمعالم والتسميات مدمجة مع التنزيل مباشرة"
+                            mapPackageStatus = "بدأ تنزيل عُمان كاملة"
                         }.onFailure { error ->
                             mapPackageStatus = "تعذر بدء تنزيل الدولة: ${error.message ?: "تحقق من اتصال الشبكة"}"
                         }
@@ -2741,10 +2718,10 @@ private fun RoadTrackerApp(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
                 ) {
                     Text(if (countryBundle == null) "تنزيل عُمان كاملة • الحزمة غير منشورة"
-                        else "تنزيل عُمان كاملة والطبقات الأربع مع المعالم والتسميات • ${countryBundle.version}")
+                        else "تنزيل عُمان كاملة • الطبقات الأربع والمعالم والتسميات")
                 }
                 Text(
-                    countryBundle?.let { "حزمة الدولة • SHA-256 موثق • ${it.sizeBytes / (1024L * 1024L)} MB" }
+                    countryBundle?.let { "حجم الحزمة: ${it.sizeBytes / (1024L * 1024L)} MB" }
                         ?: "سيظهر تنزيل الدولة بعد نشر حزمة الطبقات الأربع.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
@@ -2801,9 +2778,7 @@ private fun RoadTrackerApp(
                                     expectedSha256 = pack.sha256, expectedLayerType = layerType
                                 )
                             }.onSuccess {
-                                mapPackageStatus = if (hasUpdate) {
-                                    "بدأ تحديث $layerLabel • ${pack.version}"
-                                } else "بدأ تنزيل حزمة $layerLabel • ${pack.version}"
+                                mapPackageStatus = if (hasUpdate) "بدأ تحديث $layerLabel" else "بدأ تنزيل $layerLabel"
                             }.onFailure { error ->
                                 mapPackageStatus = "تعذر بدء التنزيل: ${error.message ?: "تحقق من اتصال الشبكة"}"
                             }
@@ -2813,19 +2788,10 @@ private fun RoadTrackerApp(
                     ) {
                         Text(when {
                             publishedPackage == null -> "$layerLabel • غير منشورة بعد"
-                            hasUpdate -> "تحديث $layerLabel • ${publishedPackage.version}"
-                            alreadyCurrent -> "$layerLabel • محدثة (${installedPackage?.version})"
-                            else -> "تنزيل $layerLabel • ${publishedPackage.version}"
+                            hasUpdate -> "تحديث $layerLabel"
+                            alreadyCurrent -> "$layerLabel • محدثة"
+                            else -> "تنزيل $layerLabel"
                         })
-                    }
-                    if (publishedPackage != null) {
-                        Text(
-                            "تاريخ إصدار البيانات: ${publishedPackage.dataUpdatedAt}" +
-                                (publishedPackage.sourceReleases.takeIf { it.isNotEmpty() }
-                                    ?.joinToString(prefix = " • المصادر: ", separator = "؛ ") ?: ""),
-                            modifier = Modifier.padding(horizontal = 28.dp),
-                            style = MaterialTheme.typography.bodySmall
-                        )
                     }
                 }
                 Button(
@@ -2841,7 +2807,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.35.0")
+                        Text("الإصدار 1.36.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
