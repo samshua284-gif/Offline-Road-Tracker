@@ -47,7 +47,8 @@ internal data class ClearAreaInfo(
     val east: Double = 0.0,
     val north: Double = 0.0,
     val widthKm: Double = 0.0,
-    val missingTiles: Long = 0
+    val missingTiles: Long = 0,
+    val planVersion: Int = 0
 )
 
 internal class ClearAreaImageryManager(context: Context) {
@@ -58,6 +59,10 @@ internal class ClearAreaImageryManager(context: Context) {
     companion object {
         const val MIN_ZOOM = 10
         const val MAX_ZOOM = 18
+        // Plan 2 widens the deep centre (zoom 17 to about 20 km and
+        // zoom 18 to about 10 km for boxes up to 120 km). Older
+        // complete areas upgrade in place, fetching missing only.
+        const val PLAN_VERSION = 2
         const val MAX_TILES = 25_000
         const val MAX_SIDE_KM = 500.0
         const val ATTRIBUTION =
@@ -116,10 +121,13 @@ internal class ClearAreaImageryManager(context: Context) {
 
     /**
      * Width in km covered at each zoom for a square box: the whole
-     * box at wide zooms, then halving toward the centre, so deep
-     * detail (zoom 18) concentrates in the middle 7.5 km and even a
-     * 500 km box stays under the tile cap. Lower zooms always cover
-     * the whole selected area.
+     * box at wide zooms, then narrowing toward the centre. Plan 2
+     * widens the deep centre: zoom 17 covers about 20 km and zoom
+     * 18 about 10 km for boxes up to 120 km, easing back to the old
+     * 15 / 7.5 km by 160 km so even a 500 km box stays under the
+     * tile cap. Lower zooms always cover the whole selected area.
+     * Display zoom is never stopped by position; outside the deep
+     * centre the deepest downloaded tile is enlarged to zoom 18.
      */
     fun deepWidthKm(widthKm: Double, zoom: Int): Double = when {
         zoom <= 12 -> widthKm
@@ -127,27 +135,24 @@ internal class ClearAreaImageryManager(context: Context) {
         zoom == 14 -> minOf(widthKm, 120.0)
         zoom == 15 -> minOf(widthKm, 60.0)
         zoom == 16 -> minOf(widthKm, 30.0)
-        zoom == 17 -> minOf(widthKm, 15.0)
-        else -> minOf(widthKm, 7.5)
+        zoom == 17 -> minOf(
+            widthKm,
+            maxOf(15.0, minOf(20.0, 2400.0 / widthKm.coerceAtLeast(1.0)))
+        )
+        else -> minOf(
+            widthKm,
+            maxOf(7.5, minOf(10.0, 1200.0 / widthKm.coerceAtLeast(1.0)))
+        )
     }
 
-    /**
-     * Deepest zoom with real downloaded tiles at a point inside the
-     * area. Display zoom is capped here so the picture is never
-     * stretched past its true detail (the field-proven blur at the
-     * last zoom): zoom 18 near the centre, less toward the edges.
-     */
-    fun deepestZoomAt(area: ClearAreaInfo, lat: Double, lon: Double): Int {
-        val widthKm = if (area.widthKm > 0) area.widthKm else area.radiusKm * 2.0
-        val dxKm = (lon - area.centerLon) * 111.32 *
-            cos(Math.toRadians(area.centerLat)).coerceAtLeast(0.2)
-        val dyKm = (lat - area.centerLat) * 111.32
-        val neededWidthKm = 2.0 * maxOf(kotlin.math.abs(dxKm), kotlin.math.abs(dyKm))
-        var deepest = MIN_ZOOM
-        for (zoom in MIN_ZOOM..area.maxZoom) {
-            if (deepWidthKm(widthKm, zoom) >= neededWidthKm) deepest = zoom
+    /** Complete older area whose wider/deeper plan is not downloaded yet. */
+    fun needsClarityUpgrade(area: ClearAreaInfo): Boolean {
+        if (!area.complete || area.east <= area.west || area.north <= area.south) {
+            return false
         }
-        return deepest
+        if (area.maxZoom < MAX_ZOOM) return true
+        val widthKm = if (area.widthKm > 0) area.widthKm else area.radiusKm * 2.0
+        return area.planVersion < PLAN_VERSION && widthKm <= 160.0
     }
 
     /** Deep zoom reaches a smaller radius so a 25 km area stays downloadable. */
@@ -262,7 +267,8 @@ internal class ClearAreaImageryManager(context: Context) {
                         west = meta.optDouble("west"), south = meta.optDouble("south"),
                         east = meta.optDouble("east"), north = meta.optDouble("north"),
                         widthKm = meta.optDouble("widthKm"),
-                        missingTiles = meta.optLong("missingTiles")
+                        missingTiles = meta.optLong("missingTiles"),
+                        planVersion = meta.optInt("planVersion", 0)
                     )
                 }.getOrNull()
             }
@@ -381,11 +387,11 @@ internal class ClearAreaImageryManager(context: Context) {
         // restarting: tiles already on the phone are kept and only
         // the missing ones are fetched again. Determined before the
         // thread starts so downloadAreaId is known immediately.
-        // A complete area downloaded before zoom 18 existed is
-        // resumable too: its tiles stay, only the missing deep
-        // centre tiles are fetched, upgrading it in place.
+        // A complete area from an older clarity plan is resumable
+        // too: its tiles stay, only the missing wider/deeper centre
+        // tiles are fetched, upgrading it in place.
         val resumableArea = list().firstOrNull { area ->
-            (!area.complete || area.maxZoom < MAX_ZOOM) && areaBounds != null &&
+            (!area.complete || needsClarityUpgrade(area)) && areaBounds != null &&
                 kotlin.math.abs(area.west - areaBounds[0]) < 1e-9 &&
                 kotlin.math.abs(area.south - areaBounds[1]) < 1e-9 &&
                 kotlin.math.abs(area.east - areaBounds[2]) < 1e-9 &&
@@ -411,7 +417,11 @@ internal class ClearAreaImageryManager(context: Context) {
                 // or the activity is recreated mid-download. Before
                 // this, meta was written only at the end and a
                 // stopped download vanished from settings entirely.
-                fun writeMeta(doneTiles: Long, doneBytes: Long, isComplete: Boolean, missingCount: Long, metaMaxZoom: Int = MAX_ZOOM) {
+                fun writeMeta(
+                    doneTiles: Long, doneBytes: Long, isComplete: Boolean,
+                    missingCount: Long, metaMaxZoom: Int = MAX_ZOOM,
+                    metaPlanVersion: Int = PLAN_VERSION
+                ) {
                     runCatching {
                         File(dir, "meta.json").writeText(
                             JSONObject()
@@ -427,6 +437,7 @@ internal class ClearAreaImageryManager(context: Context) {
                                 .put("north", areaBounds?.get(3) ?: 0.0)
                                 .put("widthKm", widthKm)
                                 .put("missingTiles", missingCount)
+                                .put("planVersion", metaPlanVersion)
                                 .put("attribution", ATTRIBUTION)
                                 .toString(),
                             Charsets.UTF_8
@@ -434,14 +445,17 @@ internal class ClearAreaImageryManager(context: Context) {
                     }
                 }
                 // Upgrading a complete older area: keep it listed
-                // complete at its old zoom until the deep tiles
-                // land, so cancelling never loses the working area.
+                // complete on its old plan until the wider/deeper
+                // tiles land, so cancelling never loses the area.
                 val upgrading = resumable?.complete == true &&
-                    resumable.maxZoom < MAX_ZOOM
+                    needsClarityUpgrade(resumable)
                 val keptMaxZoom = if (upgrading) resumable.maxZoom else MAX_ZOOM
+                val keptPlanVersion = if (upgrading) {
+                    resumable.planVersion
+                } else PLAN_VERSION
                 writeMeta(
                     resumable?.tileCount ?: 0, resumable?.bytes ?: 0,
-                    upgrading, 0, keptMaxZoom
+                    upgrading, 0, keptMaxZoom, keptPlanVersion
                 )
                 val bytes = AtomicLong(0)
                 val missing = AtomicInteger(0)
@@ -490,7 +504,7 @@ internal class ClearAreaImageryManager(context: Context) {
                             lastMetaAt.compareAndSet(lastMeta, now)
                         ) writeMeta(
                             settled.get().toLong(), bytes.get(), upgrading,
-                            missing.get().toLong(), keptMaxZoom
+                            missing.get().toLong(), keptMaxZoom, keptPlanVersion
                         )
                         onProgress(
                             settled.get().coerceAtMost(tiles.size), tiles.size,
@@ -577,11 +591,13 @@ internal class ClearAreaImageryManager(context: Context) {
                     west = areaBounds?.get(0) ?: 0.0, south = areaBounds?.get(1) ?: 0.0,
                     east = areaBounds?.get(2) ?: 0.0, north = areaBounds?.get(3) ?: 0.0,
                     widthKm = widthKm,
-                    missingTiles = missing.get().toLong()
+                    missingTiles = missing.get().toLong(),
+                    planVersion = PLAN_VERSION
                 )
                 writeMeta(
                     info.tileCount, info.bytes, complete || upgrading,
-                    info.missingTiles, if (complete) MAX_ZOOM else keptMaxZoom
+                    info.missingTiles, if (complete) MAX_ZOOM else keptMaxZoom,
+                    if (complete) PLAN_VERSION else keptPlanVersion
                 )
                 if (cancelled) {
                     throw IllegalStateException("أُلغي التنزيل؛ المنطقة الجزئية محفوظة، واضغط التنزيل من جديد لاستئناف الناقص فقط.")

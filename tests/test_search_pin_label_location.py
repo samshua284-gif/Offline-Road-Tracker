@@ -14,9 +14,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class SearchPinLabelLocation(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 45", GRADLE)
-        self.assertIn('versionName = "1.44.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.44.0")', MAIN)
+        self.assertIn("versionCode = 46", GRADLE)
+        self.assertIn('versionName = "1.45.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.45.0")', MAIN)
 
     def test_search_pin_twenty_seconds(self):
         self.assertIn("fun showSearchMarker", MAIN)
@@ -51,7 +51,7 @@ class SearchPinLabelLocation(unittest.TestCase):
     def test_imagery_native_limit_honest(self):
         # .4 packs downloaded, still blurry zoomed far past native 10m/z14:
         # cap imagery zoom, sharpen display, state the limit in settings.
-        self.assertIn('activeLayerType in setOf("satellite", "hybrid") -> 16.0', MAIN)
+        self.assertIn('layerType in setOf("satellite", "hybrid") -> 18.0', MAIN)
         self.assertIn("map.setMaxZoomPreference(", MAIN)
         self.assertIn("بدقة ١٠ أمتار", MAIN)
         self.assertIn('else 0.06)', PM)

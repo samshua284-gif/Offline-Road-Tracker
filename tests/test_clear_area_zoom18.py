@@ -1,22 +1,29 @@
-"""1.43.0: last-zoom blur. Tiles ended at zoom 17 in the centre
-15 km while display stretched to 18. Now zoom 18 in the centre
-7.5 km, display capped at true downloaded detail by position,
-whole box covered at lower zooms, old complete areas upgrade by
-fetching only the missing deep tiles."""
+"""1.45.0: zoom stopped in some areas (position cap from 1.43.0).
+Now satellite/hybrid and the clear area always reach zoom 18 with
+no position-based stopping, the deep centre is wider (zoom 17 in
+about 20 km, zoom 18 in about 10 km for boxes up to 120 km), and
+older complete areas upgrade in place fetching missing tiles only
+with a labelled missing-tile/size estimate."""
 import math, pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
 MGR = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryManager.kt").read_text(encoding="utf-8")
 GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
-def tile_count(lat, lon, side_km, max_zoom):
+def deep_width(side_km, zoom):
+    if zoom <= 12: return side_km
+    widths = {13:300,14:120,15:60,16:30}
+    if zoom in widths: return min(side_km, widths[zoom])
+    if zoom == 17:
+        return min(side_km, max(15.0, min(20.0, 2400.0 / max(side_km, 1.0))))
+    return min(side_km, max(7.5, min(10.0, 1200.0 / max(side_km, 1.0))))
+
+def tile_count(lat, lon, side_km):
     lat_d = side_km / 2 / 111.32
     lon_d = side_km / 2 / (111.32 * max(math.cos(math.radians(lat)), 0.2))
-    widths = {13:300,14:120,15:60,16:30,17:15,18:7.5}
     total = 0
-    for zoom in range(10, max_zoom + 1):
-        max_w = side_km if zoom <= 12 else min(side_km, widths[zoom])
-        frac = max_w / side_km
+    for zoom in range(10, 19):
+        frac = deep_width(side_km, zoom) / side_km
         hl, ht = lon_d * frac, lat_d * frac
         n = 2 ** zoom
         def tx(lo): return min(max(math.floor((lo + 180) / 360 * n), 0), n - 1)
@@ -28,38 +35,44 @@ def tile_count(lat, lon, side_km, max_zoom):
 
 class Zoom18Test(unittest.TestCase):
     def test_measured_61km_impact(self):
-        # Generic Oman latitude, Hilal's typical 61 km box.
-        before = tile_count(23.0, 58.0, 61.0, 17)
-        after = tile_count(23.0, 58.0, 61.0, 18)
-        self.assertEqual(before, 9926)
-        self.assertEqual(after, 12842)
-        self.assertEqual(after - before, 2916)
+        # Generic Oman latitude, Hilal's typical 61 km box:
+        # plan 1 was 12,842 tiles; wider plan 2 is 17,324.
+        self.assertEqual(tile_count(23.0, 58.0, 61.0), 17324)
+        self.assertEqual(17324 - 12842, 4482)
         # 500 km box still under the 25,000 tile cap.
-        self.assertLessEqual(tile_count(23.0, 58.0, 500.0, 18), 25000)
+        self.assertLessEqual(tile_count(23.0, 58.0, 500.0), 25000)
+        self.assertEqual(deep_width(61.0, 17), 20.0)
+        self.assertEqual(deep_width(61.0, 18), 10.0)
+        self.assertEqual(deep_width(500.0, 17), 15.0)
+        self.assertEqual(deep_width(500.0, 18), 7.5)
 
-    def test_deep_centre_whole_box_lower(self):
+    def test_wider_deep_centre(self):
         self.assertIn("const val MAX_ZOOM = 18", MGR)
-        self.assertIn("zoom <= 12 -> widthKm", MGR)
-        self.assertIn("else -> minOf(widthKm, 7.5)", MGR)
+        self.assertIn("const val PLAN_VERSION = 2", MGR)
+        self.assertIn("2400.0 / widthKm", MGR)
+        self.assertIn("1200.0 / widthKm", MGR)
         self.assertIn("fun deepWidthKm", MGR)
-        self.assertIn("fun deepestZoomAt", MGR)
 
-    def test_display_capped_at_true_detail(self):
-        self.assertIn("deepestZoomAt(", MAIN)
-        self.assertIn("lastAppliedMaxZoom", MAIN)
-        self.assertNotIn("map.setMaxZoomPreference(18.0)", MAIN)
-        self.assertIn("standaloneClearArea.maxZoom.toDouble()", MAIN)
+    def test_zoom_never_stops_by_position(self):
+        self.assertNotIn("deepestZoomAt", MAIN)
+        self.assertNotIn("deepestZoomAt", MGR)
+        self.assertIn('layerType in setOf("satellite", "hybrid") -> 18.0', MAIN)
+        self.assertIn("map.setMaxZoomPreference(18.0)", MAIN)
+        self.assertNotIn('setOf("satellite", "hybrid") -> 16.0', MAIN)
 
-    def test_upgrade_old_complete_area(self):
-        self.assertIn("area.maxZoom < MAX_ZOOM", MGR)
-        self.assertIn("val upgrading", MGR)
-        self.assertIn("ترقية الوضوح إلى 18", MAIN)
+    def test_upgrade_old_complete_area_missing_only(self):
+        self.assertIn("fun needsClarityUpgrade", MGR)
+        self.assertIn("needsClarityUpgrade(area)", MGR)
+        self.assertIn("planVersion", MGR)
+        self.assertIn("توسيع الوضوح إلى 18", MAIN)
+        self.assertIn("بلاطة ناقصة", MAIN)
+        self.assertIn("تقدير فقط؛ يُنزَّل الناقص فقط", MAIN)
         self.assertIn("تكبير 18 في وسط المربع", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 45", GRADLE)
-        self.assertIn('versionName = "1.44.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.44.0")', MAIN)
+        self.assertIn("versionCode = 46", GRADLE)
+        self.assertIn('versionName = "1.45.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.45.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

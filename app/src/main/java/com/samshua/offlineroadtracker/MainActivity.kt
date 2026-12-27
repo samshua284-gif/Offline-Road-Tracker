@@ -544,29 +544,21 @@ private fun RoadTrackerApp(
     var activeOfflineMapPackageId by remember {
         mutableStateOf(appPreferences.getString("active_offline_map_package", null))
     }
-    // Cap display zoom at the true downloaded detail where the
-    // camera is: zoom 18 near the clear-area centre, less toward
-    // its edges, 16 for the 10 m base imagery. Stretching past the
-    // deepest real tile is the blur Hilal saw at the last zoom.
+    // Zoom never stops by position (Hilal's field order): satellite
+    // and hybrid always reach zoom 18, inside or outside a clear
+    // area and at its edges too. Outside the deep centre the
+    // deepest downloaded tile enlarges; the wider plan-2 centre
+    // carries real zoom-17/18 detail over more of the box.
     LaunchedEffect(
-        cameraTick, activeClearAreaInfo, activeOfflineMapPackageId,
+        activeClearAreaInfo, activeOfflineMapPackageId,
         installedMapPackages, mapInstance
     ) {
         val map = mapInstance ?: return@LaunchedEffect
         val layerType = installedMapPackages
             .firstOrNull { it.packageId == activeOfflineMapPackageId }?.layerType
-        val area = activeClearAreaInfo
         val cap = when {
-            area != null && (layerType in setOf("satellite", "hybrid") ||
-                activeOfflineMapPackageId == null) -> {
-                val target = map.cameraPosition.target
-                if (target != null) {
-                    clearAreaManager.deepestZoomAt(
-                        area, target.latitude, target.longitude
-                    ).toDouble()
-                } else area.maxZoom.toDouble()
-            }
-            layerType in setOf("satellite", "hybrid") -> 16.0
+            layerType in setOf("satellite", "hybrid") -> 18.0
+            activeOfflineMapPackageId == null && activeClearAreaInfo != null -> 18.0
             else -> 20.0
         }
         if (lastAppliedMaxZoom != cap) {
@@ -953,24 +945,17 @@ private fun RoadTrackerApp(
                 return@LaunchedEffect
             }
             mapPackageStatus = "جارٍ تحميل طبقة الخرائط المحلية..."
-            // Imagery native limit (field-proven blur): the satellite
-            // pack is Sentinel-2 at 10 m to zoom 14. Zooming far past
-            // that only stretches the same pixels, so satellite and
-            // hybrid stop at zoom 16 instead of smearing to zoom 20.
+            // Satellite and hybrid always reach zoom 18 (Hilal's
+            // field order); zoom never stops by position, with or
+            // without a clear area. The base 10 m imagery enlarges
+            // past its native detail outside the clear centre.
             val activeLayerType = installedMapPackages
                 .firstOrNull { it.packageId == selectedPackageId }?.layerType
             map.setMaxZoomPreference(
-                when {
-                    // A downloaded clear area carries real detail to
-                    // its own maxZoom (18 near the centre); the
-                    // camera effect refines this by position.
-                    activeClearAreaId != null &&
-                        activeLayerType in setOf("satellite", "hybrid") ->
-                        (activeClearAreaInfo?.maxZoom ?: 17).toDouble()
-                    activeLayerType in setOf("satellite", "hybrid") -> 16.0
-                    else -> 20.0
-                }
+                if (activeLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
             )
+            lastAppliedMaxZoom =
+                if (activeLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
             map.setStyle(Style.Builder().fromJson(offlineStyleJson)) { style ->
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
@@ -1003,7 +988,8 @@ private fun RoadTrackerApp(
                         .put(clearAreaManager.layerJson(1.0))
                 )
                 .toString()
-            map.setMaxZoomPreference(standaloneClearArea.maxZoom.toDouble())
+            map.setMaxZoomPreference(18.0)
+            lastAppliedMaxZoom = 18.0
             map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapPackageStatus = "المنطقة الواضحة مفعّلة دون إنترنت • " +
@@ -1607,7 +1593,8 @@ private fun RoadTrackerApp(
                                     Text(
                                         "تنبيه: منطقة كبيرة. التنزيل قد يطول ويستهلك مساحة ورصيدًا" +
                                             " كبيرين. أعمق تفاصيل (تكبير 18) في وسط المربع " +
-                                            "نحو 7.5 كم، والأطراف بتفاصيل أقل، والمربع كله مغطى.",
+                                            "نحو 10 كم وتكبير 17 في نحو 20 كم للمربعات حتى 120 كم، " +
+                                            "والأطراف بتفاصيل أقل لكن التكبير يصل إلى 18 في كل مكان، والمربع كله مغطى.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error
                                     )
@@ -2714,7 +2701,7 @@ private fun RoadTrackerApp(
                 Text("مناطق واضحة", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
-                    "حدّد مربعًا حتى 500 كم ونزّله بصور واضحة حتى تكبير 18 في وسط المربع (نحو 7.5 كم) وتفاصيل أقل عند الأطراف والمربع كله مغطى؛ يظهر عدد البلاطات والحجم التقديري قبل التنزيل، وتُحفظ المنطقة على هاتفك دون إنترنت.",
+                    "حدّد مربعًا حتى 500 كم ونزّله بصور واضحة حتى تكبير 18 في وسط المربع (نحو 10 كم، وتكبير 17 في نحو 20 كم للمربعات حتى 120 كم) وتفاصيل أقل عند الأطراف لكن التكبير يصل إلى 18 في كل مكان والمربع كله مغطى؛ يظهر عدد البلاطات والحجم التقديري قبل التنزيل، وتُحفظ المنطقة على هاتفك دون إنترنت.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -2813,19 +2800,40 @@ private fun RoadTrackerApp(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
                             ) {
-                                // Upgrade a complete area downloaded
-                                // before zoom 18: existing tiles stay,
-                                // only missing deep centre tiles fetch.
-                                if (area.complete &&
-                                    area.maxZoom < ClearAreaImageryManager.MAX_ZOOM &&
-                                    area.east > area.west && area.north > area.south &&
+                                // Upgrade a complete older-plan area:
+                                // existing tiles stay, only the
+                                // missing wider/deeper tiles fetch.
+                                // Show the missing-tile count and a
+                                // labelled size estimate first.
+                                if (clearAreaManager.needsClarityUpgrade(area) &&
                                     !clearAreaRunning
                                 ) {
+                                    val plannedUpgradeTiles =
+                                        clearAreaManager.plannedTileCountBounds(
+                                            area.west, area.south, area.east, area.north
+                                        )
+                                    val missingUpgradeTiles =
+                                        (plannedUpgradeTiles - area.tileCount)
+                                            .coerceAtLeast(0L)
+                                    val upgradeEstimate =
+                                        clearAreaManager.estimatedPackageBytes(
+                                            missingUpgradeTiles.toInt()
+                                        )
+                                    Text(
+                                        "ترقية أوسع متاحة: نحو $missingUpgradeTiles بلاطة ناقصة • " +
+                                            "حجم تقديري " + String.format(
+                                                java.util.Locale.US, "%.1f–%.1f MB",
+                                                upgradeEstimate.first / (1024.0 * 1024.0),
+                                                upgradeEstimate.last / (1024.0 * 1024.0)
+                                            ) + " (تقدير فقط؛ يُنزَّل الناقص فقط)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     TextButton(onClick = {
                                         clearAreaRunning = true
                                         clearAreaProgress = 0f
                                         clearAreaStatus =
-                                            "جارٍ ترقية الوضوح إلى تكبير 18؛ " +
+                                            "جارٍ توسيع الوضوح إلى تكبير 18؛ " +
                                                 "تُستأنف البلاطات الموجودة ويُنزَّل الناقص فقط..."
                                         clearAreaManager.downloadBounds(
                                             west = area.west, south = area.south,
@@ -2855,7 +2863,7 @@ private fun RoadTrackerApp(
                                                         "active_clear_area_id", upgraded.id
                                                     ).apply()
                                                     clearAreaStatus =
-                                                        "اكتملت ترقية الوضوح إلى تكبير 18 • " +
+                                                        "اكتمل توسيع الوضوح إلى تكبير 18 • " +
                                                             "${upgraded.tileCount} بلاطة • " +
                                                             "${upgraded.bytes / (1024 * 1024)} MB • دون إنترنت الآن"
                                                 }
@@ -2867,11 +2875,11 @@ private fun RoadTrackerApp(
                                                     clearAreaRunning = false
                                                     clearAreas = clearAreaManager.list()
                                                     clearAreaStatus =
-                                                        "تعذر إكمال ترقية الوضوح: $message"
+                                                        "تعذر إكمال توسيع الوضوح: $message"
                                                 }
                                             }
                                         )
-                                    }) { Text("ترقية الوضوح إلى 18") }
+                                    }) { Text("توسيع الوضوح إلى 18") }
                                 }
                                 if (area.complete && activeClearAreaId != area.id) {
                                     TextButton(onClick = {
@@ -3225,7 +3233,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.44.0")
+                        Text("الإصدار 1.45.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
