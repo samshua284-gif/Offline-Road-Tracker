@@ -30,6 +30,7 @@ class ClearAreaDownloadService : Service() {
     private var retryAttempt = 0
     private var retryRunnable: Runnable? = null
     private var active = false
+    @Volatile private var terminal = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -46,8 +47,7 @@ class ClearAreaDownloadService : Service() {
                 clearPending(this)
                 ClearAreaImageryManager(this).cancelDownload()
                 if (!ClearAreaImageryManager.downloadRunning) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    finishAndClearNotification()
                 }
                 return START_NOT_STICKY
             }
@@ -58,7 +58,7 @@ class ClearAreaDownloadService : Service() {
                 val north = intent.getDoubleExtra(EXTRA_NORTH, Double.NaN)
                 val zoom = intent.getDoubleExtra(EXTRA_ZOOM, Double.NaN)
                 if (listOf(west, south, east, north).any { it.isNaN() }) {
-                    stopSelf()
+                    finishAndClearNotification()
                     return START_NOT_STICKY
                 }
                 savePending(this, west, south, east, north, zoom)
@@ -70,7 +70,7 @@ class ClearAreaDownloadService : Service() {
                 // persisted square, missing tiles only.
                 val pending = loadPending(this)
                 if (pending == null) {
-                    stopSelf()
+                    finishAndClearNotification()
                     return START_NOT_STICKY
                 }
                 startDownload(
@@ -84,6 +84,7 @@ class ClearAreaDownloadService : Service() {
     private fun startDownload(
         west: Double, south: Double, east: Double, north: Double, zoom: Double
     ) {
+        terminal = false
         startForegroundCompat(buildNotification("جارٍ تنزيل المنطقة الواضحة...", 0, true))
         if (active || ClearAreaImageryManager.downloadRunning) return
         active = true
@@ -104,22 +105,17 @@ class ClearAreaDownloadService : Service() {
             onDone = { area ->
                 active = false
                 clearPending(this)
-                notify(
-                    buildNotification(
-                        "اكتمل المربع الواضح • ${area.tileCount} بلاطة • دون إنترنت الآن",
-                        100, false
-                    )
-                )
-                stopForeground(STOP_FOREGROUND_DETACH)
-                stopSelf()
+                ClearAreaImageryManager.downloadStatus =
+                    "اكتمل المربع الواضح • ${area.tileCount} بلاطة • دون إنترنت الآن"
+                finishAndClearNotification()
             },
             onError = { message ->
                 active = false
                 if (ClearAreaImageryManager.downloadCancelled) {
                     clearPending(this)
-                    notify(buildNotification("أُلغي التنزيل؛ الجزء المنزّل محفوظ للاستئناف", 0, false))
-                    stopForeground(STOP_FOREGROUND_DETACH)
-                    stopSelf()
+                    ClearAreaImageryManager.downloadStatus =
+                        "أُلغي التنزيل؛ الجزء المنزّل محفوظ للاستئناف"
+                    finishAndClearNotification()
                 } else {
                     // Auto-resume: partial tiles stay, only the
                     // missing ones fetch on the next attempt, with
@@ -162,8 +158,24 @@ class ClearAreaDownloadService : Service() {
     }
 
     private fun notify(notification: Notification) {
+        if (terminal) return
         getSystemService(NotificationManager::class.java)
             .notify(NOTIFICATION_ID, notification)
+    }
+
+    /**
+     * Terminal state (completed, cancelled or nothing to resume):
+     * the foreground service stops and its notification is removed
+     * at once, never detached to linger with a download spinner
+     * after the download has finished.
+     */
+    private fun finishAndClearNotification() {
+        terminal = true
+        retryRunnable?.let { handler.removeCallbacks(it) }
+        retryRunnable = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        stopSelf()
     }
 
     private fun createChannel() {
@@ -241,7 +253,15 @@ class ClearAreaDownloadService : Service() {
 
         /** Resume a persisted download when the app reopens. */
         fun resumeIfPending(context: Context): Boolean {
-            if (loadPending(context) == null) return false
+            if (loadPending(context) == null) {
+                // No download pending: clear any notification left
+                // over from a finished download.
+                if (!ClearAreaImageryManager.downloadRunning) {
+                    context.getSystemService(NotificationManager::class.java)
+                        ?.cancel(NOTIFICATION_ID)
+                }
+                return false
+            }
             if (ClearAreaImageryManager.downloadRunning) return true
             ContextCompat.startForegroundService(
                 context, Intent(context, ClearAreaDownloadService::class.java)

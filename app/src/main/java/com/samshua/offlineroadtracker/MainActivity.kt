@@ -681,6 +681,8 @@ private fun RoadTrackerApp(
             }
         when (latestPackageWork?.state) {
             WorkInfo.State.SUCCEEDED -> {
+                // Download finished: no notification may linger.
+                OfflineAssetDownloadWorker.clearNotification(context)
                 if (!latestPackageWork.outputData
                         .getString(OfflineAssetDownloadWorker.KEY_RESULT_PACKAGE_ID).isNullOrBlank()) {
                     installedMapPackages = withContext(Dispatchers.IO) {
@@ -723,11 +725,14 @@ private fun RoadTrackerApp(
                     } else "اكتمل التنزيل والتحقق والتثبيت تلقائياً • $layer • $region"
                 }
             }
-            WorkInfo.State.FAILED -> {
+            WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> {
+                OfflineAssetDownloadWorker.clearNotification(context)
                 val reason = latestPackageWork.outputData
                     .getString(OfflineAssetDownloadWorker.KEY_RESULT_ERROR)
                     ?.takeIf { it.isNotBlank() } ?: "تعذر إكمال التنزيل أو التحقق من الحزمة"
-                mapPackageStatus = "فشل تنزيل أو تثبيت الحزمة: $reason"
+                mapPackageStatus = if (latestPackageWork.state == WorkInfo.State.CANCELLED) {
+                    "أُلغي التنزيل؛ الجزء المنزّل محفوظ للاستئناف"
+                } else "فشل تنزيل أو تثبيت الحزمة: $reason"
             }
             WorkInfo.State.RUNNING, WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> {
                 val layer = latestPackageWork.tags
@@ -3481,7 +3486,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.58.0")
+                        Text("الإصدار 1.59.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

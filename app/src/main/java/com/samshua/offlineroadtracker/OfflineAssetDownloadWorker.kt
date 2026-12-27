@@ -33,6 +33,14 @@ class OfflineAssetDownloadWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
+    @Volatile private var finished = false
+
+    override fun onStopped() {
+        finished = true
+        clearNotification(applicationContext)
+        super.onStopped()
+    }
+
     override suspend fun doWork(): Result {
         val sourceUrl = inputData.getString(KEY_SOURCE_URL) ?: return Result.failure()
         val relativePath = inputData.getString(KEY_RELATIVE_PATH) ?: return Result.failure()
@@ -105,7 +113,7 @@ class OfflineAssetDownloadWorker(
                         }
                         speedSampleTimeMs = now
                         speedSampleBytes = downloadedBytes
-                        runCatching {
+                        if (!finished) runCatching {
                             setForegroundAsync(
                                 foregroundInfo(downloadedBytes, totalBytes, STAGE_DOWNLOADING)
                             )
@@ -184,6 +192,13 @@ class OfflineAssetDownloadWorker(
             failure(error, workStartedAt)
         } catch (error: Exception) {
             if (runAttemptCount < MAX_RETRIES) Result.retry() else failure(error, workStartedAt)
+        } finally {
+            // Completed, cancelled, retrying or finally failed: the
+            // foreground notification must not linger with a spinner
+            // after this attempt ends. A retry re-posts it when the
+            // next attempt actually runs.
+            finished = true
+            clearNotification(applicationContext)
         }
     }
 
@@ -278,6 +293,14 @@ class OfflineAssetDownloadWorker(
         const val KEY_UNIQUE_NAME = "unique_name"
         private const val CHANNEL_ID = "map-pack-download"
         private const val NOTIFICATION_ID = 4202
+
+        /** Removes the pack-download foreground notification. */
+        fun clearNotification(context: Context) {
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.cancel(NOTIFICATION_ID)
+            }
+        }
 
         const val TAG_OFFLINE_ASSET_DOWNLOAD = "offline-asset-download"
         const val TAG_LAYER_PREFIX = "offline-layer-"
