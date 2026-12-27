@@ -329,6 +329,10 @@ private fun RoadTrackerApp(
     var clearAreaProgress by remember { mutableFloatStateOf(0f) }
     var clearAreaRunning by remember { mutableStateOf(false) }
     var showAreaSelection by remember { mutableStateOf(false) }
+    // Centre of the square being downloaded, so «الذهاب إلى الخريطة»
+    // in settings reopens the same square and its progress.
+    var clearAreaDownloadCenterLat by remember { mutableStateOf<Double?>(null) }
+    var clearAreaDownloadCenterLon by remember { mutableStateOf<Double?>(null) }
     // Hilal's notice: pressing the visible-area download before the
     // complete Oman pack is installed shows this for 3 seconds only.
     var showCompletePackNotice by remember { mutableStateOf(false) }
@@ -1443,7 +1447,7 @@ private fun RoadTrackerApp(
                                 if (plannedTiles > 3000) {
                                     Text(
                                         "تنبيه: منطقة كبيرة. التنزيل قد يطول ويستهلك مساحة ورصيدًا" +
-                                            " كبيرين، والتفاصيل العميقة تتركز قرب وسط المربع كالحارس.",
+                                            " كبيرين، والتفاصيل العميقة تتركز قرب وسط المربع.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error
                                     )
@@ -1484,6 +1488,8 @@ private fun RoadTrackerApp(
                                                 } else if (areaBounds != null) {
                                                     selectionConfirmLarge = false
                                                     clearAreaRunning = true
+                                                    clearAreaDownloadCenterLat = center?.latitude
+                                                    clearAreaDownloadCenterLon = center?.longitude
                                                     clearAreaProgress = 0f
                                                     clearAreaStatus =
                                                         "جارٍ تنزيل المربع المحدد: $plannedTiles بلاطة..."
@@ -2507,28 +2513,60 @@ private fun RoadTrackerApp(
                     style = MaterialTheme.typography.bodySmall
                 )
                 Divider(Modifier.padding(vertical = 8.dp))
-                Text("مناطق واضحة كالحارس", style = MaterialTheme.typography.titleMedium,
+                Text("مناطق واضحة", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
                     "حدّد مربعًا حتى 500 كم ونزّله بصور واضحة حتى تكبير 17؛ يظهر عدد البلاطات والحجم قبل التنزيل، وتُحفظ المنطقة على هاتفك دون إنترنت.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
-                Button(
+                Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    enabled = mapInstance != null && !clearAreaRunning,
-                    onClick = {
-                        // No selection box until the complete Oman pack is
-                        // installed; show the notice for 3 seconds instead.
-                        if (installedOmanLayers < 4) {
-                            completePackNoticeTick++
-                        } else {
-                            showSettings = false
-                            selectionConfirmLarge = false
-                            showAreaSelection = true
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        enabled = mapInstance != null && !clearAreaRunning,
+                        onClick = {
+                            // No selection box until the complete Oman pack is
+                            // installed; show the notice for 3 seconds instead.
+                            if (installedOmanLayers < 4) {
+                                completePackNoticeTick++
+                            } else {
+                                showSettings = false
+                                selectionConfirmLarge = false
+                                showAreaSelection = true
+                            }
                         }
-                    }
-                ) { Text("تحديد مربع على الخريطة وتنزيله") }
+                    ) { Text("تحديد مربع على الخريطة وتنزيله") }
+                    // Beside it: go to the map with the same square, panel
+                    // and download progress. Closing the selection never
+                    // cancels the download, and reopening it here does not
+                    // interrupt it either.
+                    OutlinedButton(
+                        modifier = Modifier.weight(1f),
+                        enabled = mapInstance != null,
+                        onClick = {
+                            if (installedOmanLayers < 4 && !clearAreaRunning) {
+                                completePackNoticeTick++
+                            } else {
+                                val downloadLat = clearAreaDownloadCenterLat
+                                val downloadLon = clearAreaDownloadCenterLon
+                                if (clearAreaRunning && downloadLat != null &&
+                                    downloadLon != null
+                                ) {
+                                    mapInstance?.moveCamera(
+                                        org.maplibre.android.camera.CameraUpdateFactory
+                                            .newLatLng(LatLng(downloadLat, downloadLon))
+                                    )
+                                }
+                                showSettings = false
+                                showAreaSelection = true
+                            }
+                        }
+                    ) { Text("الذهاب إلى الخريطة") }
+                }
                 if (showCompletePackNotice) {
                     Card(
                         modifier = Modifier.fillMaxWidth()
@@ -2896,7 +2934,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.38.0")
+                        Text("الإصدار 1.39.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

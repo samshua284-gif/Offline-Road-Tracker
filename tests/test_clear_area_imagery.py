@@ -44,7 +44,7 @@ class ClearAreaTest(unittest.TestCase):
         self.assertNotIn("clear-areas", (ROOT/"scripts/build_oman_satellite_package.py").read_text(encoding="utf-8"))
 
     def test_settings_and_layers(self):
-        self.assertIn("مناطق واضحة كالحارس", MAIN)
+        self.assertIn("مناطق واضحة", MAIN)
         self.assertIn("تحديد مربع على الخريطة وتنزيله", MAIN)
         self.assertIn("مربع التحديد", MAIN)
         self.assertIn("valueRange = 5f..500f", MAIN)
@@ -85,13 +85,13 @@ class ClearAreaTest(unittest.TestCase):
         self.assertIn("delay(3000)", MAIN)
         self.assertIn("showCompletePackNotice = false", MAIN)
         # Single selection-box entry point, notice after its button.
-        self.assertEqual(MAIN.count("completePackNoticeTick++"), 1)
+        self.assertEqual(MAIN.count("completePackNoticeTick++"), 2)
         self.assertGreater(MAIN.index("نزّل الحزمة كاملة أولًا"),
                            MAIN.index('Text("تحديد مربع على الخريطة وتنزيله")'))
 
     def test_version(self):
-        self.assertIn("versionCode = 39", GRADLE)
-        self.assertIn('versionName = "1.38.0"', GRADLE)
+        self.assertIn("versionCode = 40", GRADLE)
+        self.assertIn('versionName = "1.39.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,7 @@ class CompletePackProgressPositionTest(unittest.TestCase):
     def test_counter_directly_above_complete_pack_button(self):
         progress = MAIN.index("val visibleDownloadWorkInfos")
         button = MAIN.index('"تنزيل عُمان كاملة • الطبقات الأربع')
-        clear = MAIN.index('"مناطق واضحة كالحارس"')
+        clear = MAIN.index('"مناطق واضحة"')
         self.assertLess(clear, progress)
         self.assertLess(progress, button)
         # Nothing but the button opening between counter block end and label.
@@ -26,8 +26,8 @@ class CompletePackProgressPositionTest(unittest.TestCase):
 
     def test_version_bumped(self):
         gradle = (ROOT / "app/build.gradle.kts").read_text()
-        self.assertIn('versionName = "1.38.0"', gradle)
-        self.assertIn("versionCode = 39", gradle)
+        self.assertIn('versionName = "1.39.0"', gradle)
+        self.assertIn("versionCode = 40", gradle)
 
 if __name__ == "__main__":
     unittest.main()
