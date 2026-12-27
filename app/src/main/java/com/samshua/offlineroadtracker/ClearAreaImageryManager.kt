@@ -347,15 +347,36 @@ internal class ClearAreaImageryManager(context: Context) {
         return dir.deleteRecursively()
     }
 
-    /** Raster source for the downloaded tiles, bounded to the area. */
-    fun sourceJson(area: ClearAreaInfo): JSONObject {
+    /**
+     * Raster source for one zoom band of the downloaded tiles.
+     * Deep tiles cover only the centre (gradient plan), so a single
+     * source declaring maxzoom 18 made MapLibre request missing
+     * zoom-18 tiles outside the centre and fall back to blocky
+     * parent squares at deep zoom (Hilal). Each band instead
+     * declares its true maxzoom and its true covered bounds, so
+     * outside the deep centre the deepest real tile overzooms
+     * smoothly with linear interpolation. Medium-distance
+     * appearance is unchanged.
+     */
+    fun sourceJson(area: ClearAreaInfo, bandZoom: Int = area.maxZoom): JSONObject {
         val areaDir = File(root, area.id)
         val feathered = File(areaDir, "feathered")
         val dir = if (File(feathered, ".ready-$FEATHER_VERSION").isFile) feathered else areaDir
         val raw = if (area.east > area.west && area.north > area.south) {
             doubleArrayOf(area.west, area.south, area.east, area.north)
         } else bounds(area.centerLat, area.centerLon, area.radiusKm)
-        val b = raw
+        val widthKm = if (area.widthKm > 0) area.widthKm else area.radiusKm * 2.0
+        val fraction = if (widthKm > 0) {
+            (deepWidthKm(widthKm, bandZoom) / widthKm).coerceIn(0.0, 1.0)
+        } else 1.0
+        val centerLon = (raw[0] + raw[2]) / 2.0
+        val centerLat = (raw[1] + raw[3]) / 2.0
+        val halfLon = (raw[2] - raw[0]) / 2.0 * fraction
+        val halfLat = (raw[3] - raw[1]) / 2.0 * fraction
+        val b = doubleArrayOf(
+            centerLon - halfLon, centerLat - halfLat,
+            centerLon + halfLon, centerLat + halfLat
+        )
         return JSONObject()
             .put("type", "raster")
             .put(
@@ -366,22 +387,32 @@ internal class ClearAreaImageryManager(context: Context) {
             )
             .put("tileSize", 256)
             .put("minzoom", area.minZoom)
-            .put("maxzoom", area.maxZoom)
+            .put("maxzoom", bandZoom)
             .put("bounds", JSONArray(b.toList()))
             .put("attribution", ATTRIBUTION)
     }
 
+    /** Zoom bands drawn low-to-high; deeper bands sit on top. */
+    private fun bandZooms(area: ClearAreaInfo): List<Int> =
+        (12..area.maxZoom.coerceAtLeast(12)).toList()
+
     /**
-     * One clear-area raster per downloaded area. Its boundary
-     * tiles carry a real alpha gradient (see ensureFeatheredAsync),
-     * so no rectangle edge can appear at any zoom; the core is
-     * full clarity and labels inserted after it stay above.
-     * Colour is graded darker/less saturated than the base:
-     * measured on Hilal's screenshot the clear imagery read about
-     * 8% lighter and redder than the surrounding base desert.
+     * Clear-area rasters per downloaded area, one per zoom band.
+     * Boundary tiles carry a real alpha gradient (see
+     * ensureFeatheredAsync), so no rectangle edge can appear at
+     * any zoom; the core is full clarity and labels inserted
+     * after it stay above. Colour is graded darker/less saturated
+     * than the base: measured on Hilal's screenshot the clear
+     * imagery read about 8% lighter and redder than the
+     * surrounding base desert.
      */
-    fun sourcesJson(area: ClearAreaInfo): JSONObject =
-        JSONObject().put(featherSourceId(area.id, 0), sourceJson(area))
+    fun sourcesJson(area: ClearAreaInfo): JSONObject {
+        val sources = JSONObject()
+        bandZooms(area).forEach { band ->
+            sources.put(featherSourceId(area.id, band), sourceJson(area, band))
+        }
+        return sources
+    }
 
     /** Sources for every downloaded area at once. */
     fun sourcesJson(areas: List<ClearAreaInfo>): JSONObject {
@@ -396,14 +427,15 @@ internal class ClearAreaImageryManager(context: Context) {
     }
 
     fun layersJson(layerType: String?, area: ClearAreaInfo): List<JSONObject> =
-        listOf(
+        bandZooms(area).map { band ->
             layerJson(
                 opacity = if (layerType == "hybrid") 0.97 else 1.0,
                 layerType = layerType,
-                id = featherLayerId(area.id, 0),
-                source = featherSourceId(area.id, 0)
+                id = featherLayerId(area.id, band),
+                source = featherSourceId(area.id, band),
+                bandZoom = band
             )
-        )
+        }
 
     /** Clear layers for every downloaded area at once. */
     fun layersJson(
@@ -414,28 +446,46 @@ internal class ClearAreaImageryManager(context: Context) {
         opacity: Double,
         layerType: String? = "satellite",
         id: String = "clear-area-imagery",
-        source: String = "clear-area-imagery"
-    ): JSONObject = JSONObject()
-        .put("id", id)
-        .put("type", "raster")
-        .put("source", source)
-        .put(
-            "paint", JSONObject()
-                .put("raster-opacity", opacity)
-                .put("raster-resampling", "linear")
-                .put("raster-fade-duration", 0)
-                .put("raster-contrast", 0.02)
-                .put(
-                    "raster-saturation",
-                    if (layerType == "hybrid") -0.18 else -0.14
-                )
-                .put("raster-brightness-min", 0.0)
-                .put(
-                    "raster-brightness-max",
-                    if (layerType == "hybrid") 0.72 else 0.74
-                )
-                .put("raster-hue-rotate", -4.0)
-        )
+        source: String = "clear-area-imagery",
+        bandZoom: Int = MAX_ZOOM
+    ): JSONObject {
+        // Medium distance keeps the exact proven grade. Only when
+        // a band is overzoomed deep past its real tiles do
+        // contrast/saturation taper, so interpolation stays smooth
+        // instead of blurry squares; real zoom-18 tiles keep full
+        // detail and contrast in the centre.
+        val taperStart = maxOf(bandZoom, 15).toDouble()
+        val contrast: Any = if (bandZoom >= MAX_ZOOM) 0.02 else
+            JSONArray().put("interpolate")
+                .put(JSONArray().put("linear"))
+                .put(JSONArray().put("zoom"))
+                .put(taperStart).put(0.02).put(18.0).put(-0.20)
+        val baseSaturation = if (layerType == "hybrid") -0.18 else -0.14
+        val saturation: Any = if (bandZoom >= MAX_ZOOM) baseSaturation else
+            JSONArray().put("interpolate")
+                .put(JSONArray().put("linear"))
+                .put(JSONArray().put("zoom"))
+                .put(taperStart).put(baseSaturation).put(18.0).put(-0.30)
+        return JSONObject()
+            .put("id", id)
+            .put("type", "raster")
+            .put("source", source)
+            .put("minzoom", if (bandZoom <= 12) 0.0 else (bandZoom - 1).toDouble())
+            .put(
+                "paint", JSONObject()
+                    .put("raster-opacity", opacity)
+                    .put("raster-resampling", "linear")
+                    .put("raster-fade-duration", 300)
+                    .put("raster-contrast", contrast)
+                    .put("raster-saturation", saturation)
+                    .put("raster-brightness-min", 0.0)
+                    .put(
+                        "raster-brightness-max",
+                        if (layerType == "hybrid") 0.72 else 0.74
+                    )
+                    .put("raster-hue-rotate", -4.0)
+            )
+    }
 
     /**
      * Build the alpha-feathered tile tree for existing and new

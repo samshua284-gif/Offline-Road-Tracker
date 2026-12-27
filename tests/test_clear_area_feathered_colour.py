@@ -1,4 +1,4 @@
-"""1.57.0: true alpha feather, measured colour match (Hilal)."""
+"""1.58.0: true alpha feather, measured colour match (Hilal)."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryManager.kt").read_text(encoding="utf-8")
@@ -6,8 +6,8 @@ MAIN=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").r
 GRADLE=(ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 class FeatheredColourTest(unittest.TestCase):
     def test_measured_colour_match(self):
-        self.assertIn('"raster-contrast", 0.02',MGR)
-        self.assertIn('-0.18 else -0.14',MGR)
+        self.assertIn('if (bandZoom >= MAX_ZOOM) 0.02',MGR)
+        self.assertIn('if (layerType == "hybrid") -0.18 else -0.14',MGR)
         self.assertIn('0.72 else 0.74',MGR)
         self.assertIn('"raster-hue-rotate", -4.0',MGR)
     def test_true_alpha_feather_wide(self):
@@ -20,6 +20,6 @@ class FeatheredColourTest(unittest.TestCase):
         self.assertIn('sourcesJson(downloadedAreas)',MAIN)
         self.assertIn('layersJson(layerType, downloadedAreas)',MAIN)
     def test_version(self):
-        self.assertIn('versionCode = 58',GRADLE);self.assertIn('versionName = "1.57.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.57.0")',MAIN)
+        self.assertIn('versionCode = 59',GRADLE);self.assertIn('versionName = "1.58.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.58.0")',MAIN)
 if __name__=="__main__": unittest.main()

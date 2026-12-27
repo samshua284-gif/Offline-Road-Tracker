@@ -694,8 +694,13 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put(JSONArray().put("zoom"))
                                     .put(4.5).put(0.0).put(6.5)
                                     .put(if (installed.layerType == "hybrid") 0.94 else 1.0))
+                                // Linear interpolation always: nearest
+                                // neighbour is what turns deep overzoom
+                                // into hard pixel squares (Hilal).
                                 .put("raster-resampling", "linear")
-                                .put("raster-fade-duration", if (installed.layerType == "terrain") 250 else 0)
+                                // Cross-fade tile levels so parent/child
+                                // swaps never flash blocky squares.
+                                .put("raster-fade-duration", 300)
                                 // Natural colour, highlights tamed: the
                                 // installed imagery itself is over-bright
                                 // (field screenshot: washed-out glaring
@@ -705,9 +710,28 @@ internal class OfflineMapPackageManager(context: Context) {
                                 // turned desert rock fiery like a volcano.
                                 // Hybrid stays slightly more muted under
                                 // its vector geometry.
-                                .put("raster-contrast", if (installed.layerType == "terrain") 0.0 else 0.06)
+                                // Medium distance keeps the exact proven
+                                // grade. Only past the native zoom 14,
+                                // where 10 m pixels would read as blurry
+                                // squares, contrast/saturation taper off
+                                // so interpolation stays smooth, never
+                                // blocky (Hilal: good at medium, squares
+                                // only at deep zoom).
+                                .put("raster-contrast", if (installed.layerType == "terrain") 0.0 else
+                                    JSONArray().put("interpolate")
+                                        .put(JSONArray().put("linear"))
+                                        .put(JSONArray().put("zoom"))
+                                        .put(14.0).put(0.06).put(18.0).put(-0.22))
                                 .put("raster-saturation", when (installed.layerType) {
-                                    "terrain" -> 0.0; "hybrid" -> -0.08; else -> -0.04
+                                    "terrain" -> 0.0
+                                    "hybrid" -> JSONArray().put("interpolate")
+                                        .put(JSONArray().put("linear"))
+                                        .put(JSONArray().put("zoom"))
+                                        .put(14.0).put(-0.08).put(18.0).put(-0.28)
+                                    else -> JSONArray().put("interpolate")
+                                        .put(JSONArray().put("linear"))
+                                        .put(JSONArray().put("zoom"))
+                                        .put(14.0).put(-0.04).put(18.0).put(-0.24)
                                 })
                                 .put("raster-brightness-min", 0.0)
                                 .put("raster-brightness-max", when (installed.layerType) {

@@ -499,6 +499,10 @@ private fun RoadTrackerApp(
         }
     }
     var mapBearing by remember { mutableStateOf(0.0) }
+    // Hilal: pinch-zooming must stay where he chose. Once his finger
+    // moves the map during a location search, later fixes update the
+    // blue dot only and never pull the camera back to the location.
+    var locationUserMovedMap by remember { mutableStateOf(false) }
     // Compass stays visible in the interface: needle follows map bearing.
     DisposableEffect(mapInstance) {
         val map = mapInstance
@@ -556,10 +560,6 @@ private fun RoadTrackerApp(
     var searchMarkerRemoval by remember { mutableStateOf<Runnable?>(null) }
     var locationSearchListener by remember { mutableStateOf<android.location.LocationListener?>(null) }
     var locationSearchTimeout by remember { mutableStateOf<Runnable?>(null) }
-    // Hilal: pinch-zooming must stay where he chose. Once his finger
-    // moves the map during a location search, later fixes update the
-    // blue dot only and never pull the camera back to the location.
-    var locationUserMovedMap by remember { mutableStateOf(false) }
     val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
     // Older downloaded areas carry only the generic box name:
     // backfill the nearest named place once and persist it, so the
@@ -3481,7 +3481,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.57.0")
+                        Text("الإصدار 1.58.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
