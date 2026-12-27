@@ -325,14 +325,55 @@ private fun RoadTrackerApp(
     }
     val clearAreaManager = remember(context) { ClearAreaImageryManager(context) }
     var clearAreas by remember { mutableStateOf<List<ClearAreaInfo>>(emptyList()) }
-    var clearAreaStatus by remember { mutableStateOf("لا توجد مناطق واضحة منزّلة بعد") }
-    var clearAreaProgress by remember { mutableFloatStateOf(0f) }
-    var clearAreaRunning by remember { mutableStateOf(false) }
+    var clearAreaStatus by remember {
+        mutableStateOf(
+            ClearAreaImageryManager.downloadStatus.ifBlank {
+                "لا توجد مناطق واضحة منزّلة بعد"
+            }
+        )
+    }
+    var clearAreaProgress by remember {
+        mutableFloatStateOf(ClearAreaImageryManager.downloadProgress)
+    }
+    var clearAreaRunning by remember {
+        mutableStateOf(ClearAreaImageryManager.downloadRunning)
+    }
     var showAreaSelection by remember { mutableStateOf(false) }
     // Centre of the square being downloaded, so «الذهاب إلى الخريطة»
     // in settings reopens the same square and its progress.
-    var clearAreaDownloadCenterLat by remember { mutableStateOf<Double?>(null) }
-    var clearAreaDownloadCenterLon by remember { mutableStateOf<Double?>(null) }
+    var clearAreaDownloadCenterLat by remember {
+        mutableStateOf(ClearAreaImageryManager.downloadCenterLat)
+    }
+    var clearAreaDownloadCenterLon by remember {
+        mutableStateOf(ClearAreaImageryManager.downloadCenterLon)
+    }
+    // The download lives in process-wide manager state, not in this
+    // composition: closing the selection, opening settings, returning
+    // to the map, reopening the selection and switching layers only
+    // resync the UI here. Only the explicit cancel button stops it.
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (ClearAreaImageryManager.downloadRunning) {
+                clearAreaRunning = true
+                clearAreaProgress = ClearAreaImageryManager.downloadProgress
+                if (ClearAreaImageryManager.downloadStatus.isNotBlank()) {
+                    clearAreaStatus = ClearAreaImageryManager.downloadStatus
+                }
+                clearAreaDownloadCenterLat =
+                    ClearAreaImageryManager.downloadCenterLat
+                clearAreaDownloadCenterLon =
+                    ClearAreaImageryManager.downloadCenterLon
+            } else if (clearAreaRunning) {
+                clearAreaRunning = false
+                clearAreaProgress = ClearAreaImageryManager.downloadProgress
+                if (ClearAreaImageryManager.downloadStatus.isNotBlank()) {
+                    clearAreaStatus = ClearAreaImageryManager.downloadStatus
+                }
+                clearAreas = withContext(Dispatchers.IO) { clearAreaManager.list() }
+            }
+            delay(500)
+        }
+    }
     // Hilal's notice: pressing the visible-area download before the
     // complete Oman pack is installed shows this for 3 seconds only.
     var showCompletePackNotice by remember { mutableStateOf(false) }
@@ -2935,7 +2976,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.39.0")
+                        Text("الإصدار 1.40.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

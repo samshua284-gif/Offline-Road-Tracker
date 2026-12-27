@@ -48,8 +48,8 @@ internal data class ClearAreaInfo(
 )
 
 internal class ClearAreaImageryManager(context: Context) {
-    @Volatile private var cancelled = false
-    fun cancelDownload() { cancelled = true }
+    private val cancelled: Boolean get() = downloadCancelled
+    fun cancelDownload() { downloadCancelled = true }
     private val root = File(context.applicationContext.filesDir, "clear-areas")
 
     companion object {
@@ -65,6 +65,18 @@ internal class ClearAreaImageryManager(context: Context) {
         const val PARALLEL_TILES = 16
         private const val TILE_URL =
             "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile"
+
+        // Process-wide download state: closing the selection, opening
+        // settings, returning to the map, reopening the selection or
+        // switching layers recreates composables, and an activity
+        // recreation must not lose or stop a running download. Only
+        // the explicit cancel button stops it.
+        @Volatile var downloadRunning = false
+        @Volatile var downloadProgress = 0f
+        @Volatile var downloadStatus = ""
+        @Volatile var downloadCenterLat: Double? = null
+        @Volatile var downloadCenterLon: Double? = null
+        @Volatile var downloadCancelled = false
     }
 
     /** Deep zoom reaches a smaller radius so a 25 km area stays downloadable. */
@@ -285,7 +297,16 @@ internal class ClearAreaImageryManager(context: Context) {
         onDone: (ClearAreaInfo) -> Unit,
         onError: (String) -> Unit
     ) {
-        cancelled = false
+        if (downloadRunning) {
+            onError("تنزيل منطقة واضحة جارٍ بالفعل؛ انتظر اكتماله أو ألغه أولًا.")
+            return
+        }
+        downloadCancelled = false
+        downloadRunning = true
+        downloadProgress = 0f
+        downloadCenterLat = centerLat
+        downloadCenterLon = centerLon
+        downloadStatus = "جارٍ تنزيل المربع المحدد: ${tiles.size} بلاطة..."
         Thread {
             runCatching {
                 require(tiles.size <= MAX_TILES) {
@@ -305,6 +326,35 @@ internal class ClearAreaImageryManager(context: Context) {
                 val id = resumable?.id ?: "area-$createdAt"
                 val dir = File(root, id)
                 dir.mkdirs()
+                // Write meta.json at the START and refresh it during
+                // the download, so the partial area is always saved
+                // and listed and can resume even if the process dies
+                // or the activity is recreated mid-download. Before
+                // this, meta was written only at the end and a
+                // stopped download vanished from settings entirely.
+                fun writeMeta(doneTiles: Long, doneBytes: Long, isComplete: Boolean, missingCount: Long) {
+                    runCatching {
+                        File(dir, "meta.json").writeText(
+                            JSONObject()
+                                .put("name", "منطقة واضحة • مربع ${widthKm.toInt()} كم")
+                                .put("centerLat", centerLat).put("centerLon", centerLon)
+                                .put("radiusKm", radiusKm)
+                                .put("minZoom", MIN_ZOOM).put("maxZoom", MAX_ZOOM)
+                                .put("tileCount", doneTiles).put("bytes", doneBytes)
+                                .put("createdAt", createdAt).put("complete", isComplete)
+                                .put("west", areaBounds?.get(0) ?: 0.0)
+                                .put("south", areaBounds?.get(1) ?: 0.0)
+                                .put("east", areaBounds?.get(2) ?: 0.0)
+                                .put("north", areaBounds?.get(3) ?: 0.0)
+                                .put("widthKm", widthKm)
+                                .put("missingTiles", missingCount)
+                                .put("attribution", ATTRIBUTION)
+                                .toString(),
+                            Charsets.UTF_8
+                        )
+                    }
+                }
+                writeMeta(resumable?.tileCount ?: 0, resumable?.bytes ?: 0, false, 0)
                 val bytes = AtomicLong(0)
                 val missing = AtomicInteger(0)
                 val settled = AtomicInteger(0)
@@ -313,6 +363,7 @@ internal class ClearAreaImageryManager(context: Context) {
                 System.setProperty("http.maxConnections", PARALLEL_TILES.toString())
                 val startedAt = System.currentTimeMillis()
                 val lastProgressAt = AtomicLong(0)
+                val lastMetaAt = AtomicLong(0)
                 fun reportProgress(force: Boolean = false) {
                     val now = System.currentTimeMillis()
                     val last = lastProgressAt.get()
@@ -320,13 +371,21 @@ internal class ClearAreaImageryManager(context: Context) {
                             lastProgressAt.compareAndSet(last, now))
                     ) {
                         val elapsedMs = (now - startedAt).coerceAtLeast(1)
+                        downloadProgress = (settled.get().toFloat() / tiles.size)
+                            .coerceIn(0f, 1f)
+                        downloadStatus = "تم تنزيل ${settled.get()} من ${tiles.size} بلاطة • " +
+                            "${bytes.get() / (1024 * 1024)} MB مقاسة فعليًا • " +
+                            "السرعة المقاسة ${"%.1f".format(bytes.get() * 1000 / elapsedMs / 1048576.0)} MB/s"
+                        val lastMeta = lastMetaAt.get()
+                        if (now - lastMeta >= 5_000 &&
+                            lastMetaAt.compareAndSet(lastMeta, now)
+                        ) writeMeta(settled.get().toLong(), bytes.get(), false, missing.get().toLong())
                         onProgress(
                             settled.get().coerceAtMost(tiles.size), tiles.size,
                             bytes.get(), bytes.get() * 1000 / elapsedMs
                         )
                     }
                 }
-                // Tiles already downloaded (resume) settle immediately.
                 var pending = tiles.filter { tile ->
                     val file = File(dir, "${tile.zoom}/${tile.x}/${tile.y}.jpg")
                     if (isValidJpeg(file)) {
@@ -335,9 +394,6 @@ internal class ClearAreaImageryManager(context: Context) {
                 }
                 reportProgress(force = true)
                 val gate = AdaptiveGate()
-                // Up to four passes over the failed tiles only, each
-                // slower and gentler than the last. A recoverable tile
-                // never fails the whole download on its first error.
                 for (pass in 0..3) {
                     if (pending.isEmpty() || cancelled) break
                     if (pass > 0) {
@@ -348,7 +404,7 @@ internal class ClearAreaImageryManager(context: Context) {
                     val pool = Executors.newFixedThreadPool(PARALLEL_TILES)
                     val futures = pending.map { tile ->
                         pool.submit {
-                            if (cancelled) { failed.add(tile); return@submit }
+                if (cancelled) { failed.add(tile); return@submit }
                             gate.acquire { cancelled }
                             val file = File(dir, "${tile.zoom}/${tile.x}/${tile.y}.jpg")
                             try {
@@ -379,7 +435,7 @@ internal class ClearAreaImageryManager(context: Context) {
                 }
                 val failures = AtomicInteger(if (cancelled) 0 else pending.size)
                 reportProgress(force = true)
-                val complete = failures.get() == 0
+                val complete = failures.get() == 0 && !cancelled
                 val info = ClearAreaInfo(
                     id = id,
                     name = "منطقة واضحة • مربع ${widthKm.toInt()} كم",
@@ -395,22 +451,7 @@ internal class ClearAreaImageryManager(context: Context) {
                     widthKm = widthKm,
                     missingTiles = missing.get().toLong()
                 )
-                File(dir, "meta.json").writeText(
-                    JSONObject()
-                        .put("name", info.name)
-                        .put("centerLat", centerLat).put("centerLon", centerLon)
-                        .put("radiusKm", radiusKm)
-                        .put("minZoom", MIN_ZOOM).put("maxZoom", MAX_ZOOM)
-                        .put("tileCount", info.tileCount).put("bytes", info.bytes)
-                        .put("createdAt", createdAt).put("complete", complete)
-                        .put("west", info.west).put("south", info.south)
-                        .put("east", info.east).put("north", info.north)
-                        .put("widthKm", widthKm)
-                        .put("missingTiles", info.missingTiles)
-                        .put("attribution", ATTRIBUTION)
-                        .toString(),
-                    Charsets.UTF_8
-                )
+                writeMeta(info.tileCount, info.bytes, complete, info.missingTiles)
                 if (cancelled) {
                     throw IllegalStateException("أُلغي التنزيل؛ المنطقة الجزئية محفوظة، واضغط التنزيل من جديد لاستئناف الناقص فقط.")
                 }
@@ -422,7 +463,20 @@ internal class ClearAreaImageryManager(context: Context) {
                     )
                 }
                 info
-            }.fold(onSuccess = onDone, onFailure = { onError(it.message ?: "تعذر تنزيل المنطقة الواضحة") })
+            }.fold(
+                onSuccess = { area ->
+                    downloadRunning = false
+                    downloadProgress = 1f
+                    downloadStatus = "اكتمل المربع الواضح وفُعّل • ${area.tileCount} بلاطة"
+                    onDone(area)
+                },
+                onFailure = { error ->
+                    downloadRunning = false
+                    downloadStatus = "تعذر إكمال المنطقة الواضحة: " +
+                        (error.message ?: "تعذر تنزيل المنطقة الواضحة")
+                    onError(error.message ?: "تعذر تنزيل المنطقة الواضحة")
+                }
+            )
         }.start()
     }
 
