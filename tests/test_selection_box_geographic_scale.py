@@ -58,10 +58,11 @@ class GeographicSelectionBoxTest(unittest.TestCase):
         self.assertIn("ما داخل حدوده الحمراء هو منطقة التنزيل", MAIN)
 
     def test_centre_above_panel_and_fit_on_open(self):
-        # 1.48.0: padding did not move the square on the phone;
+        # 1.49.0: padding did not move the square on the phone;
         # visible-centre projection + camera offset do it instead.
         self.assertIn("map.projection.fromScreenLocation(", MAIN)
-        self.assertIn("fitCenter.latitude - latShift", MAIN)
+        self.assertIn(".zoomTo(", MAIN)
+        self.assertIn("anchorPoint", MAIN)
         self.assertIn("selectionInitialFitDone", MAIN)
         self.assertIn("selectionFitZoom(currentZoom, boxPixels, targetPixels)", MAIN)
         # Preserved: button visible, notice, blue dot, counter position.
@@ -70,9 +71,9 @@ class GeographicSelectionBoxTest(unittest.TestCase):
         self.assertIn("delay(3000)", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 49", GRADLE)
-        self.assertIn('versionName = "1.48.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.48.0")', MAIN)
+        self.assertIn("versionCode = 50", GRADLE)
+        self.assertIn('versionName = "1.49.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.49.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

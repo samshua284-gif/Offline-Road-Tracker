@@ -22,7 +22,7 @@ class PinnedSelectionTest(unittest.TestCase):
         self.assertNotIn("setAllGesturesEnabled(false)", MAIN)
         self.assertIn("map?.uiSettings?.setAllGesturesEnabled(true)", MAIN)
         # Fit once above panel on reopen, then never refit while running.
-        self.assertIn("selectionPanelHeightPx > 0", MAIN)
+        self.assertIn("selectionAnchorPanelHeightPx > 0", MAIN)
         self.assertIn("(!clearAreaRunning && boxPixels > targetPixels)", MAIN)
 
     def test_close_note_beside_close_button(self):
@@ -32,9 +32,9 @@ class PinnedSelectionTest(unittest.TestCase):
         self.assertLess(note - close, 600)
 
     def test_version(self):
-        self.assertIn("versionCode = 49", GRADLE)
-        self.assertIn('versionName = "1.48.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.48.0")', MAIN)
+        self.assertIn("versionCode = 50", GRADLE)
+        self.assertIn('versionName = "1.49.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.49.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

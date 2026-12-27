@@ -392,7 +392,9 @@ private fun RoadTrackerApp(
     // Hilal: the selection panel hides/shows by tapping it, like the
     // trip-recording panel, so the square is never behind the panel.
     var selectionPanelExpanded by remember { mutableStateOf(true) }
-    var selectionPanelFitRequest by remember { mutableIntStateOf(0) }
+    // Frozen expanded-panel reserve: collapse/expand must never move
+    // the square anchor, camera, bearing, tilt or zoom (Hilal).
+    var selectionAnchorPanelHeightPx by remember { mutableIntStateOf(0) }
     var selectionMapPaddingPx by remember { mutableIntStateOf(-1) }
     var selectionInitialFitDone by remember { mutableStateOf(false) }
     var cameraTick by remember { mutableIntStateOf(0) }
@@ -1400,7 +1402,10 @@ private fun RoadTrackerApp(
                     // not the camera target at screen centre: with a
                     // tall panel the screen centre is behind it, which
                     // hid the square's lower edge (Hilal's screenshot).
-                    val panelTopOffsetPx = (selectionPanelHeightPx +
+                    val reservedPanelHeightPx = if (selectionAnchorPanelHeightPx > 0) {
+                        selectionAnchorPanelHeightPx
+                    } else selectionPanelHeightPx
+                    val panelTopOffsetPx = (reservedPanelHeightPx +
                         with(LocalDensity.current) { 8.dp.roundToPx() }) / 2f
                     val center = if (map != null && map.width > 0 && map.height > 0) {
                         map.projection.fromScreenLocation(
@@ -1473,8 +1478,15 @@ private fun RoadTrackerApp(
                             Modifier.fillMaxWidth().weight(1f)
                         ) {
                             val availableWidthPx = with(density) { maxWidth.toPx() }
-                            val availableHeightPx = with(density) { maxHeight.toPx() }
-                            val targetPixels = minOf(availableWidthPx, availableHeightPx) * 0.92
+                            // Fit against the frozen expanded-panel
+                            // reserve in both states, so unfolding can
+                            // never cover the square and folding never
+                            // needs a camera move to reveal it.
+                            val reservedAvailableHeightPx = if (map != null && reservedPanelHeightPx > 0) {
+                                (map.height - reservedPanelHeightPx -
+                                    with(density) { 32.dp.toPx() }).coerceAtLeast(1f)
+                            } else with(density) { maxHeight.toPx() }
+                            val targetPixels = minOf(availableWidthPx, reservedAvailableHeightPx) * 0.92
                             val metersPerPixel = if (map != null && center != null) {
                                 map.projection.getMetersPerPixelAtLatitude(center.latitude)
                             } else 0.0
@@ -1484,18 +1496,16 @@ private fun RoadTrackerApp(
                             // it at the current map scale; only when it
                             // would exceed the visible area does the map
                             // zoom out just enough to keep every edge seen.
-                            // After the panel is folded or unfolded,
-                            // wait for its new height to settle, then
-                            // refit the square above it once.
-                            LaunchedEffect(selectionPanelExpanded) {
-                                if (showAreaSelection) {
-                                    delay(350)
-                                    selectionPanelFitRequest++
-                                }
-                            }
+                            // Folding/unfolding deliberately has no
+                            // effect here: no refit, no camera move.
+                            // No cameraTick key: refitting on every
+                            // camera move repeated the zoom-out with
+                            // stale box pixels and jumped to blue sea
+                            // while resizing (Hilal). Fit only on
+                            // opening and on slider size changes.
                             LaunchedEffect(
-                                showAreaSelection, selectionSideKm, tick,
-                                selectionPanelHeightPx, selectionPanelFitRequest
+                                showAreaSelection, selectionSideKm,
+                                selectionAnchorPanelHeightPx
                             ) {
                                 // Fit once on opening (including reopening
                                 // a running download via «الذهاب إلى
@@ -1510,14 +1520,10 @@ private fun RoadTrackerApp(
                                         (pinnedBounds[0] + pinnedBounds[2]) / 2.0
                                     )
                                 } else center
-                                val panelFitRequested = selectionPanelFitRequest > 0
-                                if (panelFitRequested && selectionPanelHeightPx > 0) {
-                                    selectionPanelFitRequest = 0
-                                }
                                 if (map != null && fitCenter != null &&
                                     boxPixels > 0.0 && targetPixels > 0.0 &&
-                                    selectionPanelHeightPx > 0 &&
-                                    (!selectionInitialFitDone || panelFitRequested ||
+                                    selectionAnchorPanelHeightPx > 0 &&
+                                    (!selectionInitialFitDone ||
                                         (!clearAreaRunning && boxPixels > targetPixels))
                                 ) {
                                     val currentZoom = map.cameraPosition.zoom
@@ -1533,27 +1539,57 @@ private fun RoadTrackerApp(
                                     if (firstFit) {
                                         selectionInitialFitDone = true
                                     }
-                                    if (firstFit || panelFitRequested ||
+                                    if (firstFit ||
                                         kotlin.math.abs(fitZoom - currentZoom) > 0.01
                                     ) {
-                                        // Offset the camera target south
-                                        // of the square centre by half the
-                                        // panel height, so the whole square
-                                        // sits above the panel, expanded
-                                        // and collapsed alike.
-                                        val mppAtFit = metersPerPixel *
-                                            Math.pow(2.0, currentZoom - fitZoom)
-                                        val latShift = panelTopOffsetPx * mppAtFit / 111320.0
+                                        // Zoom around the fixed square
+                                        // anchor point: the geographic
+                                        // point under it (the chosen
+                                        // land) stays exactly there, with
+                                        // bearing and tilt preserved.
+                                        // No target offset arithmetic,
+                                        // which drifted on a rotated map.
+                                        val anchorPoint = android.graphics.PointF(
+                                            map.width / 2f,
+                                            map.height / 2f - panelTopOffsetPx
+                                        )
                                         map.moveCamera(
                                             org.maplibre.android.camera.CameraUpdateFactory
-                                                .newLatLngZoom(
-                                                    LatLng(
-                                                        fitCenter.latitude - latShift,
-                                                        fitCenter.longitude
-                                                    ),
-                                                    fitZoom.coerceIn(2.0, 20.0)
+                                                .zoomTo(
+                                                    fitZoom.coerceIn(2.0, 20.0),
+                                                    anchorPoint
                                                 )
                                         )
+                                        // Pinned download reopening only:
+                                        // pan (bearing/tilt/zoom kept) so
+                                        // the pinned centre sits on the
+                                        // anchor. Ordinary selection centre
+                                        // is the anchor point already, so
+                                        // this delta is zero and the map
+                                        // does not move at all.
+                                        val centrePoint =
+                                            map.projection.toScreenLocation(fitCenter)
+                                        val deltaX = centrePoint.x - anchorPoint.x
+                                        val deltaY = centrePoint.y - anchorPoint.y
+                                        if (kotlin.math.abs(deltaX) > 1f ||
+                                            kotlin.math.abs(deltaY) > 1f
+                                        ) {
+                                            val newTarget =
+                                                map.projection.fromScreenLocation(
+                                                    android.graphics.PointF(
+                                                        map.width / 2f + deltaX,
+                                                        map.height / 2f + deltaY
+                                                    )
+                                                )
+                                            map.moveCamera(
+                                                org.maplibre.android.camera.CameraUpdateFactory
+                                                    .newCameraPosition(
+                                                        org.maplibre.android.camera.CameraPosition.Builder(
+                                                            map.cameraPosition
+                                                        ).target(newTarget).build()
+                                                    )
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1584,7 +1620,18 @@ private fun RoadTrackerApp(
                         }
                         Card(
                             modifier = Modifier.fillMaxWidth()
-                                .onSizeChanged { selectionPanelHeightPx = it.height },
+                                .onSizeChanged {
+                                    selectionPanelHeightPx = it.height
+                                    if (selectionPanelExpanded &&
+                                        selectionAnchorPanelHeightPx == 0
+                                    ) {
+                                        val mapHeightPx = mapInstance?.height ?: 0
+                                        selectionAnchorPanelHeightPx = maxOf(
+                                            it.height,
+                                            (mapHeightPx * 0.55f).toInt()
+                                        )
+                                    }
+                                },
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
                             )
@@ -1776,6 +1823,7 @@ private fun RoadTrackerApp(
                                                                 }
                                                                 showAreaSelection = false
                                                                 selectionInitialFitDone = false
+                                                                selectionAnchorPanelHeightPx = 0
                                                                 clearAreaStatus =
                                                                     "اكتمل المربع الواضح وفُعّل • " +
                                                                         "${area.tileCount} بلاطة • " +
@@ -1809,6 +1857,7 @@ private fun RoadTrackerApp(
                                     OutlinedButton(onClick = {
                                         showAreaSelection = false
                                         selectionInitialFitDone = false
+                                        selectionAnchorPanelHeightPx = 0
                                         selectionConfirmLarge = false
                                     }) { Text("إغلاق التحديد") }
                                 }
@@ -2812,6 +2861,8 @@ private fun RoadTrackerApp(
                             } else {
                                 showSettings = false
                                 selectionConfirmLarge = false
+                                selectionInitialFitDone = false
+                                selectionAnchorPanelHeightPx = 0
                                 showAreaSelection = true
                                 selectionPanelExpanded = true
                             }
@@ -2833,6 +2884,7 @@ private fun RoadTrackerApp(
                                 // pinned square above the panel once;
                                 // afterwards the map moves freely.
                                 selectionInitialFitDone = false
+                                selectionAnchorPanelHeightPx = 0
                                 showSettings = false
                                 showAreaSelection = true
                                 selectionPanelExpanded = true
@@ -3326,7 +3378,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.48.0")
+                        Text("الإصدار 1.49.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

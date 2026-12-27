@@ -15,7 +15,8 @@ class SelectionButtonVisibleTest(unittest.TestCase):
         # Rectangle gets only leftover height above the panel.
         self.assertIn("Modifier.fillMaxWidth().weight(1f)", MAIN)
         self.assertIn("Canvas(Modifier.fillMaxSize())", MAIN)
-        self.assertIn(".onSizeChanged { selectionPanelHeightPx = it.height }", MAIN)
+        self.assertIn("selectionPanelHeightPx = it.height", MAIN)
+        self.assertIn("selectionAnchorPanelHeightPx = maxOf(", MAIN)
         # No bottom-anchored card overlaying the button any more.
         self.assertNotIn(".align(Alignment.BottomCenter).padding(12.dp)", MAIN)
         self.assertNotIn("Modifier.align(Alignment.Center)\n                                .width(boxMaxWidth * fractionW)", MAIN)
@@ -43,9 +44,9 @@ class SelectionButtonVisibleTest(unittest.TestCase):
             self.assertLessEqual(rect + panel + 24, height)
 
     def test_version(self):
-        self.assertIn("versionCode = 49", GRADLE)
-        self.assertIn('versionName = "1.48.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.48.0")', MAIN)
+        self.assertIn("versionCode = 50", GRADLE)
+        self.assertIn('versionName = "1.49.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.49.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()
