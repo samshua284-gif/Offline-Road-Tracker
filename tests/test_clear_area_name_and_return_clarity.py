@@ -25,15 +25,15 @@ class ClearAreaNameReturnTest(unittest.TestCase):
     def test_clarity_rebuilt_on_return_and_switch(self):
         self.assertIn("clearAreaStyleTick++", MAIN)
         self.assertIn("fun cachedLayerStyle(", MAIN)
-        self.assertIn("featherLayerId(0) !in cached", MAIN)
+        self.assertIn("featherLayerId(area.id, 0) !in cached", MAIN)
         self.assertIn("layerStyleCache.remove(key)", MAIN)
-        self.assertIn("buildLayerStyle(selectedPackageId, styleAreaId)", MAIN)
+        self.assertIn("buildLayerStyle(selectedPackageId, clearAreasSignature)", MAIN)
         self.assertIn("if (area.complete) {", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 55", GRADLE)
-        self.assertIn('versionName = "1.54.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.54.0")', MAIN)
+        self.assertIn("versionCode = 56", GRADLE)
+        self.assertIn('versionName = "1.55.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.55.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

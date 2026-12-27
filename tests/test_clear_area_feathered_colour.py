@@ -12,9 +12,9 @@ class FeatheredColourTest(unittest.TestCase):
     def test_feathered_boundary_full_core(self):
         self.assertIn('FEATHER_INSETS = listOf(0.0, 0.002, 0.004, 0.006, 0.008, 0.010)',MGR)
         self.assertIn('FEATHER_OPACITIES = listOf(0.18, 0.36, 0.54, 0.72, 0.88, 1.0)',MGR)
-        self.assertIn('sourcesJson(clearArea)',MAIN)
-        self.assertIn('layersJson(layerType)',MAIN)
+        self.assertIn('sourcesJson(downloadedAreas)',MAIN)
+        self.assertIn('layersJson(layerType, downloadedAreas)',MAIN)
     def test_version(self):
-        self.assertIn('versionCode = 55',GRADLE);self.assertIn('versionName = "1.54.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.54.0")',MAIN)
+        self.assertIn('versionCode = 56',GRADLE);self.assertIn('versionName = "1.55.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.55.0")',MAIN)
 if __name__=="__main__": unittest.main()

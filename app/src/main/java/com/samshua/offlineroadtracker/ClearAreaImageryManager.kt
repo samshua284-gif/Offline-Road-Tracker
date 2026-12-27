@@ -78,8 +78,13 @@ internal class ClearAreaImageryManager(context: Context) {
         // and that step's opacity. The core step is full clarity.
         val FEATHER_INSETS = listOf(0.0, 0.002, 0.004, 0.006, 0.008, 0.010)
         val FEATHER_OPACITIES = listOf(0.18, 0.36, 0.54, 0.72, 0.88, 1.0)
-        fun featherSourceId(step: Int) = "clear-area-imagery-$step"
-        fun featherLayerId(step: Int) = "clear-area-imagery-layer-$step"
+        // Per-area ids: every downloaded clear area is drawn at
+        // once, with no enable toggle (Hilal's order), so each
+        // area's feather stack needs its own source/layer ids.
+        fun featherSourceId(areaId: String, step: Int) =
+            "clear-area-imagery-" + areaId.replace(Regex("[^A-Za-z0-9._-]"), "_") + "-$step"
+        fun featherLayerId(areaId: String, step: Int) =
+            "clear-area-imagery-layer-" + areaId.replace(Regex("[^A-Za-z0-9._-]"), "_") + "-$step"
         // 32 parallel tile connections: tile download is latency-bound
         // (about 13 KB a tile), so width, not bandwidth, is what a fast
         // Wi-Fi needs. The adaptive gate below still backs off hard on
@@ -296,6 +301,9 @@ internal class ClearAreaImageryManager(context: Context) {
     fun find(id: String?): ClearAreaInfo? =
         id?.let { wanted -> list().firstOrNull { it.id == wanted && it.complete } }
 
+    /** Every downloaded complete area: always drawn, never toggled. */
+    fun completeAreas(): List<ClearAreaInfo> = list().filter { it.complete }
+
     private fun updateMetaName(id: String, key: String, value: String): Boolean {
         if (!id.matches(Regex("[A-Za-z0-9._-]{1,80}"))) return false
         val dir = File(root, id).canonicalFile
@@ -370,21 +378,41 @@ internal class ClearAreaImageryManager(context: Context) {
     fun sourcesJson(area: ClearAreaInfo): JSONObject {
         val sources = JSONObject()
         FEATHER_INSETS.indices.forEach { step ->
-            sources.put(featherSourceId(step), sourceJson(area, FEATHER_INSETS[step]))
+            sources.put(
+                featherSourceId(area.id, step),
+                sourceJson(area, FEATHER_INSETS[step])
+            )
         }
         return sources
     }
 
-    fun layersJson(layerType: String?): List<JSONObject> =
+    /** Sources for every downloaded area at once. */
+    fun sourcesJson(areas: List<ClearAreaInfo>): JSONObject {
+        val sources = JSONObject()
+        areas.forEach { area ->
+            val areaSources = sourcesJson(area)
+            areaSources.keys().forEach { key ->
+                sources.put(key, areaSources.getJSONObject(key))
+            }
+        }
+        return sources
+    }
+
+    fun layersJson(layerType: String?, area: ClearAreaInfo): List<JSONObject> =
         FEATHER_OPACITIES.indices.map { step ->
             layerJson(
                 opacity = FEATHER_OPACITIES[step] *
                     if (layerType == "hybrid") 0.96 else 1.0,
                 layerType = layerType,
-                id = featherLayerId(step),
-                source = featherSourceId(step)
+                id = featherLayerId(area.id, step),
+                source = featherSourceId(area.id, step)
             )
         }
+
+    /** Feather stacks for every downloaded area at once. */
+    fun layersJson(
+        layerType: String?, areas: List<ClearAreaInfo>
+    ): List<JSONObject> = areas.flatMap { layersJson(layerType, it) }
 
     fun layerJson(
         opacity: Double,

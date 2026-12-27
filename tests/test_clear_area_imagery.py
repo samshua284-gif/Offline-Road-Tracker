@@ -59,8 +59,8 @@ class ClearAreaTest(unittest.TestCase):
         self.assertIn("أؤكد تنزيل المنطقة الكبيرة", MAIN)
         self.assertIn("عرض المنطقة", MAIN)
         self.assertIn('layerType in setOf("satellite", "hybrid")', MAIN)
-        self.assertIn('"clear-area-imagery"', MAIN)
-        self.assertIn("active_clear_area_id", MAIN)
+        self.assertIn("completeAreas()", MAIN)
+        self.assertNotIn("إيقاف الواضحة", MAIN)
         # 1.28.0 fixes preserved.
         self.assertIn("20_000L", MAIN)
 
@@ -97,8 +97,8 @@ class ClearAreaTest(unittest.TestCase):
                            MAIN.index('Text("تحديد مربع على الخريطة وتنزيله")'))
 
     def test_version(self):
-        self.assertIn("versionCode = 55", GRADLE)
-        self.assertIn('versionName = "1.54.0"', GRADLE)
+        self.assertIn("versionCode = 56", GRADLE)
+        self.assertIn('versionName = "1.55.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()
