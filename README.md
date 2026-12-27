@@ -28,6 +28,10 @@ The terrain package clips Copernicus DEM GLO-30 to Oman, encodes it as Terrarium
 
 Satellite is a cloud-screened Sentinel-2 true-colour mosaic clipped to Oman at 30 m processing resolution to zoom 12 (native visible-band sampling is 10 m; no finer detail is claimed). Hybrid composes that raster beneath the full road vector package (roads, places, buildings, landmarks and their labels). Satellite and hybrid are deliberately distinct: satellite is pure true-colour imagery carrying labels only (no drawn road/building geometry), while hybrid mutes the imagery under the full vector geometry (roads, waterways, places, buildings, landmarks and labels). Terrain carries the full geometry above the relief. An overlay layer the package already carries is never drawn twice; all four layers work offline.
 
+### World base around Oman
+
+Every offline layer draws over a bundled Natural Earth 1:110m Admin-0 countries base (public domain, `app/src/main/assets/world-base.geojson`, about 228 KB) so neighbouring countries and the sea remain visible around Oman instead of Oman alone in black. Because the satellite/hybrid/terrain raster tiles are opaque JPEG outside Oman, a sea-coloured mask with an Oman-shaped hole covers that rectangle outside Oman with neighbouring land over it; the mask fades out by zoom 12 so the simplified border never cuts real coastal imagery. Country and sea labels are Arabic-first. No extra download is needed and it works fully offline. Layer styles are cached and preloaded so switching layers does not rebuild the style on every tap.
+
 ## Four distinct map types
 
 The application and package format retain four separate map identities:

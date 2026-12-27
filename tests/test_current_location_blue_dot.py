@@ -11,9 +11,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class CurrentLocationBlueDot(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 44", GRADLE)
-        self.assertIn('versionName = "1.43.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.43.0")', MAIN)
+        self.assertIn("versionCode = 45", GRADLE)
+        self.assertIn('versionName = "1.44.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.44.0")', MAIN)
 
     def test_smaller_luminous_dot_white_ring_drawn(self):
         self.assertIn("fun addCurrentLocationDot(style: Style, point: LatLng)", MAIN)
@@ -35,8 +35,8 @@ class CurrentLocationBlueDot(unittest.TestCase):
     def test_dot_above_all_layers_and_clear_area(self):
         # JSON styles (offline packs incl. clear-area imagery, standalone
         # clear area) get glow then dot appended as the topmost layers.
-        self.assertIn("withCurrentLocationDot(offlineStyleJson, currentLocationPoint)", MAIN)
-        self.assertIn("withCurrentLocationDot(styleJson, currentLocationPoint)", MAIN)
+        self.assertIn("currentLocationPoint?.let { addCurrentLocationDot(style, it) }", MAIN)
+        self.assertNotIn("withCurrentLocationDot(offlineStyleJson", MAIN)
         self.assertIn('.put("id", "current-location-glow")', MAIN)
         self.assertIn('.put("id", "current-location-dot")', MAIN)
         self.assertLess(MAIN.index('.put("id", "current-location-glow")'),

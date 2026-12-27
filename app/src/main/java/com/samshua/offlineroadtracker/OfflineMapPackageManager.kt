@@ -20,7 +20,22 @@ internal data class InstalledOfflineMapPackage(
 )
 
 internal class OfflineMapPackageManager(context: Context) {
-    private val root = File(context.applicationContext.filesDir, "offline-map-packages")
+    private val appContext = context.applicationContext
+    private val root = File(appContext.filesDir, "offline-map-packages")
+    // Built layer styles are cached so switching layers does not
+    // re-read manifests, rebuild the road overlay and re-parse the
+    // whole style on every tap (field report: switching delayed a
+    // little). The key carries every installed pack id and version,
+    // so a pack update can never serve a stale style.
+    private val styleCache = ConcurrentHashMap<String, String>()
+    @Volatile private var worldBaseJson: String? = null
+
+    private fun worldBaseData(): JSONObject? = runCatching {
+        val text = worldBaseJson ?: appContext.assets
+            .open("world-base.geojson").bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }.also { worldBaseJson = it }
+        JSONObject(text)
+    }.getOrNull()
     private val packageLock: Any
         get() = INSTALL_LOCKS.computeIfAbsent(root.canonicalPath) { Any() }
 
@@ -473,8 +488,95 @@ internal class OfflineMapPackageManager(context: Context) {
     }
 
     fun buildOfflineStyleJson(packageId: String): String? = synchronized(packageLock) {
-        buildOfflineStyleJsonLocked(packageId)
+        val key = packageId + "|" + listInstalledLocked()
+            .joinToString(",") { it.packageId + "@" + it.version }
+        styleCache[key] ?: buildOfflineStyleJsonLocked(packageId)
+            ?.also { styleCache[key] = it }
     }
+
+    // World/road base under (and, for the opaque JPEG imagery,
+    // masked above) the Oman pack: neighbouring countries and the
+    // sea stay visible instead of Oman alone in black (field
+    // screenshot). Bundled Natural Earth 1:110m countries, public
+    // domain, works fully offline with no extra download.
+    private fun worldBaseLayers(aboveImagery: Boolean): List<JSONObject> {
+        val suffix = if (aboveImagery) "-above" else ""
+        fun filter(vararg parts: Any): JSONArray {
+            val array = JSONArray()
+            parts.forEach { array.put(it) }
+            return array
+        }
+        val countryFilter = if (aboveImagery) {
+            filter("all",
+                filter("==", filter("get", "kind"), "country"),
+                filter("!=", filter("get", "name"), "Oman"))
+        } else filter("==", filter("get", "kind"), "country")
+        val layers = mutableListOf<JSONObject>()
+        if (aboveImagery) {
+            // Satellite/hybrid/terrain raster tiles are JPEG with no
+            // alpha: outside Oman inside the pack rectangle is opaque
+            // black (or pale on terrain). This sea-coloured mask with
+            // an Oman-shaped hole covers that rectangle outside Oman;
+            // neighbouring land is drawn over it. The mask fades out
+            // by zoom 12 so the simplified 1:110m border never cuts
+            // real coastal imagery when zoomed in.
+            layers += JSONObject().put("id", "outside-oman-mask")
+                .put("type", "fill").put("source", "world-base")
+                .put("filter", filter("==", filter("get", "kind"),
+                    "outside-oman-mask"))
+                .put("paint", JSONObject().put("fill-color", "#A9C9DA")
+                    .put("fill-opacity", JSONArray().put("interpolate")
+                        .put(JSONArray().put("linear"))
+                        .put(JSONArray().put("zoom"))
+                        .put(9.0).put(1.0).put(12.0).put(0.0)))
+        }
+        layers += JSONObject().put("id", "world-land$suffix")
+            .put("type", "fill").put("source", "world-base")
+            .put("filter", countryFilter)
+            .put("paint", JSONObject().put("fill-color", "#EDE6D6")
+                .put("fill-opacity", 1.0))
+        layers += JSONObject().put("id", "world-boundaries$suffix")
+            .put("type", "line").put("source", "world-base")
+            .put("filter", filter("==", filter("get", "kind"), "country"))
+            .put("paint", JSONObject().put("line-color", "#9A9588")
+                .put("line-width", JSONArray().put("interpolate")
+                    .put(JSONArray().put("linear"))
+                    .put(JSONArray().put("zoom"))
+                    .put(3.0).put(0.6).put(8.0).put(1.2))
+                .put("line-opacity", 0.9))
+        return layers
+    }
+
+    private fun worldLabelLayers(): List<JSONObject> =
+        (0..6).map { bucket ->
+            JSONObject().put("id", "world-labels-$bucket")
+                .put("type", "symbol").put("source", "world-base")
+                .put("minzoom", bucket.toDouble()).put("maxzoom", 8.5)
+                .put("filter", JSONArray().put("all")
+                    .put(JSONArray().put("in").put(JSONArray().put("get").put("kind"))
+                        .put(JSONArray().put("literal")
+                            .put(JSONArray().put("country-label").put("sea-label"))))
+                    .put(JSONArray().put("==")
+                        .put(JSONArray().put("get").put("minZoom")).put(bucket)))
+                .put("layout", JSONObject()
+                    .put("text-field", JSONArray().put("coalesce")
+                        .put(JSONArray().put("get").put("name_ar"))
+                        .put(JSONArray().put("get").put("name")))
+                    .put("text-font", JSONArray().put("Noto Sans Regular"))
+                    .put("text-size", JSONArray().put("interpolate")
+                        .put(JSONArray().put("linear"))
+                        .put(JSONArray().put("zoom"))
+                        .put(3.0).put(11.0).put(7.0).put(15.0))
+                    .put("text-allow-overlap", false)
+                    .put("text-ignore-placement", false)
+                    .put("text-padding", 6))
+                .put("paint", JSONObject()
+                    .put("text-color", JSONArray().put("match")
+                        .put(JSONArray().put("get").put("kind"))
+                        .put("sea-label").put("#2E6B8A").put("#4A463E"))
+                    .put("text-halo-color", "#FFFFFF")
+                    .put("text-halo-width", 1.4))
+        }
 
     private fun buildOfflineStyleJsonLocked(packageId: String, overImagery: Boolean = false, reliefBase: Boolean = false): String? {
         if (!packageId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}"))) return null
@@ -581,7 +683,17 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("raster-brightness-max", when (installed.layerType) {
                                     "terrain" -> 1.0; "hybrid" -> 0.80; else -> 0.82
                                 }))
-                    )
+                    ).also {
+                        // Opaque JPEG imagery: mask the black/pale
+                        // rectangle outside Oman and draw neighbouring
+                        // land over it, below clear areas, geometry
+                        // and labels added later.
+                        if (installed.layerType in
+                            setOf("satellite", "hybrid", "terrain")) {
+                            worldBaseLayers(aboveImagery = true)
+                                .forEach { layers.put(it) }
+                        }
+                    }
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
                         val sourceLayer = asset.getString("sourceLayer")
@@ -893,16 +1005,25 @@ internal class OfflineMapPackageManager(context: Context) {
             // Always provide a visible base canvas. Without a background layer,
             // MapLibre paints the empty areas black; this is especially noticeable
             // for vector packages whose first tiles start at zoom 8.
+            // Sea-coloured canvas, never black: neighbouring
+            // countries and the sea remain around Oman in every
+            // layer (field screenshot: Oman alone in black).
             val backgroundLayer = JSONObject()
                 .put("id", "offline-map-background")
                 .put("type", "background")
-                .put("paint", JSONObject().put("background-color", when (installed.layerType) {
-                    "satellite", "hybrid" -> "#20242A"
-                    "terrain" -> "#E7D9B8"
-                    else -> "#F2EDE3"
-                }))
+                .put("paint", JSONObject().put("background-color", "#A9C9DA"))
             val renderedLayers = JSONArray().put(backgroundLayer)
+            worldBaseData()?.let { world ->
+                sources.put("world-base", JSONObject()
+                    .put("type", "geojson").put("data", world)
+                    .put("attribution", "Natural Earth"))
+                worldBaseLayers(aboveImagery = false)
+                    .forEach { renderedLayers.put(it) }
+            }
             for (index in 0 until layers.length()) renderedLayers.put(layers.getJSONObject(index))
+            if (sources.has("world-base")) {
+                worldLabelLayers().forEach { renderedLayers.put(it) }
+            }
             val style = JSONObject().put("version", 8)
                 .put("name", "Offline ${installed.layerType} • ${installed.region}")
                 .put("sources", sources)
@@ -940,6 +1061,11 @@ internal class OfflineMapPackageManager(context: Context) {
                         for (index in 0 until roadLayers.length()) {
                             val layer = roadLayers.getJSONObject(index)
                             if (layer.optString("type") == "background") continue
+                            // The world base is already in this style;
+                            // copying the road style's copy would paint
+                            // land fill over the Oman imagery.
+                            if (layer.optString("id").startsWith("world-") ||
+                                layer.optString("id") == "outside-oman-mask") continue
                             if (layer.optString("source-layer") in ownSourceLayers) continue
                             // Satellite: pure imagery plus buildings,
                             // landmarks and places geometry and all labels;

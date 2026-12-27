@@ -15,7 +15,7 @@ class RealisticLayersTest(unittest.TestCase):
   self.assertIn('"raster-contrast", if (installed.layerType == "terrain") 0.0 else 0.06',KT)
   self.assertIn('"hybrid" -> -0.08; else -> -0.04',KT)
   self.assertIn('"#A8C8D8"',KT);self.assertIn('"#D9C2A3"',KT)
-  self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08',KT);self.assertIn('"terrain" -> "#E7D9B8"',KT)
+  self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08',KT);self.assertIn('"background-color", "#A9C9DA"',KT)
  def test_version(self):
-  self.assertIn('versionCode = 44',GRADLE);self.assertIn('versionName = "1.43.0"',GRADLE)
+  self.assertIn('versionCode = 45',GRADLE);self.assertIn('versionName = "1.44.0"',GRADLE)
 if __name__=='__main__':unittest.main()

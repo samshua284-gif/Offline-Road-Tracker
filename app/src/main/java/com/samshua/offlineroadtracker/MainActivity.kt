@@ -816,11 +816,20 @@ private fun RoadTrackerApp(
         }.getOrDefault(styleJson)
     }
 
-    LaunchedEffect(mapInstance, mapAppearance, activeOfflineMapPackageId, activeClearAreaId) {
-        val map = mapInstance ?: return@LaunchedEffect
-        val selectedPackageId = activeOfflineMapPackageId
-        if (selectedPackageId != null) {
-            val offlineStyleJson = withContext(Dispatchers.IO) {
+    // Transformed layer styles (world base, place labels, clear
+    // area) are cached and preloaded for all four layers, so a tap
+    // on another layer only hands MapLibre a ready style instead of
+    // rebuilding labels and overlay geometry every switch (field
+    // report: switching delayed a little). No time is promised;
+    // the removed work is the manifest/overlay/label rebuild.
+    val layerStyleCache = remember { mutableMapOf<String, String>() }
+    fun layerStyleCacheKey(selectedPackageId: String): String =
+        selectedPackageId + "|" + activeClearAreaId + "|" +
+            installedMapPackages.joinToString(",") {
+                it.packageId + "@" + it.version
+            } + "|" + placeImportStatus.hashCode()
+    suspend fun buildLayerStyle(selectedPackageId: String): String? {
+            return withContext(Dispatchers.IO) {
                 offlineMapPackageManager.buildOfflineStyleJson(selectedPackageId)?.let { baseStyle ->
                     // Draw place, mountain, valley/shaab, relief and wadi
                     // names from the local index above every offline layer,
@@ -894,8 +903,11 @@ private fun RoadTrackerApp(
                             val allLayers = style.getJSONArray("layers")
                             var insertAt = allLayers.length()
                             for (i in 0 until allLayers.length()) {
-                                if (allLayers.getJSONObject(i).optString("id") ==
-                                    "offline-raster-layer") { insertAt = i + 1; break }
+                                val id = allLayers.getJSONObject(i).optString("id")
+                                if (id == "world-boundaries-above") {
+                                    insertAt = i + 1; break
+                                }
+                                if (id == "offline-raster-layer") insertAt = i + 1
                             }
                             val rebuilt = JSONArray()
                             for (i in 0 until allLayers.length()) {
@@ -915,6 +927,25 @@ private fun RoadTrackerApp(
                     }.getOrDefault(baseStyle)
                 }
             }
+    }
+    LaunchedEffect(installedMapPackages, activeClearAreaId) {
+        delay(1200)
+        installedMapPackages.filter { it.region == "OM" }.forEach { pack ->
+            val key = layerStyleCacheKey(pack.packageId)
+            if (key !in layerStyleCache) {
+                buildLayerStyle(pack.packageId)?.let { layerStyleCache[key] = it }
+            }
+        }
+    }
+
+    LaunchedEffect(mapInstance, mapAppearance, activeOfflineMapPackageId, activeClearAreaId) {
+        val map = mapInstance ?: return@LaunchedEffect
+        val selectedPackageId = activeOfflineMapPackageId
+        if (selectedPackageId != null) {
+            val cacheKey = layerStyleCacheKey(selectedPackageId)
+            val offlineStyleJson = layerStyleCache[cacheKey]
+                ?: buildLayerStyle(selectedPackageId)
+                    ?.also { layerStyleCache[cacheKey] = it }
             if (offlineStyleJson == null) {
                 activeOfflineMapPackageId = null
                 appPreferences.edit().remove("active_offline_map_package").apply()
@@ -940,7 +971,8 @@ private fun RoadTrackerApp(
                     else -> 20.0
                 }
             )
-            map.setStyle(Style.Builder().fromJson(withCurrentLocationDot(offlineStyleJson, currentLocationPoint))) {
+            map.setStyle(Style.Builder().fromJson(offlineStyleJson)) { style ->
+                currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
             }
             return@LaunchedEffect
@@ -965,14 +997,15 @@ private fun RoadTrackerApp(
                                 .put("type", "background")
                                 .put(
                                     "paint", JSONObject()
-                                        .put("background-color", "#20242A")
+                                        .put("background-color", "#A9C9DA")
                                 )
                         )
                         .put(clearAreaManager.layerJson(1.0))
                 )
                 .toString()
             map.setMaxZoomPreference(standaloneClearArea.maxZoom.toDouble())
-            map.setStyle(Style.Builder().fromJson(withCurrentLocationDot(styleJson, currentLocationPoint))) {
+            map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
+                currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapPackageStatus = "المنطقة الواضحة مفعّلة دون إنترنت • " +
                     ClearAreaImageryManager.ATTRIBUTION
             }
@@ -3192,7 +3225,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.43.0")
+                        Text("الإصدار 1.44.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
