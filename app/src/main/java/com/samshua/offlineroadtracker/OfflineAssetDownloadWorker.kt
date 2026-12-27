@@ -20,6 +20,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.ForegroundInfo
 import androidx.work.OutOfQuotaPolicy
 
@@ -297,8 +298,7 @@ class OfflineAssetDownloadWorker(
         /** Removes the pack-download foreground notification. */
         fun clearNotification(context: Context) {
             runCatching {
-                context.getSystemService(NotificationManager::class.java)
-                    ?.cancel(NOTIFICATION_ID)
+                NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
             }
         }
 

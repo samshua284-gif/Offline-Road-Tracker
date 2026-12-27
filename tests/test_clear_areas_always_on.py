@@ -1,4 +1,4 @@
-"""1.59.0: downloaded clear areas always work, only «عرض المنطقة» (Hilal)."""
+"""1.60.0: downloaded clear areas always work, only «عرض المنطقة» (Hilal)."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MGR = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryManager.kt").read_text(encoding="utf-8")
@@ -30,9 +30,9 @@ class AlwaysOnTest(unittest.TestCase):
         self.assertIn("clearAreaStyleTick++", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 60", GRADLE)
-        self.assertIn('versionName = "1.59.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.59.0")', MAIN)
+        self.assertIn("versionCode = 61", GRADLE)
+        self.assertIn('versionName = "1.60.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.60.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

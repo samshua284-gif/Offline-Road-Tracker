@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
 /**
@@ -174,7 +175,7 @@ class ClearAreaDownloadService : Service() {
         retryRunnable?.let { handler.removeCallbacks(it) }
         retryRunnable = null
         stopForeground(STOP_FOREGROUND_REMOVE)
-        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
         stopSelf()
     }
 
@@ -257,8 +258,7 @@ class ClearAreaDownloadService : Service() {
                 // No download pending: clear any notification left
                 // over from a finished download.
                 if (!ClearAreaImageryManager.downloadRunning) {
-                    context.getSystemService(NotificationManager::class.java)
-                        ?.cancel(NOTIFICATION_ID)
+                    NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
                 }
                 return false
             }
