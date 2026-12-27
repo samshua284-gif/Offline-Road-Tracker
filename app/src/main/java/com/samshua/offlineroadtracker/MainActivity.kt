@@ -81,6 +81,12 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.layers.PropertyFactory.circleRadius
+import org.maplibre.android.style.layers.PropertyFactory.circleColor
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
 import org.maplibre.android.style.layers.PropertyFactory.textColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
@@ -403,6 +409,7 @@ private fun RoadTrackerApp(
     }
     var offlineSearchResults by remember { mutableStateOf<List<OfflinePlaceResult>>(emptyList()) }
     var searchMarker by remember { mutableStateOf<Marker?>(null) }
+    var currentLocationPoint by remember { mutableStateOf<LatLng?>(null) }
     var searchMarkerRemoval by remember { mutableStateOf<Runnable?>(null) }
     var locationSearchListener by remember { mutableStateOf<android.location.LocationListener?>(null) }
     var locationSearchTimeout by remember { mutableStateOf<Runnable?>(null) }
@@ -631,6 +638,61 @@ private fun RoadTrackerApp(
             }.getOrDefault(emptyList())
         )
     }
+    // Blue dot with a small white ring, like Guardian. Added as the
+    // topmost style layers so it draws above road, satellite, hybrid,
+    // terrain, clear-area imagery, geometry and labels alike.
+    fun addCurrentLocationDot(style: Style, point: LatLng) {
+        val feature = org.maplibre.geojson.Feature.fromGeometry(
+            org.maplibre.geojson.Point.fromLngLat(point.longitude, point.latitude)
+        )
+        val existing = style.getSourceAs<GeoJsonSource>("current-location")
+        if (existing != null) {
+            existing.setGeoJson(feature)
+        } else {
+            style.addSource(GeoJsonSource("current-location", feature))
+            style.addLayer(
+                CircleLayer("current-location-dot", "current-location").withProperties(
+                    circleRadius(8f),
+                    circleColor("#1E88E5"),
+                    circleStrokeWidth(3f),
+                    circleStrokeColor("#FFFFFF")
+                )
+            )
+        }
+    }
+
+    fun withCurrentLocationDot(styleJson: String, point: LatLng?): String {
+        if (point == null) return styleJson
+        return runCatching {
+            val style = JSONObject(styleJson)
+            style.getJSONObject("sources").put(
+                "current-location",
+                JSONObject().put("type", "geojson").put(
+                    "data", JSONObject().put("type", "Feature")
+                        .put("properties", JSONObject())
+                        .put(
+                            "geometry", JSONObject().put("type", "Point")
+                                .put(
+                                    "coordinates",
+                                    JSONArray().put(point.longitude).put(point.latitude)
+                                )
+                        )
+                )
+            )
+            style.getJSONArray("layers").put(
+                JSONObject().put("id", "current-location-dot")
+                    .put("type", "circle").put("source", "current-location")
+                    .put(
+                        "paint", JSONObject().put("circle-radius", 8)
+                            .put("circle-color", "#1E88E5")
+                            .put("circle-stroke-width", 3)
+                            .put("circle-stroke-color", "#FFFFFF")
+                    )
+            )
+            style.toString()
+        }.getOrDefault(styleJson)
+    }
+
     LaunchedEffect(mapInstance, mapAppearance, activeOfflineMapPackageId, activeClearAreaId) {
         val map = mapInstance ?: return@LaunchedEffect
         val selectedPackageId = activeOfflineMapPackageId
@@ -753,7 +815,7 @@ private fun RoadTrackerApp(
                     else -> 20.0
                 }
             )
-            map.setStyle(Style.Builder().fromJson(offlineStyleJson)) {
+            map.setStyle(Style.Builder().fromJson(withCurrentLocationDot(offlineStyleJson, currentLocationPoint))) {
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
             }
             return@LaunchedEffect
@@ -785,7 +847,7 @@ private fun RoadTrackerApp(
                 )
                 .toString()
             map.setMaxZoomPreference(18.0)
-            map.setStyle(Style.Builder().fromJson(styleJson)) {
+            map.setStyle(Style.Builder().fromJson(withCurrentLocationDot(styleJson, currentLocationPoint))) {
                 mapPackageStatus = "المنطقة الواضحة مفعّلة دون إنترنت • " +
                     ClearAreaImageryManager.ATTRIBUTION
             }
@@ -824,6 +886,7 @@ private fun RoadTrackerApp(
             if (styleUrl != lastAppliedStyle) {
                 map.setStyle(styleUrl) { style ->
                     applyMapLabelContrast(style, effectiveAppearance == "night")
+                    currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 }
                 lastAppliedStyle = styleUrl
             }
@@ -996,10 +1059,16 @@ private fun RoadTrackerApp(
             }.ifEmpty { providers }
             fun showLocation(location: android.location.Location) {
                 if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
+                val point = LatLng(location.latitude, location.longitude)
+                currentLocationPoint = point
                 mapView.getMapAsync { map ->
+                    // Ordered: current location draws a blue dot with a
+                    // small white ring around it, like Guardian, centred
+                    // exactly on the point and above every layer.
+                    map.style?.let { style -> addCurrentLocationDot(style, point) }
                     map.animateCamera(
                         org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
-                            LatLng(location.latitude, location.longitude), 15.0
+                            point, 15.0
                         )
                     )
                 }
@@ -2757,7 +2826,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.32.0")
+                        Text("الإصدار 1.33.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

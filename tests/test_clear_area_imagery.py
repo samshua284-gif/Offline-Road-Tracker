@@ -1,4 +1,4 @@
-"""1.32.0: duplicate visible-area section removed; notice on selection box."""
+"""1.33.0: duplicate visible-area section removed; notice on selection box."""
 import math, pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -90,8 +90,8 @@ class ClearAreaTest(unittest.TestCase):
                            MAIN.index('Text("تحديد مربع على الخريطة وتنزيله")'))
 
     def test_version(self):
-        self.assertIn("versionCode = 33", GRADLE)
-        self.assertIn('versionName = "1.32.0"', GRADLE)
+        self.assertIn("versionCode = 34", GRADLE)
+        self.assertIn('versionName = "1.33.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()
