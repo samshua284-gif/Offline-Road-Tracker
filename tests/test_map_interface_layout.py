@@ -29,8 +29,8 @@ class MapInterfaceLayoutTest(unittest.TestCase):
         self.assertEqual(MAIN.count('contentColor = Color(0xFF616161)'),5)
         self.assertGreaterEqual(MAIN.count('tint = Color(0xFF616161)'),4)
     def test_version(self):
-        self.assertIn('versionCode = 32',GRADLE); self.assertIn('versionName = "1.31.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.30.0")',MAIN)
+        self.assertIn('versionCode = 33',GRADLE); self.assertIn('versionName = "1.32.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.32.0")',MAIN)
         self.assertIn('contentDescription = "البوصلة"',MAIN)
         self.assertIn('addOnCameraMoveListener',MAIN)
         self.assertIn('.bearing(0.0)',MAIN)
@@ -42,12 +42,12 @@ class MapInterfaceLayoutTest(unittest.TestCase):
     def test_downloads_and_saved_paths_in_settings_not_layers(self):
         settings=MAIN.index('if (showSettings)')
         layers=MAIN.index('if (showLayers)')
-        for label in ['تنزيل المنطقة الظاهرة','استيراد حزمة خرائط ZIP','Text("المناطق المحفوظة"',
+        for label in ['تحديد مربع على الخريطة وتنزيله','استيراد حزمة خرائط ZIP','Text("المناطق المحفوظة"',
                       'المسارات المحفوظة','تنزيل عُمان كاملة']:
             self.assertGreater(MAIN.index(label),settings,label)
             self.assertLess(MAIN.index(label),layers,label)
         sheet=MAIN[layers:]
-        for label in ['تنزيل المنطقة الظاهرة','استيراد حزمة خرائط ZIP','SHA-256']:
+        for label in ['تحديد مربع على الخريطة وتنزيله','استيراد حزمة خرائط ZIP','SHA-256']:
             self.assertNotIn(label,sheet,label)
         self.assertIn('تنزيل الخرائط والحزم في الإعدادات',sheet)
     def test_only_own_n_compass_under_layers(self):

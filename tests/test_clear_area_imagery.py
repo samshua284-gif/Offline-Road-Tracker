@@ -1,4 +1,4 @@
-"""1.31.0: complete-pack notice gates the selection box; 1.30.0 wiring kept."""
+"""1.32.0: duplicate visible-area section removed; notice on selection box."""
 import math, pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -57,8 +57,11 @@ class ClearAreaTest(unittest.TestCase):
         # 1.28.0 fixes preserved.
         self.assertIn("20_000L", MAIN)
 
-    def test_visible_area_button_opens_selection_box(self):
-        start = MAIN.index('Text("تنزيل المنطقة الظاهرة")')
+    def test_selection_button_opens_selection_box(self):
+        # Hilal: duplicate visible-area section deleted cleanly.
+        self.assertNotIn("تنزيل المنطقة الظاهرة", MAIN)
+        self.assertNotIn("offlineMapStatus", MAIN)
+        start = MAIN.index('Text("تحديد مربع على الخريطة وتنزيله")')
         segment = MAIN[max(0, start - 900):start]
         self.assertIn("showSettings = false", segment)
         self.assertIn("showAreaSelection = true", segment)
@@ -75,18 +78,20 @@ class ClearAreaTest(unittest.TestCase):
 
     def test_complete_pack_notice_gates_selection(self):
         # Hilal: before the complete Oman pack (4 of 4) is installed,
-        # pressing the visible-area button shows the notice for
-        # 3 seconds and does not navigate to the selection box.
+        # pressing the selection-box button shows the notice for
+        # 3 seconds under it and does not navigate to the box.
         self.assertIn("نزّل الحزمة كاملة أولًا", MAIN)
         self.assertIn("installedOmanLayers < 4", MAIN)
         self.assertIn("delay(3000)", MAIN)
         self.assertIn("showCompletePackNotice = false", MAIN)
-        # Both selection-box entry points are gated.
-        self.assertEqual(MAIN.count("completePackNoticeTick++"), 2)
+        # Single selection-box entry point, notice after its button.
+        self.assertEqual(MAIN.count("completePackNoticeTick++"), 1)
+        self.assertGreater(MAIN.index("نزّل الحزمة كاملة أولًا"),
+                           MAIN.index('Text("تحديد مربع على الخريطة وتنزيله")'))
 
     def test_version(self):
-        self.assertIn("versionCode = 32", GRADLE)
-        self.assertIn('versionName = "1.31.0"', GRADLE)
+        self.assertIn("versionCode = 33", GRADLE)
+        self.assertIn('versionName = "1.32.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()

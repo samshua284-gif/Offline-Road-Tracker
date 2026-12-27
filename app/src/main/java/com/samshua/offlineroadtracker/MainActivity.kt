@@ -283,8 +283,6 @@ private fun RoadTrackerApp(
         onDispose { downloadWorkLiveData.removeObserver(observer) }
     }
     var showLayers by remember { mutableStateOf(false) }
-    var offlineMapStatus by remember { mutableStateOf("لم يبدأ تنزيل خرائط دون اتصال") }
-    var offlineMapProgress by remember { mutableFloatStateOf(0f) }
     var offlineMapRunning by remember { mutableStateOf(false) }
     val offlineMapDownloader = remember(context) { OfflineMapRegionDownloader(context) }
     var savedOfflineRegions by remember { mutableStateOf<List<OfflineMapRegionInfo>>(emptyList()) }
@@ -2433,10 +2431,10 @@ private fun RoadTrackerApp(
                     }
                 }
                 Divider(Modifier.padding(vertical = 8.dp))
-                Text("خرائط دون اتصال", style = MaterialTheme.typography.titleMedium,
+                Text("مناطق واضحة كالحارس", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
-                    "اضغط الزر لتنتقل إلى الخريطة مع مربع تحديد تضبط مسافته بنفسك حتى 500 كم. تظهر المسافة والمساحة وعدد البلاطات وحجم الحزمة التقديري، وزر التنزيل تحت المربع.",
+                    "ضع مربع تحديد على الخريطة واضبط حجمه بنفسك حتى 500 كم كحد أقصى، ثم نزّله بصور قمر واضحة حقيقية حتى تكبير 17. يظهر عدد البلاطات وتحذير الحجم قبل التنزيل. تُحفظ على هاتفك وتظهر فوق القمر الصناعي والهجين دون إنترنت، وتبقى عُمان كاملة بدقة ١٠ أمتار أساسًا خارجها. التكبير العميق يغطي نصف القطر الأقرب للمركز حتى لا يتضخم التنزيل.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -2444,13 +2442,8 @@ private fun RoadTrackerApp(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                     enabled = mapInstance != null && !clearAreaRunning,
                     onClick = {
-                        // Hilal's wiring: this button goes straight to the
-                        // map selection box, where distance, area, exact
-                        // tile count and labelled package-size estimate are
-                        // shown with the download button under the box.
-                        // Before the complete Oman pack (4 of 4 layers) is
-                        // installed, show his notice for 3 seconds instead
-                        // of navigating to the selection box.
+                        // No selection box until the complete Oman pack is
+                        // installed; show the notice for 3 seconds instead.
                         if (installedOmanLayers < 4) {
                             completePackNoticeTick++
                         } else {
@@ -2459,7 +2452,7 @@ private fun RoadTrackerApp(
                             showAreaSelection = true
                         }
                     }
-                ) { Text("تنزيل المنطقة الظاهرة") }
+                ) { Text("تحديد مربع على الخريطة وتنزيله") }
                 if (showCompletePackNotice) {
                     Card(
                         modifier = Modifier.fillMaxWidth()
@@ -2476,39 +2469,6 @@ private fun RoadTrackerApp(
                         )
                     }
                 }
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(offlineMapStatus, style = MaterialTheme.typography.bodySmall)
-                    LinearProgressIndicator(
-                        progress = { offlineMapProgress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                Divider(Modifier.padding(vertical = 8.dp))
-                Text("مناطق واضحة كالحارس", style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 24.dp))
-                Text(
-                    "ضع مربع تحديد على الخريطة واضبط حجمه بنفسك حتى 500 كم كحد أقصى، ثم نزّله بصور قمر واضحة حقيقية حتى تكبير 17. يظهر عدد البلاطات وتحذير الحجم قبل التنزيل. تُحفظ على هاتفك وتظهر فوق القمر الصناعي والهجين دون إنترنت، وتبقى عُمان كاملة بدقة ١٠ أمتار أساسًا خارجها. التكبير العميق يغطي نصف القطر الأقرب للمركز حتى لا يتضخم التنزيل.",
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Button(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    enabled = mapInstance != null && !clearAreaRunning,
-                    onClick = {
-                        // Same gate as the visible-area button: no selection
-                        // box until the complete Oman pack is installed.
-                        if (installedOmanLayers < 4) {
-                            completePackNoticeTick++
-                        } else {
-                            showSettings = false
-                            selectionConfirmLarge = false
-                            showAreaSelection = true
-                        }
-                    }
-                ) { Text("تحديد مربع على الخريطة وتنزيله") }
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -2797,7 +2757,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.30.0")
+                        Text("الإصدار 1.32.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
