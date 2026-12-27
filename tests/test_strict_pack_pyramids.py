@@ -19,8 +19,8 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class StrictPackPyramids(unittest.TestCase):
     def test_version_1_25_0(self):
-        self.assertIn("versionCode = 31", GRADLE)
-        self.assertIn('versionName = "1.30.0"', GRADLE)
+        self.assertIn("versionCode = 32", GRADLE)
+        self.assertIn('versionName = "1.31.0"', GRADLE)
         self.assertIn('Text("الإصدار 1.30.0")', MAIN)
 
     def test_terrain_builds_explicit_overview_pyramid_to_zoom0(self):

@@ -306,6 +306,17 @@ private fun RoadTrackerApp(
     var clearAreaProgress by remember { mutableFloatStateOf(0f) }
     var clearAreaRunning by remember { mutableStateOf(false) }
     var showAreaSelection by remember { mutableStateOf(false) }
+    // Hilal's notice: pressing the visible-area download before the
+    // complete Oman pack is installed shows this for 3 seconds only.
+    var showCompletePackNotice by remember { mutableStateOf(false) }
+    var completePackNoticeTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(completePackNoticeTick) {
+        if (completePackNoticeTick > 0) {
+            showCompletePackNotice = true
+            delay(3000)
+            showCompletePackNotice = false
+        }
+    }
     var selectionSideKm by remember { mutableFloatStateOf(25f) }
     var selectionConfirmLarge by remember { mutableStateOf(false) }
     var cameraTick by remember { mutableIntStateOf(0) }
@@ -2437,11 +2448,34 @@ private fun RoadTrackerApp(
                         // map selection box, where distance, area, exact
                         // tile count and labelled package-size estimate are
                         // shown with the download button under the box.
-                        showSettings = false
-                        selectionConfirmLarge = false
-                        showAreaSelection = true
+                        // Before the complete Oman pack (4 of 4 layers) is
+                        // installed, show his notice for 3 seconds instead
+                        // of navigating to the selection box.
+                        if (installedOmanLayers < 4) {
+                            completePackNoticeTick++
+                        } else {
+                            showSettings = false
+                            selectionConfirmLarge = false
+                            showAreaSelection = true
+                        }
                     }
                 ) { Text("تنزيل المنطقة الظاهرة") }
+                if (showCompletePackNotice) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 4.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        )
+                    ) {
+                        Text(
+                            "نزّل الحزمة كاملة أولًا",
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -2464,9 +2498,15 @@ private fun RoadTrackerApp(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                     enabled = mapInstance != null && !clearAreaRunning,
                     onClick = {
-                        showSettings = false
-                        selectionConfirmLarge = false
-                        showAreaSelection = true
+                        // Same gate as the visible-area button: no selection
+                        // box until the complete Oman pack is installed.
+                        if (installedOmanLayers < 4) {
+                            completePackNoticeTick++
+                        } else {
+                            showSettings = false
+                            selectionConfirmLarge = false
+                            showAreaSelection = true
+                        }
                     }
                 ) { Text("تحديد مربع على الخريطة وتنزيله") }
                 Column(

@@ -1,4 +1,4 @@
-"""1.30.0: visible-area button opens map selection box with size estimate."""
+"""1.31.0: complete-pack notice gates the selection box; 1.30.0 wiring kept."""
 import math, pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -73,9 +73,20 @@ class ClearAreaTest(unittest.TestCase):
         self.assertIn("fun estimatedPackageBytes", MGR)
         self.assertIn('"تنزيل المربع المحدد"', MAIN)
 
+    def test_complete_pack_notice_gates_selection(self):
+        # Hilal: before the complete Oman pack (4 of 4) is installed,
+        # pressing the visible-area button shows the notice for
+        # 3 seconds and does not navigate to the selection box.
+        self.assertIn("نزّل الحزمة كاملة أولًا", MAIN)
+        self.assertIn("installedOmanLayers < 4", MAIN)
+        self.assertIn("delay(3000)", MAIN)
+        self.assertIn("showCompletePackNotice = false", MAIN)
+        # Both selection-box entry points are gated.
+        self.assertEqual(MAIN.count("completePackNoticeTick++"), 2)
+
     def test_version(self):
-        self.assertIn("versionCode = 31", GRADLE)
-        self.assertIn('versionName = "1.30.0"', GRADLE)
+        self.assertIn("versionCode = 32", GRADLE)
+        self.assertIn('versionName = "1.31.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()
