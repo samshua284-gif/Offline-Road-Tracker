@@ -12,7 +12,7 @@ class MapInterfaceLayoutTest(unittest.TestCase):
             self.assertEqual(MAIN.count(label),1,label)
             self.assertGreater(MAIN.index(label),settings)
         # hide-track also remains in trip-details dialog, but map copy is gone:
-        self.assertEqual(MAIN.count('"إخفاء المسار"'),2)
+        self.assertEqual(MAIN.count('"إخفاء المسار"'),3)
         self.assertGreater(MAIN.rindex('"إخفاء المسار"'),settings)
     def test_settings_and_layers_still_reachable(self):
         self.assertIn('onClick = { showSettings = true }',MAIN)
@@ -29,8 +29,8 @@ class MapInterfaceLayoutTest(unittest.TestCase):
         self.assertEqual(MAIN.count('contentColor = Color(0xFF616161)'),5)
         self.assertGreaterEqual(MAIN.count('tint = Color(0xFF616161)'),4)
     def test_version(self):
-        self.assertIn('versionCode = 68',GRADLE); self.assertIn('versionName = "1.67.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.67.0")',MAIN)
+        self.assertIn('versionCode = 69',GRADLE); self.assertIn('versionName = "1.68.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.68.0")',MAIN)
         self.assertIn('contentDescription = "البوصلة"',MAIN)
         self.assertIn('addOnCameraMoveListener',MAIN)
         self.assertIn('.bearing(0.0)',MAIN)

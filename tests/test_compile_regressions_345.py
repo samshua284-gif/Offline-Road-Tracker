@@ -24,8 +24,8 @@ class CompileRegressions345Test(unittest.TestCase):
         self.assertNotIn("(mapHeightPx * 0.55f)", MAIN)
 
     def test_version_unchanged(self):
-        self.assertIn("versionCode = 68", GRADLE)
-        self.assertIn('versionName = "1.67.0"', GRADLE)
+        self.assertIn("versionCode = 69", GRADLE)
+        self.assertIn('versionName = "1.68.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()

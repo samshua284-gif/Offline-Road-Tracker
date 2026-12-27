@@ -494,6 +494,9 @@ private fun RoadTrackerApp(
     var tripRecording by remember { mutableStateOf(false) }
     var tripPaused by remember { mutableStateOf(false) }
     var showRouteNameDialog by remember { mutableStateOf(false) }
+    var displayedSavedTrip by remember { mutableStateOf<TripSummary?>(null) }
+    var tripPendingDelete by remember { mutableStateOf<TripSummary?>(null) }
+    var showDeleteRouteDialog by remember { mutableStateOf(false) }
     var routeNameDraft by remember { mutableStateOf("") }
     var recordingFollowZoomDone by remember { mutableStateOf(false) }
     var tripPanelExpanded by remember { mutableStateOf(true) }
@@ -868,6 +871,44 @@ private fun RoadTrackerApp(
         }
     }.getOrDefault(emptyList())
     var tripHistory by remember { mutableStateOf(loadTripHistory()) }
+    fun persistTripHistory(items: List<TripSummary>) {
+        val array = JSONArray()
+        items.forEach { item ->
+            val points = JSONArray()
+            item.routePoints.forEach { point ->
+                points.put(JSONObject().put("lat", point.latitude).put("lon", point.longitude))
+            }
+            array.put(JSONObject().apply {
+                put("duration", item.durationSeconds)
+                put("distance", item.distanceMeters.toDouble())
+                put("averageSpeed", item.averageSpeedKmh.toDouble())
+                put("savedAt", item.savedAt)
+                put("name", item.name)
+                put("routePoints", points)
+            })
+        }
+        context.getSharedPreferences("trip_history", android.content.Context.MODE_PRIVATE)
+            .edit().putString("items", array.toString()).commit()
+        tripHistory = items
+    }
+    fun deleteDisplayedRoute() {
+        val saved = tripPendingDelete ?: displayedSavedTrip
+        if (saved != null) {
+            persistTripHistory(tripHistory.filterNot {
+                it.savedAt == saved.savedAt && it.name == saved.name
+            })
+        }
+        // Clear the live copy too, or the one-second poll would
+        // redraw the deleted line immediately.
+        context.getSharedPreferences("trip_live", android.content.Context.MODE_PRIVATE)
+            .edit().putString("route_points", "[]").commit()
+        routePoints = emptyList()
+        displayedSavedTrip = null
+        tripPendingDelete = null
+        selectedTrip = null
+        showDeleteRouteDialog = false
+        locationMessage = "تم حذف المسار من الخريطة"
+    }
     // Slightly smaller luminous blue dot with a subtle glow and a small
     // white ring, like Guardian. Added as the topmost style layers so it
     // draws above road, satellite, hybrid, terrain, clear-area imagery,
@@ -1522,11 +1563,13 @@ private fun RoadTrackerApp(
             }
             val savedPoints = runCatching { JSONArray(live.getString("route_points", "[]") ?: "[]") }
                 .getOrDefault(JSONArray())
-            routePoints = (0 until savedPoints.length()).mapNotNull { index ->
+            if (active || displayedSavedTrip == null) {
+                routePoints = (0 until savedPoints.length()).mapNotNull { index ->
                 val point = savedPoints.optJSONObject(index) ?: return@mapNotNull null
                 val lat = point.optDouble("lat", Double.NaN)
                 val lon = point.optDouble("lon", Double.NaN)
                 if (lat.isFinite() && lon.isFinite()) LatLng(lat, lon) else null
+                }
             }
             val startedAt = live.getLong("started_at", 0L)
             if (active && startedAt > 0L) {
@@ -2443,6 +2486,7 @@ private fun RoadTrackerApp(
                                             context, Manifest.permission.ACCESS_COARSE_LOCATION
                                         ) == PackageManager.PERMISSION_GRANTED
                                         if (fine || coarse) {
+                                            displayedSavedTrip = null
                                             tripSeconds = 0
                                             tripDistanceMeters = 0f
                                             tripSpeedKmh = 0f
@@ -2501,6 +2545,33 @@ private fun RoadTrackerApp(
                                     )
                                 }
                             }
+                            }
+                            if (!tripRecording && routePoints.size >= 2) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedButton(
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            routeVisible = !routeVisible
+                                            appPreferences.edit()
+                                                .putBoolean("route_visible", routeVisible).apply()
+                                        }
+                                    ) {
+                                        Text(if (routeVisible) "إخفاء المسار" else "إظهار المسار", maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = Color(0xFFC62828)
+                                        ),
+                                        onClick = {
+                                            tripPendingDelete = displayedSavedTrip
+                                            showDeleteRouteDialog = true
+                                        }
+                                    ) { Text("حذف المسار", maxLines = 1) }
+                                }
                             }
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -2791,6 +2862,31 @@ private fun RoadTrackerApp(
                 }
             )
         }
+        if (showDeleteRouteDialog) {
+            AlertDialog(
+                onDismissRequest = { showDeleteRouteDialog = false; tripPendingDelete = null },
+                title = { Text("حذف المسار؟") },
+                text = {
+                    Text(
+                        if ((tripPendingDelete ?: displayedSavedTrip) != null) {
+                            "سيُحذف هذا الطريق المحفوظ ويختفي خطه من الخريطة فورًا."
+                        } else {
+                            "سيختفي خط المسار الحالي من الخريطة فورًا."
+                        }
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { deleteDisplayedRoute() }) {
+                        Text("حذف المسار", color = Color(0xFFC62828))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showDeleteRouteDialog = false; tripPendingDelete = null
+                    }) { Text("إلغاء") }
+                }
+            )
+        }
         selectedTrip?.let { trip ->
             AlertDialog(
                 onDismissRequest = { selectedTrip = null },
@@ -2818,6 +2914,7 @@ private fun RoadTrackerApp(
                             onClick = {
                                 if (!tripRecording && trip.routePoints.isNotEmpty()) {
                                     routePoints = trip.routePoints
+                                    displayedSavedTrip = trip
                                     routeVisible = true
                                     appPreferences.edit().putBoolean("route_visible", true).apply()
                                     selectedTrip = null
@@ -2835,6 +2932,12 @@ private fun RoadTrackerApp(
                         }
                         TextButton(onClick = { selectedTrip = null }) { Text("إغلاق") }
                     }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        tripPendingDelete = trip
+                        showDeleteRouteDialog = true
+                    }) { Text("حذف المسار", color = Color(0xFFC62828)) }
                 }
             )
         }
@@ -3049,6 +3152,17 @@ private fun RoadTrackerApp(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(if (routeVisible) "إخفاء المسار" else "إظهار المسار") }
+                        OutlinedButton(
+                            enabled = routePoints.size >= 2 && !tripRecording,
+                            onClick = {
+                                tripPendingDelete = displayedSavedTrip
+                                showDeleteRouteDialog = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = Color(0xFFC62828)
+                            )
+                        ) { Text("حذف المسار") }
                         Divider()
                         Text("الإرشاد الصوتي", style = MaterialTheme.typography.titleMedium)
                         Row(
@@ -3163,6 +3277,14 @@ private fun RoadTrackerApp(
                                                     item.durationSeconds % 60,
                                                     item.averageSpeedKmh
                                                 ))
+                                            },
+                                            trailingContent = {
+                                                TextButton(onClick = {
+                                                    tripPendingDelete = item
+                                                    showDeleteRouteDialog = true
+                                                }) {
+                                                    Text("حذف", color = Color(0xFFC62828))
+                                                }
                                             }
                                         )
                                     }
@@ -3715,7 +3837,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.67.0")
+                        Text("الإصدار 1.68.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

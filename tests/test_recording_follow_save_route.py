@@ -1,4 +1,4 @@
-"""1.67.0: recording follow, blue dot, named route save (Hilal)."""
+"""1.68.0: recording follow, hide/delete route, blue dot, named route save (Hilal)."""
 import pathlib
 import unittest
 
@@ -52,10 +52,27 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 68", GRADLE)
-        self.assertIn('versionName = "1.67.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.67.0")', MAIN)
+        self.assertIn("versionCode = 69", GRADLE)
+        self.assertIn('versionName = "1.68.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.68.0")', MAIN)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeleteRouteTest(unittest.TestCase):
+    def test_hide_delete_controls_visible(self):
+        self.assertIn('if (!tripRecording && routePoints.size >= 2)', MAIN)
+        self.assertGreaterEqual(MAIN.count('"حذف المسار"'), 4)
+        self.assertIn('"إخفاء المسار"', MAIN)
+        self.assertIn('title = { Text("حذف المسار؟") }', MAIN)
+
+    def test_delete_removes_line_and_saved_route(self):
+        self.assertIn("fun deleteDisplayedRoute()", MAIN)
+        self.assertIn('putString("route_points", "[]").commit()', MAIN)
+        self.assertIn("routePoints = emptyList()", MAIN)
+        self.assertIn("persistTripHistory(tripHistory.filterNot", MAIN)
+        self.assertIn("displayedSavedTrip = trip", MAIN)
+        # Poll must not overwrite a displayed saved route.
+        self.assertIn("if (active || displayedSavedTrip == null)", MAIN)
