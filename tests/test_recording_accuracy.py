@@ -18,9 +18,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class RecordingAccuracyTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 73", GRADLE)
-        self.assertIn('versionName = "1.72.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.72.0")', MAIN)
+        self.assertIn("versionCode = 74", GRADLE)
+        self.assertIn('versionName = "1.73.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.73.0")', MAIN)
 
     def test_profile_numbers_are_the_shown_numbers(self):
         self.assertIn('HIGH("high", 3_000L, 5f, 25f)', PROFILE)
@@ -53,7 +53,7 @@ class RecordingAccuracyTest(unittest.TestCase):
     def test_service_uses_profile_for_real(self):
         self.assertIn("active.intervalMs, active.minDistanceMeters", SERVICE)
         self.assertIn("location.accuracy > profile.maxAccuracyMeters", SERVICE)
-        self.assertIn("previous.distanceTo(location) >= 2f", SERVICE)  # dense walking line (1.72.0)
+        self.assertIn("previous.distanceTo(location) >= 2f", SERVICE)  # dense walking line (1.73.0)
         self.assertIn("now - lastRouteSaveAt >= profile.intervalMs", SERVICE)
         self.assertIn('putFloat("accuracy_meters"', SERVICE)
         # Old decorative fixed values are gone.

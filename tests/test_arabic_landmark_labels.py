@@ -1,4 +1,4 @@
-"""1.72.0: Arabic landmark labels first, English kept if untranslated."""
+"""1.73.0: Arabic landmark labels first, English kept if untranslated."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KT = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text(encoding="utf-8")
@@ -25,8 +25,8 @@ class ArabicLandmarkLabelsTest(unittest.TestCase):
         self.assertIn('.put("text-allow-overlap", false)', KT)
         self.assertIn('.put("text-ignore-placement", false)', KT)
     def test_version(self):
-        self.assertIn("versionCode = 73", GRADLE)
-        self.assertIn('versionName = "1.72.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.72.0")', MAIN)
+        self.assertIn("versionCode = 74", GRADLE)
+        self.assertIn('versionName = "1.73.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.73.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

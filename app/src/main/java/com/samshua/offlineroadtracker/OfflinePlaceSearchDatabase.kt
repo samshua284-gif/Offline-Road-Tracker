@@ -365,17 +365,26 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
      */
     fun mapLabelFeaturesJson(limit: Int = 30000): String {
         fun nameKey(raw: String): String {
+            // One key per real place however sources spell it: Arabic
+            // hamza/alef and ya/ta-marbuta variants, diacritics and
+            // tatweel fold together, and an administrative prefix
+            // (wilaya/governorate/city) does not make a second label
+            // beside the town itself (field screenshot).
             var key = raw.lowercase(java.util.Locale.ROOT)
+                .replace(Regex("[\\u064B-\\u0652\\u0670\\u0640]"), "")
+                .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
+                .replace('ى', 'ي').replace('ة', 'ه')
                 .replace(Regex("[\\p{Punct}]+"), " ")
                 .replace(Regex("\\s+"), " ").trim()
             for (prefix in listOf("wadi ", "wady ", "jabal ", "jebel ", "mount ",
-                    "وادي ", "شعب ", "جبل ", "ال")) {
+                    "وادي ", "شعب ", "جبل ", "ولايه ", "محافظه ", "مدينه ", "ال")) {
                 if (key.startsWith(prefix)) { key = key.removePrefix(prefix).trim(); break }
             }
             return key
         }
         data class Row(val name: String, val altName: String, val category: String,
-                       val source: String, val lat: Double, val lon: Double)
+                       val source: String, val lat: Double, val lon: Double,
+                       val alternateNames: List<String> = emptyList())
         val rows = mutableListOf<Row>()
         readableDatabase.rawQuery(
             // Every searchable name also draws on the map in all four
@@ -399,7 +408,9 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                     ?: arabicAlternate
                     ?: cursor.getString(0)?.takeIf { it.isNotBlank() } ?: continue
                 rows.add(Row(display, cursor.getString(0) ?: "",
-                    cursor.getString(4) ?: "", cursor.getString(5) ?: "", lat, lon))
+                    cursor.getString(4) ?: "", cursor.getString(5) ?: "", lat, lon,
+                    (cursor.getString(6) ?: "").split('|')
+                        .map { it.trim() }.filter { it.isNotBlank() }))
             }
         }
         // HOT waterways already carry line labels in every vector package;
@@ -433,8 +444,11 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             val cellLon = kotlin.math.round(row.lon * 20).toInt()
             if (family == "waterway" &&
                 (nameKey(row.name) to (cellLat to cellLon)) in vectorWaterwayKeys) continue
-            val keys = listOf(nameKey(row.name), nameKey(row.altName))
-                .filter { it.isNotBlank() }.distinct()
+            // Every spelling a source carries for this place claims
+            // the same spot, so a second source naming it in Arabic,
+            // English or an alternate cannot draw it again nearby.
+            val keys = (listOf(row.name, row.altName) + row.alternateNames)
+                .map { nameKey(it) }.filter { it.isNotBlank() }.distinct()
             val duplicate = keys.any { key ->
                 keptByName[key]?.any { (keptLat, keptLon) ->
                     kotlin.math.abs(keptLat - row.lat) <= 0.30 &&

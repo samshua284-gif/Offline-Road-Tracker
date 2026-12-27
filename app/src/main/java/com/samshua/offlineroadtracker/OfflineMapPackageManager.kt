@@ -1066,6 +1066,18 @@ internal class OfflineMapPackageManager(context: Context) {
                             val orderedLabels = (0 until configs.length()).map { configs.getJSONObject(it) }
                                 .sortedBy { it.getInt("priority") }
                             for (label in orderedLabels) {
+                                // Populated-place names draw once from the
+                                // deduplicated offline place index above
+                                // every layer (Arabic first, English kept
+                                // where no translation exists). The vector
+                                // pack labelling the same town again beside
+                                // it repeated the name (field screenshot:
+                                // the town name twice side by side), so the
+                                // pack's populated_places labels are skipped
+                                // here in road, satellite, hybrid and
+                                // terrain alike; geometry still draws.
+                                if (label.optString("sourceLayer") ==
+                                    "populated_places") continue
                                 // Cultural names start with their dots at
                                 // zoom 8 even when an older installed pack
                                 // declares 9, so dot and name appear together.
