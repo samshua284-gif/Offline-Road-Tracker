@@ -424,6 +424,20 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 row.category.startsWith("relief:") -> Triple(10, 10, 11.0)
                 else -> Triple(11, 11, 11.0)
             }
+            // Keep edge labels inside the land they name (field
+            // screenshot: the Ja'alan label sat outside the coast).
+            // East-coast names anchor right so the text extends inland
+            // to the west; north-coast names anchor top so the text
+            // sits below the point; west and south edges mirror this.
+            // Interior labels keep the centred anchor, so density and
+            // dedupe are unchanged.
+            val anchor = when {
+                row.lon >= 58.8 && row.lat in 16.0..23.9 -> "right"
+                row.lat >= 24.0 && row.lon in 51.5..56.8 -> "top"
+                row.lon <= 52.8 && row.lat in 16.0..26.5 -> "left"
+                row.lat <= 17.2 && row.lon in 52.0..59.9 -> "bottom"
+                else -> "center"
+            }
             val color = when (family) {
                 "waterway", "valley" -> "#1D5F7A"
                 "mountain", "relief" -> "#6B4A2A"
@@ -434,7 +448,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                     .put("properties", JSONObject()
                         .put("name", row.name).put("category", row.category)
                         .put("minZoom", minZoom).put("priority", priority)
-                        .put("textSize", textSize).put("color", color))
+                        .put("textSize", textSize).put("color", color).put("anchor", anchor))
                     .put("geometry", JSONObject().put("type", "Point")
                         .put("coordinates", JSONArray().put(row.lon).put(row.lat)))
             )

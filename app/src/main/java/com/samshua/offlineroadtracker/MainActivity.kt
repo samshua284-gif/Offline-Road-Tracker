@@ -377,6 +377,9 @@ private fun RoadTrackerApp(
     }
     var offlineSearchResults by remember { mutableStateOf<List<OfflinePlaceResult>>(emptyList()) }
     var searchMarker by remember { mutableStateOf<Marker?>(null) }
+    var searchMarkerRemoval by remember { mutableStateOf<Runnable?>(null) }
+    var locationSearchListener by remember { mutableStateOf<android.location.LocationListener?>(null) }
+    var locationSearchTimeout by remember { mutableStateOf<Runnable?>(null) }
     val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
     var placeImportStatus by remember { mutableStateOf("") }
     var placeImportRunning by remember { mutableStateOf(false) }
@@ -654,7 +657,7 @@ private fun RoadTrackerApp(
                                                     .put(JSONArray().put("+")
                                                         .put(JSONArray().put("get").put("textSize")).put(5.0)))
                                                 .put("symbol-sort-key", JSONArray().put("get").put("priority"))
-                                                .put("text-anchor", "center")
+                                                .put("text-anchor", JSONArray().put("get").put("anchor"))
                                                 .put("text-allow-overlap", false)
                                                 .put("text-ignore-placement", false)
                                                 .put("text-padding", 4))
@@ -746,12 +749,29 @@ private fun RoadTrackerApp(
         }
     }
 
+    // Ordered: the red search pin shows for 20 seconds, then disappears.
+    // A newer search replaces the pin and restarts its 20 seconds.
+    fun showSearchMarker(map: MapLibreMap, point: LatLng, title: String) {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        searchMarkerRemoval?.let { handler.removeCallbacks(it) }
+        searchMarker?.let { map.removeMarker(it) }
+        val marker = map.addMarker(MarkerOptions().position(point).title(title))
+        searchMarker = marker
+        val removal = Runnable {
+            if (searchMarker == marker) {
+                map.removeMarker(marker)
+                searchMarker = null
+            }
+        }
+        searchMarkerRemoval = removal
+        handler.postDelayed(removal, 20_000L)
+    }
+
     fun selectOfflinePlace(place: OfflinePlaceResult) {
         val point = LatLng(place.latitude, place.longitude)
         mapView.getMapAsync { map ->
             map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
-            searchMarker?.let { map.removeMarker(it) }
-            searchMarker = map.addMarker(MarkerOptions().position(point).title(place.displayName))
+            showSearchMarker(map, point, place.displayName)
             // Tapping a search result only moves to it and marks it; the
             // save/copy coordinates box opens only on a slightly long press.
             selectedMapCoordinate = null
@@ -784,8 +804,7 @@ private fun RoadTrackerApp(
             val point = LatLng(latitude, longitude)
             mapView.getMapAsync { map ->
                 map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
-                searchMarker?.let { map.removeMarker(it) }
-                searchMarker = map.addMarker(MarkerOptions().position(point).title("الموقع المحدد"))
+                showSearchMarker(map, point, "الموقع المحدد")
                 selectedMapCoordinate = null
                 searchStatus = ""
             }
@@ -849,20 +868,93 @@ private fun RoadTrackerApp(
                 notifyLocation("خدمات الموقع مغلقة. فعّل الموقع من لوحة الإعدادات السريعة أو إعدادات الجهاز ثم أعد المحاولة.")
                 return
             }
-            val location = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?: manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            if (location == null) {
-                notifyLocation("خدمات الموقع مفعّلة، لكن لم يتوفر موقع حديث بعد. انتظر قليلاً ثم أعد المحاولة.")
+            if (locationSearchListener != null) {
+                notifyLocation("جارٍ تحديد موقعك الآن…")
                 return
             }
-            mapView.getMapAsync { map ->
-                map.animateCamera(
-                    org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
-                        LatLng(location.latitude, location.longitude), 15.0
-                    )
-                )
+            // Field report: location did not show on the first try and
+            // services delayed more. The old code only read the last
+            // known fix and told the user to retry when none existed.
+            // Now one tap shows the last known fix at once when present
+            // and actively requests a fresh fix from every enabled
+            // provider at the same time, offline from the phone itself.
+            val providers = mutableListOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER
+            )
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                providers.add(LocationManager.FUSED_PROVIDER)
             }
-            notifyLocation("تم تحديد موقعك الحالي")
+            val enabledProviders = providers.filter { provider ->
+                runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+            }.ifEmpty { providers }
+            fun showLocation(location: android.location.Location) {
+                if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
+                mapView.getMapAsync { map ->
+                    map.animateCamera(
+                        org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
+                            LatLng(location.latitude, location.longitude), 15.0
+                        )
+                    )
+                }
+            }
+            val lastKnown = enabledProviders.mapNotNull { provider ->
+                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            }.maxByOrNull { it.time }
+            if (lastKnown != null) {
+                showLocation(lastKnown)
+                locationMessage = "جارٍ تحديث موقعك…"
+            } else {
+                notifyLocation("جارٍ تحديد موقعك من أول محاولة…")
+            }
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            var bestAccuracy = Float.MAX_VALUE
+            var shownFresh = false
+            lateinit var listener: android.location.LocationListener
+            fun stopSearch() {
+                runCatching { manager.removeUpdates(listener) }
+                locationSearchTimeout?.let { handler.removeCallbacks(it) }
+                locationSearchTimeout = null
+                locationSearchListener = null
+            }
+            listener = android.location.LocationListener { location ->
+                val accuracy = if (location.hasAccuracy()) location.accuracy else Float.MAX_VALUE
+                // First fresh fix shows at once; a more accurate fix
+                // arriving shortly after recentres, then listening stops.
+                if (!shownFresh || accuracy < bestAccuracy) {
+                    shownFresh = true
+                    bestAccuracy = accuracy
+                    showLocation(location)
+                    locationMessage = "تم تحديد موقعك الحالي"
+                }
+                if (accuracy <= 30f) stopSearch()
+            }
+            locationSearchListener = listener
+            enabledProviders.forEach { provider ->
+                runCatching {
+                    manager.requestLocationUpdates(provider, 0L, 0f, listener, android.os.Looper.getMainLooper())
+                }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                // getCurrentLocation wakes the provider immediately
+                // instead of waiting for its next scheduled update.
+                enabledProviders.forEach { provider ->
+                    runCatching {
+                        manager.getCurrentLocation(
+                            provider, null, context.mainExecutor
+                        ) { location -> if (location != null) listener.onLocationChanged(location) }
+                    }
+                }
+            }
+            val timeout = Runnable {
+                val hadFresh = shownFresh
+                stopSearch()
+                if (!hadFresh) {
+                    notifyLocation("لم تصل إشارة موقع بعد. ابقَ في مكان مفتوح ثم اضغط موقعي مرة أخرى.")
+                }
+            }
+            locationSearchTimeout = timeout
+            handler.postDelayed(timeout, 45_000L)
         } catch (_: SecurityException) {
             notifyLocation("يرجى السماح للتطبيق بالوصول إلى الموقع")
         } catch (_: Exception) {
@@ -2255,7 +2347,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.27.0")
+                        Text("الإصدار 1.28.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

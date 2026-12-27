@@ -806,6 +806,14 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("text-color", label.optString("textColor", "#34312B"))
                                         .put("text-halo-color", label.optString("haloColor", "#FFF8EC"))
                                         .put("text-halo-width", if (onImagery) maxOf(label.optDouble("haloWidth", 1.25), 2.0) else label.optDouble("haloWidth", 1.25)))
+                                if (label.optString("placement", "point") == "point") {
+                                    // Edge point labels may pull inside the
+                                    // land instead of hanging over the coast.
+                                    labelLayer.getJSONObject("layout")
+                                        .put("text-variable-anchor", JSONArray().put("center").put("right")
+                                            .put("left").put("top").put("bottom"))
+                                        .put("text-radial-offset", 0.3)
+                                }
                                 label.optString("geometryType").takeIf { it.isNotBlank() }?.let { geometryType ->
                                     labelLayer.put("filter", JSONArray().put("==")
                                         .put(JSONArray().put("geometry-type")).put(geometryType))
