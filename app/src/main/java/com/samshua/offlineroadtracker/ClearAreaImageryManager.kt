@@ -36,16 +36,24 @@ internal data class ClearAreaInfo(
     val tileCount: Long,
     val bytes: Long,
     val createdAt: Long,
-    val complete: Boolean
+    val complete: Boolean,
+    val west: Double = 0.0,
+    val south: Double = 0.0,
+    val east: Double = 0.0,
+    val north: Double = 0.0,
+    val widthKm: Double = 0.0
 )
 
 internal class ClearAreaImageryManager(context: Context) {
+    @Volatile private var cancelled = false
+    fun cancelDownload() { cancelled = true }
     private val root = File(context.applicationContext.filesDir, "clear-areas")
 
     companion object {
-        const val MIN_ZOOM = 12
+        const val MIN_ZOOM = 10
         const val MAX_ZOOM = 17
-        const val MAX_TILES = 12_000
+        const val MAX_TILES = 25_000
+        const val MAX_SIDE_KM = 500.0
         const val ATTRIBUTION =
             "Esri, Maxar, Earthstar Geographics, and the GIS User Community"
         private const val TILE_URL =
@@ -99,6 +107,39 @@ internal class ClearAreaImageryManager(context: Context) {
     fun plannedTileCount(centerLat: Double, centerLon: Double, radiusKm: Double): Int =
         plan(centerLat, centerLon, radiusKm).size
 
+    /** Square selection box bounds around a centre, side capped at 500 km. */
+    fun boundsForSquare(centerLat: Double, centerLon: Double, sideKm: Double): DoubleArray =
+        bounds(centerLat, centerLon, sideKm.coerceIn(1.0, MAX_SIDE_KM) / 2.0)
+
+    private fun planBounds(west: Double, south: Double, east: Double, north: Double): List<Tile> {
+        val centerLat = (south + north) / 2.0
+        val centerLon = (west + east) / 2.0
+        val widthKm = (east - west) * 111.32 * cos(Math.toRadians(centerLat)).coerceAtLeast(0.2)
+        val tiles = mutableListOf<Tile>()
+        for (zoom in MIN_ZOOM..MAX_ZOOM) {
+            // Guardian-style taper: the whole box at wide zooms, deep
+            // detail toward the centre, so a 500 km box stays finite.
+            val maxWidthKm = when {
+                zoom <= 12 -> widthKm
+                zoom == 13 -> minOf(widthKm, 300.0)
+                zoom == 14 -> minOf(widthKm, 120.0)
+                zoom == 15 -> minOf(widthKm, 60.0)
+                zoom == 16 -> minOf(widthKm, 30.0)
+                else -> minOf(widthKm, 15.0)
+            }
+            val fraction = if (widthKm > 0) (maxWidthKm / widthKm).coerceIn(0.0, 1.0) else 1.0
+            val halfLon = (east - west) / 2.0 * fraction
+            val halfLat = (north - south) / 2.0 * fraction
+            val x0 = tileX(centerLon - halfLon, zoom); val x1 = tileX(centerLon + halfLon, zoom)
+            val y0 = tileY(centerLat + halfLat, zoom); val y1 = tileY(centerLat - halfLat, zoom)
+            for (x in x0..x1) for (y in y0..y1) tiles.add(Tile(zoom, x, y))
+        }
+        return tiles
+    }
+
+    fun plannedTileCountBounds(west: Double, south: Double, east: Double, north: Double): Int =
+        planBounds(west, south, east, north).size
+
     fun list(): List<ClearAreaInfo> {
         if (!root.isDirectory) return emptyList()
         return root.listFiles().orEmpty()
@@ -117,7 +158,10 @@ internal class ClearAreaImageryManager(context: Context) {
                         tileCount = meta.optLong("tileCount"),
                         bytes = meta.optLong("bytes"),
                         createdAt = meta.optLong("createdAt"),
-                        complete = meta.optBoolean("complete")
+                        complete = meta.optBoolean("complete"),
+                        west = meta.optDouble("west"), south = meta.optDouble("south"),
+                        east = meta.optDouble("east"), north = meta.optDouble("north"),
+                        widthKm = meta.optDouble("widthKm")
                     )
                 }.getOrNull()
             }
@@ -137,7 +181,9 @@ internal class ClearAreaImageryManager(context: Context) {
     /** Raster source for the downloaded tiles, bounded to the area. */
     fun sourceJson(area: ClearAreaInfo): JSONObject {
         val dir = File(root, area.id)
-        val b = bounds(area.centerLat, area.centerLon, area.radiusKm)
+        val b = if (area.east > area.west && area.north > area.south) {
+            doubleArrayOf(area.west, area.south, area.east, area.north)
+        } else bounds(area.centerLat, area.centerLon, area.radiusKm)
         return JSONObject()
             .put("type", "raster")
             .put(
@@ -169,6 +215,24 @@ internal class ClearAreaImageryManager(context: Context) {
      * tile count planned and the real bytes written so far; no size is
      * estimated before it is measured.
      */
+    fun downloadBounds(
+        west: Double, south: Double, east: Double, north: Double,
+        onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long) -> Unit,
+        onDone: (ClearAreaInfo) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val centerLat = (south + north) / 2.0
+        val centerLon = (west + east) / 2.0
+        val widthKm = (east - west) * 111.32 *
+            cos(Math.toRadians(centerLat)).coerceAtLeast(0.2)
+        downloadInternal(
+            centerLat, centerLon, widthKm / 2.0,
+            planBounds(west, south, east, north),
+            doubleArrayOf(west, south, east, north), widthKm,
+            onProgress, onDone, onError
+        )
+    }
+
     fun download(
         centerLat: Double,
         centerLon: Double,
@@ -177,9 +241,23 @@ internal class ClearAreaImageryManager(context: Context) {
         onDone: (ClearAreaInfo) -> Unit,
         onError: (String) -> Unit
     ) {
+        downloadInternal(
+            centerLat, centerLon, radiusKm,
+            plan(centerLat, centerLon, radiusKm), null, radiusKm * 2.0,
+            onProgress, onDone, onError
+        )
+    }
+
+    private fun downloadInternal(
+        centerLat: Double, centerLon: Double, radiusKm: Double,
+        tiles: List<Tile>, areaBounds: DoubleArray?, widthKm: Double,
+        onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long) -> Unit,
+        onDone: (ClearAreaInfo) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        cancelled = false
         Thread {
             runCatching {
-                val tiles = plan(centerLat, centerLon, radiusKm)
                 require(tiles.size <= MAX_TILES) {
                     "المنطقة كبيرة: ${tiles.size} بلاطة، والحد $MAX_TILES. اختر نصف قطر أصغر."
                 }
@@ -194,7 +272,8 @@ internal class ClearAreaImageryManager(context: Context) {
                 val futures = tiles.map { tile ->
                     pool.submit {
                         val file = File(dir, "${tile.zoom}/${tile.x}/${tile.y}.jpg")
-                        val ok = if (isValidJpeg(file)) true else fetchTile(tile, file)
+                        val ok = if (cancelled) false
+                            else if (isValidJpeg(file)) true else fetchTile(tile, file)
                         if (ok) bytes.addAndGet(file.length()) else failures.incrementAndGet()
                         val finished = done.incrementAndGet()
                         if (finished % 20 == 0 || finished == tiles.size) {
@@ -207,14 +286,17 @@ internal class ClearAreaImageryManager(context: Context) {
                 val complete = failures.get() == 0
                 val info = ClearAreaInfo(
                     id = id,
-                    name = "منطقة واضحة • نصف قطر ${radiusKm.toInt()} كم",
+                    name = "منطقة واضحة • مربع ${widthKm.toInt()} كم",
                     centerLat = centerLat, centerLon = centerLon,
                     radiusKm = radiusKm,
                     minZoom = MIN_ZOOM, maxZoom = MAX_ZOOM,
                     tileCount = tiles.size.toLong(),
                     bytes = bytes.get(),
                     createdAt = createdAt,
-                    complete = complete
+                    complete = complete,
+                    west = areaBounds?.get(0) ?: 0.0, south = areaBounds?.get(1) ?: 0.0,
+                    east = areaBounds?.get(2) ?: 0.0, north = areaBounds?.get(3) ?: 0.0,
+                    widthKm = widthKm
                 )
                 File(dir, "meta.json").writeText(
                     JSONObject()
@@ -224,10 +306,16 @@ internal class ClearAreaImageryManager(context: Context) {
                         .put("minZoom", MIN_ZOOM).put("maxZoom", MAX_ZOOM)
                         .put("tileCount", info.tileCount).put("bytes", info.bytes)
                         .put("createdAt", createdAt).put("complete", complete)
+                        .put("west", info.west).put("south", info.south)
+                        .put("east", info.east).put("north", info.north)
+                        .put("widthKm", widthKm)
                         .put("attribution", ATTRIBUTION)
                         .toString(),
                     Charsets.UTF_8
                 )
+                if (cancelled) {
+                    throw IllegalStateException("أُلغي التنزيل؛ المنطقة الجزئية محفوظة في القائمة ويمكن حذفها.")
+                }
                 if (!complete) {
                     throw IllegalStateException(
                         "تعذر تنزيل ${failures.get()} بلاطة من ${tiles.size}؛ " +

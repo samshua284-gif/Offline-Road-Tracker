@@ -16,6 +16,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -303,7 +305,10 @@ private fun RoadTrackerApp(
     var clearAreaStatus by remember { mutableStateOf("لا توجد مناطق واضحة منزّلة بعد") }
     var clearAreaProgress by remember { mutableFloatStateOf(0f) }
     var clearAreaRunning by remember { mutableStateOf(false) }
-    var clearAreaRadiusKm by remember { mutableStateOf(10.0) }
+    var showAreaSelection by remember { mutableStateOf(false) }
+    var selectionSideKm by remember { mutableFloatStateOf(25f) }
+    var selectionConfirmLarge by remember { mutableStateOf(false) }
+    var cameraTick by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
@@ -350,7 +355,10 @@ private fun RoadTrackerApp(
         val map = mapInstance
         if (map == null) { onDispose { } } else {
             mapBearing = map.cameraPosition.bearing
-            val listener = MapLibreMap.OnCameraMoveListener { mapBearing = map.cameraPosition.bearing }
+            val listener = MapLibreMap.OnCameraMoveListener {
+                mapBearing = map.cameraPosition.bearing
+                cameraTick++
+            }
             map.addOnCameraMoveListener(listener)
             onDispose { map.removeOnCameraMoveListener(listener) }
         }
@@ -1154,6 +1162,192 @@ private fun RoadTrackerApp(
         Scaffold { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
+                if (showAreaSelection) {
+                    // Adjustable selection box: pan the map under it and
+                    // size it with the slider, side at most 500 km.
+                    val tick = cameraTick
+                    val map = mapInstance
+                    val visible = map?.projection?.visibleRegion?.latLngBounds
+                    val center = map?.cameraPosition?.target
+                    val sideKm = selectionSideKm.toDouble().coerceIn(5.0, 500.0)
+                    val visibleWidthKm = if (visible != null && center != null) {
+                        (visible.longitudeEast - visible.longitudeWest) * 111.32 *
+                            kotlin.math.cos(Math.toRadians(center.latitude)).coerceAtLeast(0.2)
+                    } else sideKm
+                    val visibleHeightKm = if (visible != null) {
+                        (visible.latitudeNorth - visible.latitudeSouth) * 111.32
+                    } else sideKm
+                    val fractionW = (sideKm / visibleWidthKm).toFloat().coerceIn(0.08f, 0.96f)
+                    val fractionH = (sideKm / visibleHeightKm).toFloat().coerceIn(0.08f, 0.80f)
+                    Box(
+                        Modifier.fillMaxWidth(fractionW).fillMaxHeight(fractionH)
+                            .align(Alignment.Center)
+                            .border(
+                                3.dp, Color(0xFFD32F2F),
+                                RoundedCornerShape(4.dp)
+                            )
+                            .background(Color(0xFFD32F2F).copy(alpha = 0.08f))
+                    )
+                    val areaBounds = if (center != null) {
+                        clearAreaManager.boundsForSquare(
+                            center.latitude, center.longitude, sideKm
+                        )
+                    } else null
+                    val plannedTiles = if (areaBounds != null) {
+                        clearAreaManager.plannedTileCountBounds(
+                            areaBounds[0], areaBounds[1], areaBounds[2], areaBounds[3]
+                        )
+                    } else 0
+                    Card(
+                        modifier = Modifier.fillMaxWidth()
+                            .align(Alignment.BottomCenter).padding(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                        )
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "مربع التحديد: ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
+                                    " (الحد الأقصى 500 كم) • حرّك الخريطة تحت المربع",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Slider(
+                                value = selectionSideKm,
+                                onValueChange = {
+                                    selectionSideKm = it
+                                    selectionConfirmLarge = false
+                                },
+                                valueRange = 5f..500f,
+                                enabled = !clearAreaRunning
+                            )
+                            Text(
+                                "عدد البلاطات المحسوب بدقة قبل التنزيل: $plannedTiles بلاطة" +
+                                    " • الحجم الفعلي يُقاس أثناء التنزيل ولا يُخمَّن",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (plannedTiles > 3000) {
+                                Text(
+                                    "تنبيه: منطقة كبيرة. التنزيل قد يطول ويستهلك مساحة ورصيدًا" +
+                                        " كبيرين، والتفاصيل العميقة تتركز قرب وسط المربع كالحارس.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            if (clearAreaRunning) {
+                                LinearProgressIndicator(
+                                    progress = { clearAreaProgress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    enabled = areaBounds != null && !clearAreaRunning &&
+                                        plannedTiles in 1..25_000,
+                                    onClick = {
+                                        if (plannedTiles > 3000 && !selectionConfirmLarge) {
+                                            selectionConfirmLarge = true
+                                            clearAreaStatus =
+                                                "منطقة كبيرة: $plannedTiles بلاطة. اضغط التأكيد للمتابعة."
+                                        } else if (areaBounds != null) {
+                                            selectionConfirmLarge = false
+                                            clearAreaRunning = true
+                                            clearAreaProgress = 0f
+                                            clearAreaStatus =
+                                                "جارٍ تنزيل المربع المحدد: $plannedTiles بلاطة..."
+                                            clearAreaManager.downloadBounds(
+                                                west = areaBounds[0], south = areaBounds[1],
+                                                east = areaBounds[2], north = areaBounds[3],
+                                                onProgress = { doneTiles, totalTiles, doneBytes ->
+                                                    android.os.Handler(
+                                                        android.os.Looper.getMainLooper()
+                                                    ).post {
+                                                        clearAreaProgress =
+                                                            (doneTiles.toFloat() / totalTiles)
+                                                                .coerceIn(0f, 1f)
+                                                        clearAreaStatus =
+                                                            "تم تنزيل $doneTiles من $totalTiles بلاطة • " +
+                                                                "${doneBytes / (1024 * 1024)} MB مقاسة فعليًا"
+                                                    }
+                                                },
+                                                onDone = { area ->
+                                                    android.os.Handler(
+                                                        android.os.Looper.getMainLooper()
+                                                    ).post {
+                                                        clearAreaRunning = false
+                                                        clearAreaProgress = 1f
+                                                        clearAreas = clearAreaManager.list()
+                                                        activeClearAreaId = area.id
+                                                        appPreferences.edit().putString(
+                                                            "active_clear_area_id", area.id
+                                                        ).apply()
+                                                        val satellitePack =
+                                                            installedMapPackages.firstOrNull {
+                                                                it.layerType == "satellite" &&
+                                                                    it.region == "OM"
+                                                            } ?: installedMapPackages.firstOrNull {
+                                                                it.layerType == "hybrid" &&
+                                                                    it.region == "OM"
+                                                            }
+                                                        if (satellitePack != null) {
+                                                            activeOfflineMapPackageId =
+                                                                satellitePack.packageId
+                                                            appPreferences.edit().putString(
+                                                                "active_offline_map_package",
+                                                                satellitePack.packageId
+                                                            ).apply()
+                                                        }
+                                                        showAreaSelection = false
+                                                        clearAreaStatus =
+                                                            "اكتمل المربع الواضح وفُعّل • " +
+                                                                "${area.tileCount} بلاطة • " +
+                                                                "${area.bytes / (1024 * 1024)} MB • دون إنترنت الآن"
+                                                    }
+                                                },
+                                                onError = { message ->
+                                                    android.os.Handler(
+                                                        android.os.Looper.getMainLooper()
+                                                    ).post {
+                                                        clearAreaRunning = false
+                                                        clearAreas = clearAreaManager.list()
+                                                        clearAreaStatus =
+                                                            "تعذر إكمال المنطقة الواضحة: $message"
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        if (plannedTiles > 3000 && selectionConfirmLarge)
+                                            "أؤكد تنزيل المنطقة الكبيرة"
+                                        else "تنزيل المربع المحدد"
+                                    )
+                                }
+                                if (clearAreaRunning) {
+                                    OutlinedButton(onClick = {
+                                        clearAreaManager.cancelDownload()
+                                        clearAreaStatus = "جارٍ إلغاء التنزيل..."
+                                    }) { Text("إلغاء التنزيل") }
+                                } else {
+                                    OutlinedButton(onClick = {
+                                        showAreaSelection = false
+                                        selectionConfirmLarge = false
+                                    }) { Text("إغلاق التحديد") }
+                                }
+                            }
+                            if (!clearAreaRunning && clearAreaStatus.isNotBlank()) {
+                                Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
                 Column(
                     Modifier.fillMaxSize().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2258,91 +2452,19 @@ private fun RoadTrackerApp(
                 Text("مناطق واضحة كالحارس", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
-                    "حرّك الخريطة إلى المكان الذي تريده، ثم نزّل منطقة حول مركزها بصور قمر واضحة حقيقية حتى تكبير 17. تُحفظ على هاتفك وتظهر فوق القمر الصناعي والهجين دون إنترنت، وتبقى عُمان كاملة بدقة ١٠ أمتار أساسًا خارجها. التكبير العميق يغطي نصف القطر الأقرب للمركز حتى لا يتضخم التنزيل.",
+                    "ضع مربع تحديد على الخريطة واضبط حجمه بنفسك حتى 500 كم كحد أقصى، ثم نزّله بصور قمر واضحة حقيقية حتى تكبير 17. يظهر عدد البلاطات وتحذير الحجم قبل التنزيل. تُحفظ على هاتفك وتظهر فوق القمر الصناعي والهجين دون إنترنت، وتبقى عُمان كاملة بدقة ١٠ أمتار أساسًا خارجها. التكبير العميق يغطي نصف القطر الأقرب للمركز حتى لا يتضخم التنزيل.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(5.0, 10.0, 25.0).forEach { radius ->
-                        if (clearAreaRadiusKm == radius) {
-                            Button(onClick = { clearAreaRadiusKm = radius }) {
-                                Text("${radius.toInt()} كم")
-                            }
-                        } else {
-                            OutlinedButton(onClick = { clearAreaRadiusKm = radius }) {
-                                Text("${radius.toInt()} كم")
-                            }
-                        }
-                    }
-                }
                 Button(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                     enabled = mapInstance != null && !clearAreaRunning,
                     onClick = {
-                        val map = mapInstance
-                        if (map == null) {
-                            clearAreaStatus = "الخريطة غير جاهزة بعد"
-                        } else {
-                            val center = map.cameraPosition.target
-                            val planned = clearAreaManager.plannedTileCount(
-                                center.latitude, center.longitude, clearAreaRadiusKm
-                            )
-                            clearAreaRunning = true
-                            clearAreaProgress = 0f
-                            clearAreaStatus =
-                                "جارٍ تنزيل منطقة واضحة: $planned بلاطة حول مركز الخريطة..."
-                            clearAreaManager.download(
-                                centerLat = center.latitude,
-                                centerLon = center.longitude,
-                                radiusKm = clearAreaRadiusKm,
-                                onProgress = { doneTiles, totalTiles, doneBytes ->
-                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                        clearAreaProgress =
-                                            (doneTiles.toFloat() / totalTiles).coerceIn(0f, 1f)
-                                        clearAreaStatus =
-                                            "تم تنزيل $doneTiles من $totalTiles بلاطة • " +
-                                                "${doneBytes / (1024 * 1024)} MB مقاسة فعليًا"
-                                    }
-                                },
-                                onDone = { area ->
-                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                        clearAreaRunning = false
-                                        clearAreaProgress = 1f
-                                        clearAreas = clearAreaManager.list()
-                                        activeClearAreaId = area.id
-                                        appPreferences.edit()
-                                            .putString("active_clear_area_id", area.id).apply()
-                                        val satellitePack = installedMapPackages.firstOrNull {
-                                            it.layerType == "satellite" && it.region == "OM"
-                                        } ?: installedMapPackages.firstOrNull {
-                                            it.layerType == "hybrid" && it.region == "OM"
-                                        }
-                                        if (satellitePack != null) {
-                                            activeOfflineMapPackageId = satellitePack.packageId
-                                            appPreferences.edit().putString(
-                                                "active_offline_map_package",
-                                                satellitePack.packageId
-                                            ).apply()
-                                        }
-                                        clearAreaStatus =
-                                            "اكتملت المنطقة الواضحة وفُعّلت • ${area.tileCount} بلاطة • " +
-                                                "${area.bytes / (1024 * 1024)} MB • دون إنترنت الآن"
-                                    }
-                                },
-                                onError = { message ->
-                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                        clearAreaRunning = false
-                                        clearAreas = clearAreaManager.list()
-                                        clearAreaStatus = "تعذر إكمال المنطقة الواضحة: $message"
-                                    }
-                                }
-                            )
-                        }
+                        showSettings = false
+                        selectionConfirmLarge = false
+                        showAreaSelection = true
                     }
-                ) { Text("تنزيل منطقة واضحة حول مركز الخريطة") }
+                ) { Text("تحديد مربع على الخريطة وتنزيله") }
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
