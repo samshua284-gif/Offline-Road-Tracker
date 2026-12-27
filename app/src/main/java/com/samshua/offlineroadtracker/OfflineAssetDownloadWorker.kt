@@ -359,7 +359,10 @@ class OfflineAssetDownloadWorker(
                 .addTag(TAG_OFFLINE_ASSET_DOWNLOAD)
                 .addTag(TAG_LAYER_PREFIX + "country")
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30,
+                // Quick retry after a stall: WorkManager's minimum
+                // backoff, linear, instead of 30 s exponential silence.
+                // Partial segments stay, so only missing bytes resume.
+                .setBackoffCriteria(androidx.work.BackoffPolicy.LINEAR, 10,
                     java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
@@ -411,8 +414,8 @@ class OfflineAssetDownloadWorker(
                         .build()
                 )
                 .setBackoffCriteria(
-                    androidx.work.BackoffPolicy.EXPONENTIAL,
-                    30,
+                    androidx.work.BackoffPolicy.LINEAR,
+                    10,
                     java.util.concurrent.TimeUnit.SECONDS
                 )
                 .build()

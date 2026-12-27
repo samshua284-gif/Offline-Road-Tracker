@@ -41,10 +41,50 @@ class TripTrackingService : Service(), LocationListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_PAUSE -> {
+                // Hilal: pause beside stop. GPS listening stops, the
+                // duration freezes (pause time is subtracted), distance
+                // cannot grow, and the last point is dropped so resume
+                // never adds the jump travelled while paused.
+                val prefs = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
+                if (prefs.getBoolean("active", false) &&
+                    !prefs.getBoolean("paused", false)
+                ) {
+                    try { locationManager.removeUpdates(this) } catch (_: Exception) { }
+                    previousLocation = null
+                    prefs.edit().putBoolean("paused", true)
+                        .putLong("pause_started_at", System.currentTimeMillis())
+                        .putFloat("speed_kmh", 0f).apply()
+                    startForeground(NOTIFICATION_ID, buildNotification(paused = true))
+                }
+            }
+            ACTION_RESUME -> {
+                val prefs = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
+                if (prefs.getBoolean("active", false) &&
+                    prefs.getBoolean("paused", false)
+                ) {
+                    val pauseStartedAt = prefs.getLong("pause_started_at", 0L)
+                    val pausedTotal = prefs.getLong("paused_total_ms", 0L) +
+                        if (pauseStartedAt > 0L) {
+                            (System.currentTimeMillis() - pauseStartedAt)
+                                .coerceAtLeast(0L)
+                        } else 0L
+                    previousLocation = null
+                    prefs.edit().putBoolean("paused", false)
+                        .putLong("paused_total_ms", pausedTotal)
+                        .putLong("pause_started_at", 0L).apply()
+                    startForeground(NOTIFICATION_ID, buildNotification())
+                    requestGpsUpdates()
+                }
+            }
             ACTION_UPDATE_PROFILE -> {
                 // Accuracy changed mid-recording: re-request GPS updates with
-                // the new real interval/distance immediately.
-                if (getSharedPreferences(LIVE_PREFS, MODE_PRIVATE).getBoolean("active", false)) {
+                // the new real interval/distance immediately. While
+                // paused nothing listens until resume.
+                val livePrefs = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
+                if (livePrefs.getBoolean("active", false) &&
+                    !livePrefs.getBoolean("paused", false)
+                ) {
                     try { locationManager.removeUpdates(this) } catch (_: Exception) { }
                     requestGpsUpdates()
                 }
@@ -59,6 +99,9 @@ class TripTrackingService : Service(), LocationListener {
                 val prefs = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
                 if (intent?.action == ACTION_START) {
                     prefs.edit().putBoolean("active", true)
+                        .putBoolean("paused", false)
+                        .putLong("paused_total_ms", 0L)
+                        .putLong("pause_started_at", 0L)
                         .putLong("started_at", System.currentTimeMillis())
                         .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
                         .putString("route_points", "[]").apply()
@@ -67,8 +110,9 @@ class TripTrackingService : Service(), LocationListener {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForeground(NOTIFICATION_ID, buildNotification())
-                requestGpsUpdates()
+                val pausedNow = prefs.getBoolean("paused", false)
+                startForeground(NOTIFICATION_ID, buildNotification(paused = pausedNow))
+                if (!pausedNow) requestGpsUpdates()
             }
         }
         return START_STICKY
@@ -93,6 +137,9 @@ class TripTrackingService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
+        if (getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
+                .getBoolean("paused", false)
+        ) return
         // Publish the real measured accuracy radius even for a rejected fix,
         // so the interface shows measurement, not a decorative label.
         getSharedPreferences(LIVE_PREFS, MODE_PRIVATE).edit()
@@ -137,7 +184,14 @@ class TripTrackingService : Service(), LocationListener {
         try { locationManager.removeUpdates(this) } catch (_: Exception) { }
         val live = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
         val startedAt = live.getLong("started_at", 0L)
-        val duration = ((System.currentTimeMillis() - startedAt) / 1000L).toInt().coerceAtLeast(0)
+        var pausedMs = live.getLong("paused_total_ms", 0L)
+        val pauseStartedAt = live.getLong("pause_started_at", 0L)
+        if (live.getBoolean("paused", false) && pauseStartedAt > 0L) {
+            pausedMs += (System.currentTimeMillis() - pauseStartedAt)
+                .coerceAtLeast(0L)
+        }
+        val duration = ((System.currentTimeMillis() - startedAt - pausedMs) / 1000L)
+            .toInt().coerceAtLeast(0)
         val distance = live.getFloat("distance_meters", 0f)
         if (startedAt > 0L && duration > 0) {
             val average = (distance / 1000f) / (duration / 3600f)
@@ -154,7 +208,9 @@ class TripTrackingService : Service(), LocationListener {
             }
             history.edit().putString("items", updated.toString()).apply()
         }
-        live.edit().putBoolean("active", false).putFloat("speed_kmh", 0f).apply()
+        live.edit().putBoolean("active", false).putBoolean("paused", false)
+            .putLong("pause_started_at", 0L)
+            .putFloat("speed_kmh", 0f).apply()
         previousLocation = null
     }
 
@@ -166,11 +222,14 @@ class TripTrackingService : Service(), LocationListener {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(paused: Boolean = false): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID)
         else @Suppress("DEPRECATION") Notification.Builder(this)
         return builder.setContentTitle("مسجل الطريق")
-            .setContentText("تسجيل موقع الرحلة مستمر في الخلفية")
+            .setContentText(
+                if (paused) "تسجيل الرحلة موقوف مؤقتًا"
+                else "تسجيل موقع الرحلة مستمر في الخلفية"
+            )
             .setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).build()
     }
 
@@ -183,6 +242,8 @@ class TripTrackingService : Service(), LocationListener {
     companion object {
         const val ACTION_START = "com.samshua.offlineroadtracker.action.START_TRIP"
         const val ACTION_STOP = "com.samshua.offlineroadtracker.action.STOP_TRIP"
+        const val ACTION_PAUSE = "com.samshua.offlineroadtracker.action.PAUSE_TRIP"
+        const val ACTION_RESUME = "com.samshua.offlineroadtracker.action.RESUME_TRIP"
         const val ACTION_UPDATE_PROFILE = "com.samshua.offlineroadtracker.action.UPDATE_PROFILE"
         private const val CHANNEL_ID = "trip_tracking"
         private const val NOTIFICATION_ID = 2001

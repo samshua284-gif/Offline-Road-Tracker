@@ -27,7 +27,7 @@ object AtomicFileDownloader {
     private const val PARALLEL_CONNECTIONS = 8
     private const val PARALLEL_MIN_BYTES = 8L * 1024 * 1024
     private const val BUFFER_BYTES = 256 * 1024
-    private const val SEGMENT_ATTEMPTS = 4
+    private const val SEGMENT_ATTEMPTS = 6
     private const val PROGRESS_MIN_INTERVAL_MS = 250L
 
     @Throws(Exception::class)
@@ -35,8 +35,13 @@ object AtomicFileDownloader {
         sourceUrl: String,
         destination: File,
         expectedSha256: String? = null,
-        connectTimeoutMs: Int = 15_000,
-        readTimeoutMs: Int = 60_000,
+        // Hilal: the complete pack stalled at 87% with speed 0 for
+        // about a minute. A 60 s read timeout meant a dead connection
+        // sat silent that long before retrying. Fifteen seconds of no
+        // bytes now breaks the connection and the segment reconnects,
+        // resuming only its missing bytes.
+        connectTimeoutMs: Int = 10_000,
+        readTimeoutMs: Int = 15_000,
         maxBytes: Long = Long.MAX_VALUE,
         onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         shouldContinue: () -> Boolean = { true }
@@ -229,7 +234,9 @@ object AtomicFileDownloader {
                 throw error
             } catch (error: Exception) {
                 if (attempt >= SEGMENT_ATTEMPTS) throw error
-                Thread.sleep(1_000L * attempt)
+                // Quick retry: short capped wait, then reconnect and
+                // resume this segment from its saved length only.
+                Thread.sleep(minOf(500L * attempt, 3_000L))
             }
         }
     }

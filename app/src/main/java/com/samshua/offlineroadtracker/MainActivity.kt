@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Terrain
@@ -159,6 +160,22 @@ internal fun selectionFitZoom(currentZoom: Double, boxPixels: Double, targetPixe
     if (boxPixels > targetPixels && targetPixels > 0.0) {
         currentZoom - kotlin.math.log2(boxPixels / targetPixels)
     } else currentZoom
+
+// Hilal: the location button must actually zoom to the point/place
+// (keeping the far country zoom left the dot tiny), but never so far
+// that an open selection square grows beyond its frame. Desired place
+// zoom is 15, never zooming out from a closer view he already chose,
+// capped by the largest zoom at which the square still fits.
+internal fun locationZoomTarget(
+    currentZoom: Double,
+    boxPixels: Double,
+    targetPixels: Double
+): Double {
+    val desired = maxOf(currentZoom, 15.0)
+    if (boxPixels <= 0.0 || targetPixels <= 0.0) return desired
+    val maxFitZoom = currentZoom + kotlin.math.log2(targetPixels / boxPixels)
+    return minOf(desired, maxFitZoom).coerceIn(2.0, 20.0)
+}
 
 private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double)
 
@@ -473,6 +490,7 @@ private fun RoadTrackerApp(
     }
     var locationMessage by remember { mutableStateOf("الخريطة جاهزة") }
     var tripRecording by remember { mutableStateOf(false) }
+    var tripPaused by remember { mutableStateOf(false) }
     var tripPanelExpanded by remember { mutableStateOf(true) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
@@ -1336,6 +1354,7 @@ private fun RoadTrackerApp(
             val enabledProviders = providers.filter { provider ->
                 runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
             }.ifEmpty { providers }
+            var locationZoomDone = false
             fun showLocation(location: android.location.Location) {
                 if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
                 val point = LatLng(location.latitude, location.longitude)
@@ -1345,17 +1364,46 @@ private fun RoadTrackerApp(
                     // small white ring around it, like Guardian, centred
                     // exactly on the point and above every layer.
                     map.style?.let { style -> addCurrentLocationDot(style, point) }
-                    // Hilal: the location button centres on the point
-                    // WITHOUT changing zoom (a forced zoom 15 enlarged
-                    // the selection square), and if his finger already
-                    // moved/zoomed the map, fixes never pull it back.
+                    // Hilal: the location button centres AND zooms to
+                    // the point/place (keeping the far zoom left the
+                    // dot tiny in the country view), capped so an open
+                    // selection square never grows beyond its frame.
+                    // Only the first fix zooms; later, more accurate
+                    // fixes recentre at that zoom, and if his finger
+                    // already moved/zoomed the map, fixes never pull
+                    // it back.
                     if (!locationUserMovedMap) {
+                        val currentZoom = map.cameraPosition.zoom
+                        val targetZoom = if (locationZoomDone) {
+                            currentZoom
+                        } else {
+                            locationZoomDone = true
+                            if (showAreaSelection && map.width > 0 && map.height > 0) {
+                                val sideKm = (ClearAreaImageryManager.downloadSideKm
+                                    ?: selectionSideKm.toDouble()).coerceIn(5.0, 500.0)
+                                val reserved = if (selectionAnchorPanelHeightPx > 0) {
+                                    selectionAnchorPanelHeightPx
+                                } else selectionPanelHeightPx
+                                val targetPixels = minOf(
+                                    map.width.toDouble(),
+                                    (map.height - reserved).coerceAtLeast(1).toDouble()
+                                ) * 0.92
+                                val boxPixels = selectionBoxPixelSize(
+                                    sideKm,
+                                    map.projection.getMetersPerPixelAtLatitude(point.latitude)
+                                )
+                                locationZoomTarget(currentZoom, boxPixels, targetPixels)
+                            } else {
+                                locationZoomTarget(currentZoom, 0.0, 0.0)
+                            }
+                        }
                         map.animateCamera(
                             org.maplibre.android.camera.CameraUpdateFactory
                                 .newCameraPosition(
                                     org.maplibre.android.camera.CameraPosition
                                         .Builder(map.cameraPosition)
                                         .target(point)
+                                        .zoom(targetZoom)
                                         .build()
                                 )
                         )
@@ -1431,6 +1479,7 @@ private fun RoadTrackerApp(
         while (true) {
             val active = live.getBoolean("active", false)
             tripRecording = active
+            tripPaused = active && live.getBoolean("paused", false)
             tripDistanceMeters = live.getFloat("distance_meters", tripDistanceMeters)
             tripSpeedKmh = live.getFloat("speed_kmh", 0f)
             if (!showAccuracySettings) {
@@ -1447,7 +1496,17 @@ private fun RoadTrackerApp(
             }
             val startedAt = live.getLong("started_at", 0L)
             if (active && startedAt > 0L) {
-                tripSeconds = ((System.currentTimeMillis() - startedAt) / 1000L).toInt().coerceAtLeast(0)
+                // Paused time never counts: subtract finished pauses
+                // and the pause still running, so the duration freezes
+                // while paused and resumes from the same second.
+                val nowMs = System.currentTimeMillis()
+                var pausedMs = live.getLong("paused_total_ms", 0L)
+                val pauseStartedAt = live.getLong("pause_started_at", 0L)
+                if (live.getBoolean("paused", false) && pauseStartedAt > 0L) {
+                    pausedMs += (nowMs - pauseStartedAt).coerceAtLeast(0L)
+                }
+                tripSeconds = ((nowMs - startedAt - pausedMs) / 1000L)
+                    .toInt().coerceAtLeast(0)
             }
             delay(1000L)
         }
@@ -2272,8 +2331,15 @@ private fun RoadTrackerApp(
                                     )
                                 }
                             }
+                            // Hilal: pause sits beside stop and appears
+                            // only after recording starts; before that
+                            // the start button alone fills the row.
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                             Button(
-                                modifier = Modifier.fillMaxWidth().height(60.dp),
+                                modifier = Modifier.weight(1f).height(60.dp),
                                 shape = RoundedCornerShape(30.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (tripRecording) Color(0xFFC62828) else Color(0xFF0A9D2E),
@@ -2323,6 +2389,44 @@ private fun RoadTrackerApp(
                                 }
                                 Text(if (tripRecording) "إيقاف" else "يبدأ",
                                     style = MaterialTheme.typography.titleLarge)
+                            }
+                            if (tripRecording) {
+                                Button(
+                                    modifier = Modifier.weight(1f).height(60.dp),
+                                    shape = RoundedCornerShape(30.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFF9A825),
+                                        contentColor = Color.White
+                                    ),
+                                    onClick = {
+                                        val action = if (tripPaused) {
+                                            TripTrackingService.ACTION_RESUME
+                                        } else {
+                                            TripTrackingService.ACTION_PAUSE
+                                        }
+                                        context.startService(
+                                            Intent(context, TripTrackingService::class.java)
+                                                .setAction(action)
+                                        )
+                                        locationMessage = if (tripPaused) {
+                                            "استؤنف تسجيل الرحلة"
+                                        } else {
+                                            "أُوقف تسجيل الرحلة مؤقتًا"
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        if (tripPaused) Icons.Default.PlayArrow
+                                        else Icons.Default.Pause,
+                                        contentDescription = null
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (tripPaused) "استئناف" else "إيقاف مؤقت",
+                                        style = MaterialTheme.typography.titleLarge
+                                    )
+                                }
+                            }
                             }
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -3493,7 +3597,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.62.0")
+                        Text("الإصدار 1.63.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

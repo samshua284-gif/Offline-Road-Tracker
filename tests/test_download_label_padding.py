@@ -7,8 +7,8 @@ GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text()
 class DownloadLabelPadding(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 63',GRADLE);self.assertIn('versionName = "1.62.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.62.0")',MAIN)
+        self.assertIn('versionCode = 64',GRADLE);self.assertIn('versionName = "1.63.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.63.0")',MAIN)
     def test_published_padding_accepted(self):
         # Road/hybrid manifests ship textPadding 90; style uses 90/140 for polygons.
         self.assertIn('"textPadding": 90',ROAD)
