@@ -1193,14 +1193,16 @@ private fun RoadTrackerApp(
                     // downloading and its progress happen on the map, and
                     // the saved area is listed in settings.
                     BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val boxMaxWidth = maxWidth
+                        val boxMaxHeight = maxHeight
                         Column(
                             modifier = Modifier.align(Alignment.Center)
-                                .width(maxWidth * fractionW),
+                                .width(boxMaxWidth * fractionW),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
-                                Modifier.fillMaxWidth().height(maxHeight * fractionH)
+                                Modifier.fillMaxWidth().height(boxMaxHeight * fractionH)
                                     .border(
                                         3.dp, Color(0xFFD32F2F),
                                         RoundedCornerShape(4.dp)
