@@ -1060,11 +1060,53 @@ private fun RoadTrackerApp(
     val layerStyleCache = remember { mutableMapOf<String, String>() }
     fun layerStyleCacheKey(
         selectedPackageId: String, areasSignature: String
-    ): String =
-        selectedPackageId + "|" + areasSignature + "|" + clearAreaStyleTick + "|" +
+    ): String {
+        // The feather-ready tick only changes satellite/hybrid
+        // clear-area tiles; road and terrain styles stay cached
+        // across it instead of rebuilding on the next switch.
+        val layerType = installedMapPackages
+            .firstOrNull { it.packageId == selectedPackageId }?.layerType
+        val tick = if (layerType in setOf("satellite", "hybrid")) {
+            clearAreaStyleTick
+        } else 0
+        return selectedPackageId + "|" + areasSignature + "|" + tick + "|" +
             installedMapPackages.joinToString(",") {
                 it.packageId + "@" + it.version
             } + "|" + placeImportStatus.hashCode()
+    }
+    // Place labels are computed once and shared by all four layer
+    // styles as a local file. Inlining the whole label GeoJSON
+    // into every style made MapLibre re-parse it on every switch
+    // (Hilal: switching is delayed); the style now carries only
+    // the file path, and the database scan/dedupe runs once.
+    val placeLabelsFileCache = remember { arrayOfNulls<String>(2) }
+    fun placeLabelsFileUrl(): String? {
+        val key = placeImportStatus.hashCode().toString() + "|" +
+            installedMapPackages.joinToString(",") {
+                it.packageId + "@" + it.version
+            }
+        if (placeLabelsFileCache[0] == key) return placeLabelsFileCache[1]
+        val featuresJson = offlinePlaceDatabase.mapLabelFeaturesJson()
+        if (!featuresJson.contains("\"features\":[{")) {
+            placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = null
+            return null
+        }
+        val file = java.io.File(
+            context.cacheDir,
+            "place-labels-" + featuresJson.hashCode().toUInt().toString(16) +
+                ".geojson"
+        )
+        if (!file.isFile) {
+            val tmp = java.io.File(context.cacheDir, file.name + ".tmp")
+            tmp.writeText(featuresJson, Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true); tmp.delete()
+            }
+        }
+        val url = "file://" + file.absolutePath
+        placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = url
+        return url
+    }
     // A cached satellite/hybrid style built before an area was
     // downloaded lacks that area's clear layers; never serve it
     // again on return or layer switch. Every downloaded area
@@ -1102,11 +1144,12 @@ private fun RoadTrackerApp(
                             }
                         }
                         if (style.has("glyphs")) {
-                            val features = JSONObject(offlinePlaceDatabase.mapLabelFeaturesJson())
-                            if (features.optJSONArray("features")?.length()?.let { it > 0 } == true) {
+                            val labelsUrl = placeLabelsFileUrl()
+                            if (labelsUrl != null) {
                                 style.getJSONObject("sources").put(
                                     "offline-place-labels",
-                                    JSONObject().put("type", "geojson").put("data", features)
+                                    JSONObject().put("type", "geojson")
+                                        .put("data", labelsUrl)
                                         .put("maxzoom", 24)
                                 )
                                 val layers = style.getJSONArray("layers")
@@ -1197,8 +1240,12 @@ private fun RoadTrackerApp(
             }
     }
     LaunchedEffect(installedMapPackages, clearAreasSignature, clearAreaStyleTick) {
-        delay(1200)
-        installedMapPackages.filter { it.region == "OM" }.forEach { pack ->
+        // No waiting delay and the active layer first: all four
+        // styles are ready before Hilal taps another layer, so a
+        // switch never waits for a rebuild (field report).
+        installedMapPackages.filter { it.region == "OM" }
+            .sortedBy { if (it.packageId == activeOfflineMapPackageId) 0 else 1 }
+            .forEach { pack ->
             val key = layerStyleCacheKey(pack.packageId, clearAreasSignature)
             if (cachedLayerStyle(pack.packageId, clearAreasSignature) == null) {
                 buildLayerStyle(pack.packageId, clearAreasSignature)
@@ -3985,7 +4032,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.73.0")
+                        Text("الإصدار 1.74.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

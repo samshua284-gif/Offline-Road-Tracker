@@ -28,13 +28,30 @@ internal class OfflineMapPackageManager(context: Context) {
     // little). The key carries every installed pack id and version,
     // so a pack update can never serve a stale style.
     private val styleCache = ConcurrentHashMap<String, String>()
-    @Volatile private var worldBaseJson: String? = null
+    @Volatile private var worldBaseFile: File? = null
 
-    private fun worldBaseData(): JSONObject? = runCatching {
-        val text = worldBaseJson ?: appContext.assets
-            .open("world-base.geojson").bufferedReader(Charsets.UTF_8)
-            .use { it.readText() }.also { worldBaseJson = it }
-        JSONObject(text)
+    // The world base is referenced as a local file, never inlined
+    // into every layer style: inlining put ~223 KB of GeoJSON into
+    // each style (twice in satellite/hybrid/terrain through the
+    // road overlay copy), and MapLibre re-parsed all of it on
+    // every layer switch (Hilal: switching is delayed). The file
+    // is copied once from the bundled asset; the style then only
+    // carries its path.
+    private fun worldBaseData(): Any? = runCatching {
+        val file = worldBaseFile ?: run {
+            val target = File(appContext.filesDir, "world-base.geojson")
+            val assetBytes = appContext.assets.open("world-base.geojson")
+                .use { it.readBytes() }
+            if (!target.isFile || target.length() != assetBytes.size.toLong()) {
+                val tmp = File(appContext.filesDir, "world-base.geojson.tmp")
+                tmp.writeBytes(assetBytes)
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true); tmp.delete()
+                }
+            }
+            target.also { worldBaseFile = it }
+        }
+        "file://" + file.absolutePath
     }.getOrNull()
     private val packageLock: Any
         get() = INSTALL_LOCKS.computeIfAbsent(root.canonicalPath) { Any() }
