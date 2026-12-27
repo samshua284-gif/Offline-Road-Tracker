@@ -10,11 +10,11 @@ class SquaresTest(unittest.TestCase):
   self.assertNotIn('source.put("tileSize", 128)',KT)
  def test_mountains_strong_relief(self):
   self.assertIn('"hillshade-shadow-color", "#4E3822"',KT)
-  self.assertIn("0.0 to 1.35, 5.0 to 1.25, 9.0 to 1.0",KT)
+  self.assertIn("0.0 to 0.0, 4.5 to 0.0, 6.5 to 1.25, 9.0 to 1.0",KT)
   self.assertIn('.put(13.0).put(0.94).put(16.0).put(0.90)',KT)
  def test_imagery_detail_not_washed(self):
   self.assertIn('.put("raster-contrast", if (installed.layerType == "terrain") 0.0 else 0.06)',KT)
   self.assertIn('.put("raster-resampling", "linear")',KT)
  def test_version(self):
-  self.assertIn("versionCode = 48",GRADLE);self.assertIn('versionName = "1.47.0"',GRADLE)
+  self.assertIn("versionCode = 49",GRADLE);self.assertIn('versionName = "1.48.0"',GRADLE)
 if __name__=="__main__":unittest.main()

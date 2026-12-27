@@ -8,7 +8,7 @@ class RealisticLayersTest(unittest.TestCase):
   self.assertNotIn('"hillshade-highlight-color", "#FFFFFF"',KT)
   self.assertIn('"hillshade-highlight-color", "#E8D3AC"',KT)
   self.assertIn('"hillshade-shadow-color", "#4E3822"',KT)
-  self.assertIn('0.0 to 1.35, 5.0 to 1.25, 9.0 to 1.0',KT)
+  self.assertIn('0.0 to 0.0, 4.5 to 0.0, 6.5 to 1.25, 9.0 to 1.0',KT)
   self.assertIn('12.0 to 0.55, 15.0 to 0.40, 24.0 to 0.34',KT)
   self.assertIn('.put(13.0).put(0.94).put(16.0).put(0.90)',KT)
  def test_all_layers_natural(self):
@@ -17,5 +17,5 @@ class RealisticLayersTest(unittest.TestCase):
   self.assertIn('"#A8C8D8"',KT);self.assertIn('"#D9C2A3"',KT)
   self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08',KT);self.assertIn('"background-color", "#A9C9DA"',KT)
  def test_version(self):
-  self.assertIn('versionCode = 48',GRADLE);self.assertIn('versionName = "1.47.0"',GRADLE)
+  self.assertIn('versionCode = 49',GRADLE);self.assertIn('versionName = "1.48.0"',GRADLE)
 if __name__=='__main__':unittest.main()

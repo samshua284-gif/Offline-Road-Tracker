@@ -851,7 +851,7 @@ private fun RoadTrackerApp(
                                         JSONObject().put("id", "offline-place-labels-$bucket")
                                             .put("type", "symbol")
                                             .put("source", "offline-place-labels")
-                                            .put("minzoom", bucket.toDouble()).put("maxzoom", 24.0)
+                                            .put("minzoom", maxOf(bucket, 6).toDouble()).put("maxzoom", 24.0)
                                             .put("filter", JSONArray().put("==")
                                                 .put(JSONArray().put("get").put("minZoom")).put(bucket))
                                             .put("layout", JSONObject()
@@ -3326,7 +3326,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.47.0")
+                        Text("الإصدار 1.48.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

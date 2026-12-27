@@ -535,6 +535,24 @@ internal class OfflineMapPackageManager(context: Context) {
             .put("filter", countryFilter)
             .put("paint", JSONObject().put("fill-color", "#EDE6D6")
                 .put("fill-opacity", 1.0))
+        if (!aboveImagery) {
+            // Oman itself stays visible at world zoom in every layer
+            // (field video: satellite showed nothing of Oman zoomed
+            // out, its tiles start at a higher zoom). A warm tint
+            // over the Oman polygon fades out as the real imagery /
+            // relief fades in, so low zoom is a clean world base
+            // with a clear Oman shape and no speckled patchwork.
+            layers += JSONObject().put("id", "world-oman-tint")
+                .put("type", "fill").put("source", "world-base")
+                .put("filter", filter("all",
+                    filter("==", filter("get", "kind"), "country"),
+                    filter("==", filter("get", "name"), "Oman")))
+                .put("paint", JSONObject().put("fill-color", "#E3C493")
+                    .put("fill-opacity", JSONArray().put("interpolate")
+                        .put(JSONArray().put("linear"))
+                        .put(JSONArray().put("zoom"))
+                        .put(4.5).put(0.95).put(6.5).put(0.0)))
+        }
         layers += JSONObject().put("id", "world-boundaries$suffix")
             .put("type", "line").put("source", "world-base")
             .put("filter", filter("==", filter("get", "kind"), "country"))
@@ -671,7 +689,11 @@ internal class OfflineMapPackageManager(context: Context) {
                             // hybrid imagery is muted under its vector
                             // geometry so the two never look the same.
                             .put("paint", JSONObject()
-                                .put("raster-opacity", if (installed.layerType == "hybrid") 0.94 else 1.0)
+                                .put("raster-opacity", JSONArray().put("interpolate")
+                                    .put(JSONArray().put("linear"))
+                                    .put(JSONArray().put("zoom"))
+                                    .put(4.5).put(0.0).put(6.5)
+                                    .put(if (installed.layerType == "hybrid") 0.94 else 1.0))
                                 .put("raster-resampling", "linear")
                                 .put("raster-fade-duration", if (installed.layerType == "terrain") 250 else 0)
                                 // Natural colour, highlights tamed: the
@@ -691,17 +713,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("raster-brightness-max", when (installed.layerType) {
                                     "terrain" -> 1.0; "hybrid" -> 0.80; else -> 0.82
                                 }))
-                    ).also {
-                        // Opaque JPEG imagery: mask the black/pale
-                        // rectangle outside Oman and draw neighbouring
-                        // land over it, below clear areas, geometry
-                        // and labels added later.
-                        if (installed.layerType in
-                            setOf("satellite", "hybrid", "terrain")) {
-                            worldBaseLayers(aboveImagery = true)
-                                .forEach { layers.put(it) }
-                        }
-                    }
+                    )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
                         val sourceLayer = asset.getString("sourceLayer")
@@ -710,7 +722,7 @@ internal class OfflineMapPackageManager(context: Context) {
                             // The verified HOT waterways MVT contains Point, LineString,
                             // and Polygon features. Render each native geometry explicitly.
                             layers.put(
-                                JSONObject().put("id", "offline-waterway-polygons-$assetIndex")
+                                JSONObject().put("id", "offline-waterway-polygons-$assetIndex").put("minzoom", 6.0)
                                     .put("type", "fill").put("source", sourceId)
                                     .put("source-layer", sourceLayer)
                                     .put("filter", JSONArray().put("==")
@@ -723,7 +735,7 @@ internal class OfflineMapPackageManager(context: Context) {
                         }
                         if (isWaterwayLayer) {
                             val lineLayer = JSONObject()
-                                .put("id", "offline-waterway-lines-$assetIndex").put("type", "line")
+                                .put("id", "offline-waterway-lines-$assetIndex").put("minzoom", 6.0).put("type", "line")
                                 .put("source", sourceId).put("source-layer", sourceLayer)
                                 .put("filter", JSONArray().put("==")
                                     .put(JSONArray().put("geometry-type")).put("LineString"))
@@ -762,13 +774,13 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("steps").put("#A98E70").put("#FFFFFF")
                             val casingWidth = JSONArray().put("+").put(widthExpression).put(1.65)
                             layers.put(JSONObject()
-                                .put("id", "offline-road-casing-$assetIndex").put("type", "line")
+                                .put("id", "offline-road-casing-$assetIndex").put("minzoom", 6.0).put("type", "line")
                                 .put("source", sourceId).put("source-layer", sourceLayer)
                                 .put("filter", roadFilter)
                                 .put("paint", JSONObject().put("line-color", "#B8B2A6")
                                     .put("line-width", casingWidth).put("line-opacity", 0.82)))
                             layers.put(JSONObject()
-                                .put("id", "offline-road-hierarchy-$assetIndex").put("type", "line")
+                                .put("id", "offline-road-hierarchy-$assetIndex").put("minzoom", 6.0).put("type", "line")
                                 .put("source", sourceId).put("source-layer", sourceLayer)
                                 .put("filter", roadFilter)
                                 .put("paint", JSONObject().put("line-color", roadColorExpression)
@@ -777,7 +789,7 @@ internal class OfflineMapPackageManager(context: Context) {
                             // Places, buildings and landmarks: draw every native
                             // geometry (polygon fill, line, point) with a colour
                             // per layer kind, appearing at its useful zoom.
-                            val (fillColor, lineColor, pointColor, minZoom) = when (sourceLayer) {
+                            val (fillColor, lineColor, pointColor, rawMinZoom) = when (sourceLayer) {
                                 "buildings" -> listOf("#D9C2A3", "#A98A68", "#8A6A42", 8.0)
                                 "populated_places" -> listOf("#F3E2C7", "#D9B98A", "#8A5A2B", 5.0)
                                 "airports" -> listOf("#D7DEE8", "#7E93AD", "#33506E", 6.0)
@@ -790,6 +802,11 @@ internal class OfflineMapPackageManager(context: Context) {
                                 "points_of_interest" -> listOf("#FBE8CF", "#B96F1E", "#7A4308", 8.0)
                                 else -> listOf("#EFE6D8", "#D18B36", "#9A5A14", 8.0)
                             }
+                            // No speckled geometry patchwork at world
+                            // zoom (field video): places/buildings/
+                            // points appear from zoom 6, where the
+                            // imagery has faded in.
+                            val minZoom = maxOf(rawMinZoom as Double, 6.0)
                             layers.put(
                                 JSONObject().put("id", "offline-vector-polygons-$assetIndex")
                                     .put("type", "fill").put("source", sourceId)
@@ -857,7 +874,7 @@ internal class OfflineMapPackageManager(context: Context) {
                         }
                         if (isWaterwayLayer) {
                             layers.put(
-                                JSONObject().put("id", "offline-waterway-points-$assetIndex")
+                                JSONObject().put("id", "offline-waterway-points-$assetIndex").put("minzoom", 6.0)
                                     .put("type", "circle").put("source", sourceId)
                                     .put("source-layer", sourceLayer)
                                     .put("filter", JSONArray().put("==")
@@ -993,7 +1010,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                     .put("color-relief-opacity", JSONArray()
                                         .put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(0.0).put(1.0).put(10.0).put(0.97)
+                                        .put(4.5).put(0.0).put(6.5).put(0.97).put(10.0).put(0.97)
                                         .put(13.0).put(0.94).put(16.0).put(0.90)))
                         )
                         layers.put(
@@ -1001,11 +1018,22 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("source", sourceId)
                                 .put("minzoom", 0.0).put("maxzoom", 24.0)
                                 .put("paint", hillshadePaint(listOf(
-                                    0.0 to 1.35, 5.0 to 1.25, 9.0 to 1.0,
+                                    0.0 to 0.0, 4.5 to 0.0, 6.5 to 1.25, 9.0 to 1.0,
                                     12.0 to 0.55, 15.0 to 0.40, 24.0 to 0.34)))
                         )
                     }
                 }
+            }
+            // Mask above ALL imagery and relief (field video:
+            // hybrid milky rectangle and terrain green rectangle at
+            // world zoom). Terrain DEM layers render after the
+            // raster, so a mask placed after the raster alone was
+            // painted over by color-relief/hillshade. Here the
+            // sea mask + neighbouring land + boundaries sit above
+            // raster, DEM and vector fills, below labels and the
+            // clear area; the mask fades out by zoom 12.
+            if (installed.layerType in setOf("satellite", "hybrid", "terrain")) {
+                worldBaseLayers(aboveImagery = true).forEach { layers.put(it) }
             }
             // All labels render above all geometry, most important first,
             // so place names win collisions over minor labels.
