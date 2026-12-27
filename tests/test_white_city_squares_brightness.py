@@ -8,16 +8,16 @@ SAT=(R/"scripts/build_oman_satellite_package.py").read_text()
 HYB=(R/"scripts/build_oman_hybrid_package.py").read_text()
 class T(unittest.TestCase):
   def test_version(self):
-    self.assertIn("versionCode = 29",GRADLE);self.assertIn('versionName = "1.28.0"',GRADLE)
-    self.assertIn('Text("الإصدار 1.28.0")',MAIN)
+    self.assertIn("versionCode = 30",GRADLE);self.assertIn('versionName = "1.29.0"',GRADLE)
+    self.assertIn('Text("الإصدار 1.29.0")',MAIN)
   def test_no_white_city_squares(self):
     self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08',KT)
     self.assertIn('onImagery && sourceLayer == "buildings" -> 0.55',KT)
     self.assertIn('onImagery -> 0.28',KT)
     self.assertNotIn("onImagery) 0.72",KT)
   def test_satellite_brightness_tamed_in_app(self):
-    self.assertIn('"terrain" -> 1.0; "hybrid" -> 0.74; else -> 0.76',KT)
-    self.assertIn('"raster-contrast", if (installed.layerType == "terrain") 0.0 else -0.04',KT)
+    self.assertIn('"terrain" -> 1.0; "hybrid" -> 0.80; else -> 0.82',KT)
+    self.assertIn('"raster-contrast", if (installed.layerType == "terrain") 0.0 else 0.06',KT)
   def test_satellite_pack_highlight_rolloff_merged(self):
     self.assertIn("tone * (1.0 - 0.25 * (tone / 255.0) ** 2)",SAT)
     self.assertIn('strftime("%Y.%m.%d") + ".4"',SAT)

@@ -1,0 +1,282 @@
+package com.samshua.offlineroadtracker
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.PI
+import kotlin.math.asinh
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.pow
+import kotlin.math.tan
+
+/**
+ * Clear satellite areas downloaded by the user, like the Guardian packs.
+ *
+ * The whole-country base packs stay the lawful open 10 m imagery. This
+ * manager only fetches a limited area around a centre the user chooses,
+ * tile by tile onto the phone, for offline use in the satellite and
+ * hybrid layers. Nothing here is merged into or redistributed with the
+ * public country download pack.
+ */
+internal data class ClearAreaInfo(
+    val id: String,
+    val name: String,
+    val centerLat: Double,
+    val centerLon: Double,
+    val radiusKm: Double,
+    val minZoom: Int,
+    val maxZoom: Int,
+    val tileCount: Long,
+    val bytes: Long,
+    val createdAt: Long,
+    val complete: Boolean
+)
+
+internal class ClearAreaImageryManager(context: Context) {
+    private val root = File(context.applicationContext.filesDir, "clear-areas")
+
+    companion object {
+        const val MIN_ZOOM = 12
+        const val MAX_ZOOM = 17
+        const val MAX_TILES = 12_000
+        const val ATTRIBUTION =
+            "Esri, Maxar, Earthstar Geographics, and the GIS User Community"
+        private const val TILE_URL =
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile"
+    }
+
+    /** Deep zoom reaches a smaller radius so a 25 km area stays downloadable. */
+    private fun radiusForZoom(radiusKm: Double, zoom: Int): Double = when {
+        zoom >= 17 -> minOf(radiusKm, 10.0)
+        zoom == 16 -> minOf(radiusKm, 15.0)
+        else -> radiusKm
+    }
+
+    private data class Tile(val zoom: Int, val x: Int, val y: Int)
+
+    private fun tileX(lon: Double, zoom: Int): Int {
+        val n = 2.0.pow(zoom)
+        return floor((lon + 180.0) / 360.0 * n).toInt().coerceIn(0, n.toInt() - 1)
+    }
+
+    private fun tileY(lat: Double, zoom: Int): Int {
+        val n = 2.0.pow(zoom)
+        val rad = Math.toRadians(lat.coerceIn(-85.0511, 85.0511))
+        return floor((1.0 - asinh(tan(rad)) / PI) / 2.0 * n).toInt()
+            .coerceIn(0, n.toInt() - 1)
+    }
+
+    private fun bounds(centerLat: Double, centerLon: Double, radiusKm: Double):
+        DoubleArray {
+        val latDelta = radiusKm / 111.32
+        val lonDelta = radiusKm / (111.32 * cos(Math.toRadians(centerLat)).coerceAtLeast(0.2))
+        return doubleArrayOf(
+            (centerLon - lonDelta).coerceAtLeast(-180.0),
+            (centerLat - latDelta).coerceAtLeast(-85.0),
+            (centerLon + lonDelta).coerceAtMost(180.0),
+            (centerLat + latDelta).coerceAtMost(85.0)
+        )
+    }
+
+    private fun plan(centerLat: Double, centerLon: Double, radiusKm: Double): List<Tile> {
+        val tiles = mutableListOf<Tile>()
+        for (zoom in MIN_ZOOM..MAX_ZOOM) {
+            val b = bounds(centerLat, centerLon, radiusForZoom(radiusKm, zoom))
+            val x0 = tileX(b[0], zoom); val x1 = tileX(b[2], zoom)
+            val y0 = tileY(b[3], zoom); val y1 = tileY(b[1], zoom)
+            for (x in x0..x1) for (y in y0..y1) tiles.add(Tile(zoom, x, y))
+        }
+        return tiles
+    }
+
+    fun plannedTileCount(centerLat: Double, centerLon: Double, radiusKm: Double): Int =
+        plan(centerLat, centerLon, radiusKm).size
+
+    fun list(): List<ClearAreaInfo> {
+        if (!root.isDirectory) return emptyList()
+        return root.listFiles().orEmpty()
+            .filter { it.isDirectory }
+            .mapNotNull { dir ->
+                runCatching {
+                    val meta = JSONObject(File(dir, "meta.json").readText(Charsets.UTF_8))
+                    ClearAreaInfo(
+                        id = dir.name,
+                        name = meta.optString("name"),
+                        centerLat = meta.getDouble("centerLat"),
+                        centerLon = meta.getDouble("centerLon"),
+                        radiusKm = meta.getDouble("radiusKm"),
+                        minZoom = meta.optInt("minZoom", MIN_ZOOM),
+                        maxZoom = meta.optInt("maxZoom", MAX_ZOOM),
+                        tileCount = meta.optLong("tileCount"),
+                        bytes = meta.optLong("bytes"),
+                        createdAt = meta.optLong("createdAt"),
+                        complete = meta.optBoolean("complete")
+                    )
+                }.getOrNull()
+            }
+            .sortedByDescending { it.createdAt }
+    }
+
+    fun find(id: String?): ClearAreaInfo? =
+        id?.let { wanted -> list().firstOrNull { it.id == wanted && it.complete } }
+
+    fun delete(id: String): Boolean {
+        if (!id.matches(Regex("[A-Za-z0-9._-]{1,80}"))) return false
+        val dir = File(root, id).canonicalFile
+        if (!dir.path.startsWith(root.canonicalPath + File.separator)) return false
+        return dir.deleteRecursively()
+    }
+
+    /** Raster source for the downloaded tiles, bounded to the area. */
+    fun sourceJson(area: ClearAreaInfo): JSONObject {
+        val dir = File(root, area.id)
+        val b = bounds(area.centerLat, area.centerLon, area.radiusKm)
+        return JSONObject()
+            .put("type", "raster")
+            .put(
+                "tiles",
+                JSONArray().put(
+                    "file://" + dir.absolutePath + "/{z}/{x}/{y}.jpg"
+                )
+            )
+            .put("tileSize", 256)
+            .put("minzoom", area.minZoom)
+            .put("maxzoom", area.maxZoom)
+            .put("bounds", JSONArray(b.toList()))
+            .put("attribution", ATTRIBUTION)
+    }
+
+    fun layerJson(opacity: Double): JSONObject = JSONObject()
+        .put("id", "clear-area-imagery")
+        .put("type", "raster")
+        .put("source", "clear-area-imagery")
+        .put(
+            "paint", JSONObject()
+                .put("raster-opacity", opacity)
+                .put("raster-resampling", "linear")
+                .put("raster-fade-duration", 0)
+        )
+
+    /**
+     * Downloads the area on a background thread. Progress reports the real
+     * tile count planned and the real bytes written so far; no size is
+     * estimated before it is measured.
+     */
+    fun download(
+        centerLat: Double,
+        centerLon: Double,
+        radiusKm: Double,
+        onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long) -> Unit,
+        onDone: (ClearAreaInfo) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        Thread {
+            runCatching {
+                val tiles = plan(centerLat, centerLon, radiusKm)
+                require(tiles.size <= MAX_TILES) {
+                    "المنطقة كبيرة: ${tiles.size} بلاطة، والحد $MAX_TILES. اختر نصف قطر أصغر."
+                }
+                val createdAt = System.currentTimeMillis()
+                val id = "area-$createdAt"
+                val dir = File(root, id)
+                dir.mkdirs()
+                val done = AtomicInteger(0)
+                val bytes = AtomicLong(0)
+                val failures = AtomicInteger(0)
+                val pool = Executors.newFixedThreadPool(6)
+                val futures = tiles.map { tile ->
+                    pool.submit {
+                        val file = File(dir, "${tile.zoom}/${tile.x}/${tile.y}.jpg")
+                        val ok = if (isValidJpeg(file)) true else fetchTile(tile, file)
+                        if (ok) bytes.addAndGet(file.length()) else failures.incrementAndGet()
+                        val finished = done.incrementAndGet()
+                        if (finished % 20 == 0 || finished == tiles.size) {
+                            onProgress(finished, tiles.size, bytes.get())
+                        }
+                    }
+                }
+                futures.forEach { it.get() }
+                pool.shutdown()
+                val complete = failures.get() == 0
+                val info = ClearAreaInfo(
+                    id = id,
+                    name = "منطقة واضحة • نصف قطر ${radiusKm.toInt()} كم",
+                    centerLat = centerLat, centerLon = centerLon,
+                    radiusKm = radiusKm,
+                    minZoom = MIN_ZOOM, maxZoom = MAX_ZOOM,
+                    tileCount = tiles.size.toLong(),
+                    bytes = bytes.get(),
+                    createdAt = createdAt,
+                    complete = complete
+                )
+                File(dir, "meta.json").writeText(
+                    JSONObject()
+                        .put("name", info.name)
+                        .put("centerLat", centerLat).put("centerLon", centerLon)
+                        .put("radiusKm", radiusKm)
+                        .put("minZoom", MIN_ZOOM).put("maxZoom", MAX_ZOOM)
+                        .put("tileCount", info.tileCount).put("bytes", info.bytes)
+                        .put("createdAt", createdAt).put("complete", complete)
+                        .put("attribution", ATTRIBUTION)
+                        .toString(),
+                    Charsets.UTF_8
+                )
+                if (!complete) {
+                    throw IllegalStateException(
+                        "تعذر تنزيل ${failures.get()} بلاطة من ${tiles.size}؛ " +
+                            "المنطقة محفوظة جزئيًا ويمكن حذفها وإعادة المحاولة باتصال أفضل."
+                    )
+                }
+                info
+            }.fold(onSuccess = onDone, onFailure = { onError(it.message ?: "تعذر تنزيل المنطقة الواضحة") })
+        }.start()
+    }
+
+    private fun isValidJpeg(file: File): Boolean {
+        if (!file.isFile || file.length() < 100) return false
+        return runCatching {
+            file.inputStream().use { input ->
+                input.read() == 0xFF && input.read() == 0xD8
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun fetchTile(tile: Tile, file: File): Boolean {
+        repeat(2) {
+            val ok = runCatching {
+                val connection = URL("$TILE_URL/${tile.zoom}/${tile.y}/${tile.x}")
+                    .openConnection() as HttpURLConnection
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 30_000
+                connection.setRequestProperty(
+                    "User-Agent",
+                    "OfflineRoadTracker (Android; com.samshua.offlineroadtracker)"
+                )
+                try {
+                    if (connection.responseCode != 200) return@runCatching false
+                    file.parentFile?.mkdirs()
+                    val tmp = File(file.parentFile, file.name + ".tmp")
+                    connection.inputStream.use { input ->
+                        tmp.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (!isValidJpeg(tmp)) {
+                        tmp.delete(); return@runCatching false
+                    }
+                    if (file.exists()) file.delete()
+                    tmp.renameTo(file)
+                } finally {
+                    connection.disconnect()
+                }
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
+}
