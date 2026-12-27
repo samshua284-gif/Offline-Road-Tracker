@@ -1553,10 +1553,14 @@ private fun RoadTrackerApp(
                                             map.width / 2f,
                                             map.height / 2f - panelTopOffsetPx
                                         )
+                                        // MapLibre zoomTo takes zoom only;
+                                        // zoomBy(delta, focus) zooms around
+                                        // the anchor point to the same fit.
                                         map.moveCamera(
                                             org.maplibre.android.camera.CameraUpdateFactory
-                                                .zoomTo(
-                                                    fitZoom.coerceIn(2.0, 20.0),
+                                                .zoomBy(
+                                                    fitZoom.coerceIn(2.0, 20.0) -
+                                                        currentZoom,
                                                     anchorPoint
                                                 )
                                         )
@@ -1628,7 +1632,7 @@ private fun RoadTrackerApp(
                                         val mapHeightPx = mapInstance?.height ?: 0
                                         selectionAnchorPanelHeightPx = maxOf(
                                             it.height,
-                                            (mapHeightPx * 0.55f).toInt()
+                                            (mapHeightPx.toFloat() * 0.55f).toInt()
                                         )
                                     }
                                 },

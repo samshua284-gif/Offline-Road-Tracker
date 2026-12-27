@@ -61,7 +61,7 @@ class GeographicSelectionBoxTest(unittest.TestCase):
         # 1.49.0: padding did not move the square on the phone;
         # visible-centre projection + camera offset do it instead.
         self.assertIn("map.projection.fromScreenLocation(", MAIN)
-        self.assertIn(".zoomTo(", MAIN)
+        self.assertIn(".zoomBy(", MAIN)
         self.assertIn("anchorPoint", MAIN)
         self.assertIn("selectionInitialFitDone", MAIN)
         self.assertIn("selectionFitZoom(currentZoom, boxPixels, targetPixels)", MAIN)

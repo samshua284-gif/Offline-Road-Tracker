@@ -37,7 +37,7 @@ class SelectionPanelCollapsibleTest(unittest.TestCase):
         self.assertIn("map.projection.fromScreenLocation(", MAIN)
         self.assertIn("map.height / 2f - panelTopOffsetPx", MAIN)
         self.assertIn("selectionAnchorPanelHeightPx", MAIN)
-        self.assertIn("(mapHeightPx * 0.55f).toInt()", MAIN)
+        self.assertIn("(mapHeightPx.toFloat() * 0.55f).toInt()", MAIN)
         self.assertIn("reservedAvailableHeightPx", MAIN)
         # Toggle: no refit request, no effect keyed on expanded state.
         self.assertNotIn("selectionPanelFitRequest", MAIN)
@@ -47,7 +47,7 @@ class SelectionPanelCollapsibleTest(unittest.TestCase):
         # chosen land stays under the square, bearing/tilt kept,
         # no target-offset arithmetic and no cameraTick refit loop
         # (the blue-sea jump while resizing).
-        self.assertIn(".zoomTo(", MAIN)
+        self.assertIn(".zoomBy(", MAIN)
         self.assertIn("anchorPoint", MAIN)
         self.assertNotIn("latShift", MAIN)
         self.assertNotIn("selectionSideKm, tick", MAIN)
