@@ -1354,7 +1354,12 @@ private fun RoadTrackerApp(
             val enabledProviders = providers.filter { provider ->
                 runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
             }.ifEmpty { providers }
-            var locationZoomDone = false
+            // One press, full zoom: the target is computed once and
+            // every fix of this search re-applies that same target.
+            // (Re-applying the mid-animation current zoom on each
+            // fresh fix cancelled the zoom-in, so Hilal needed about
+            // seven presses to reach the point.)
+            var locationTargetZoom: Double? = null
             fun showLocation(location: android.location.Location) {
                 if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
                 val point = LatLng(location.latitude, location.longitude)
@@ -1368,17 +1373,15 @@ private fun RoadTrackerApp(
                     // the point/place (keeping the far zoom left the
                     // dot tiny in the country view), capped so an open
                     // selection square never grows beyond its frame.
-                    // Only the first fix zooms; later, more accurate
-                    // fixes recentre at that zoom, and if his finger
-                    // already moved/zoomed the map, fixes never pull
-                    // it back.
+                    // Every fix of this search centres at the same
+                    // full target zoom, applied immediately with
+                    // moveCamera so no later fix can cancel a zoom
+                    // animation halfway. If his finger already
+                    // moved/zoomed the map, fixes never pull it back.
                     if (!locationUserMovedMap) {
                         val currentZoom = map.cameraPosition.zoom
-                        val targetZoom = if (locationZoomDone) {
-                            currentZoom
-                        } else {
-                            locationZoomDone = true
-                            if (showAreaSelection && map.width > 0 && map.height > 0) {
+                        val targetZoom = locationTargetZoom ?: run {
+                            val computed = if (showAreaSelection && map.width > 0 && map.height > 0) {
                                 val sideKm = (ClearAreaImageryManager.downloadSideKm
                                     ?: selectionSideKm.toDouble()).coerceIn(5.0, 500.0)
                                 val reserved = if (selectionAnchorPanelHeightPx > 0) {
@@ -1396,8 +1399,10 @@ private fun RoadTrackerApp(
                             } else {
                                 locationZoomTarget(currentZoom, 0.0, 0.0)
                             }
+                            locationTargetZoom = computed
+                            computed
                         }
-                        map.animateCamera(
+                        map.moveCamera(
                             org.maplibre.android.camera.CameraUpdateFactory
                                 .newCameraPosition(
                                     org.maplibre.android.camera.CameraPosition
@@ -3597,7 +3602,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.64.0")
+                        Text("الإصدار 1.65.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

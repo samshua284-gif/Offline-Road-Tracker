@@ -1,4 +1,4 @@
-"""1.64.0: location zooms to point; pause beside stop (Hilal)."""
+"""1.65.0: one location press zooms fully; pause beside stop (Hilal)."""
 import math
 import pathlib
 import unittest
@@ -33,7 +33,16 @@ class LocationZoomPauseTest(unittest.TestCase):
         body = MAIN[start:end]
         self.assertIn("locationZoomTarget(currentZoom, boxPixels, targetPixels)", body)
         self.assertIn(".zoom(targetZoom)", body)
-        self.assertIn("locationZoomDone", body)
+        # One press, full zoom: target computed once, every fix of
+        # the search re-applies it immediately; a fresh fix must
+        # never re-apply the mid-animation current zoom (that
+        # cancelled the zoom-in and took about seven presses).
+        self.assertIn("var locationTargetZoom: Double? = null", body)
+        self.assertIn("val targetZoom = locationTargetZoom ?: run {", body)
+        self.assertIn("locationTargetZoom = computed", body)
+        self.assertIn("map.moveCamera(", body)
+        self.assertNotIn("locationZoomDone", body)
+        self.assertNotIn("map.animateCamera(", body)
         self.assertIn("if (!locationUserMovedMap)", body)
         self.assertIn("internal fun locationZoomTarget(", MAIN)
         self.assertIn("maxOf(currentZoom, 15.0)", MAIN)
@@ -69,9 +78,9 @@ class LocationZoomPauseTest(unittest.TestCase):
         self.assertIn('.getBoolean("paused", false)\n        ) return', SERVICE)
 
     def test_version(self):
-        self.assertIn("versionCode = 65", GRADLE)
-        self.assertIn('versionName = "1.64.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.64.0")', MAIN)
+        self.assertIn("versionCode = 66", GRADLE)
+        self.assertIn('versionName = "1.65.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.65.0")', MAIN)
 
 
 if __name__ == "__main__":
