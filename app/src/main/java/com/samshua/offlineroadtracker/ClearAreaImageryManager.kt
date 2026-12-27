@@ -140,6 +140,28 @@ internal class ClearAreaImageryManager(context: Context) {
     fun plannedTileCountBounds(west: Double, south: Double, east: Double, north: Double): Int =
         planBounds(west, south, east, north).size
 
+    /**
+     * Honest package-size estimate range in bytes, never a promise.
+     * Refined from this phone's completed clear areas when present;
+     * otherwise a rough measured tile-size range. The UI labels it an
+     * estimate and the real size is measured during download.
+     */
+    fun estimatedPackageBytes(tileCount: Int): LongRange {
+        if (tileCount <= 0) return 0L..0L
+        val prior = list().filter { it.complete && it.tileCount > 0 && it.bytes > 0 }
+        val lowPerTile: Long
+        val highPerTile: Long
+        if (prior.isNotEmpty()) {
+            val average = prior.sumOf { it.bytes } / prior.sumOf { it.tileCount }
+            lowPerTile = (average * 0.7).toLong().coerceAtLeast(1_000L)
+            highPerTile = (average * 1.3).toLong().coerceAtLeast(lowPerTile)
+        } else {
+            lowPerTile = 8_000L
+            highPerTile = 20_000L
+        }
+        return tileCount * lowPerTile..tileCount * highPerTile
+    }
+
     fun list(): List<ClearAreaInfo> {
         if (!root.isDirectory) return emptyList()
         return root.listFiles().orEmpty()

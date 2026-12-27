@@ -1332,9 +1332,28 @@ private fun RoadTrackerApp(
                                 valueRange = 5f..500f,
                                 enabled = !clearAreaRunning
                             )
+                            val estimatedPackage = clearAreaManager
+                                .estimatedPackageBytes(plannedTiles)
+                            val estimatedLowMb =
+                                estimatedPackage.first / (1024.0 * 1024.0)
+                            val estimatedHighMb =
+                                estimatedPackage.last / (1024.0 * 1024.0)
                             Text(
-                                "عدد البلاطات المحسوب بدقة قبل التنزيل: $plannedTiles بلاطة" +
-                                    " • الحجم الفعلي يُقاس أثناء التنزيل ولا يُخمَّن",
+                                "المسافة: ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
+                                    " • المساحة: ${(sideKm * sideKm).toInt()} كم²",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                "عدد البلاطات المحسوب بدقة قبل التنزيل: $plannedTiles بلاطة",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                "حجم الحزمة التقديري: " +
+                                    String.format(
+                                        java.util.Locale.US, "%.1f–%.1f MB",
+                                        estimatedLowMb, estimatedHighMb
+                                    ) +
+                                    " (تقدير فقط؛ الحجم الفعلي يُقاس أثناء التنزيل)",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             if (plannedTiles > 3000) {
@@ -2406,63 +2425,21 @@ private fun RoadTrackerApp(
                 Text("خرائط دون اتصال", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
-                    "قرّب الخريطة إلى مستوى 10 أو أكثر، ثم نزّل النطاق الظاهر فقط. يستخدم التنزيل نمط OpenFreeMap الحالي، وقد تختلف التغطية والتفاصيل حسب المنطقة.",
+                    "اضغط الزر لتنتقل إلى الخريطة مع مربع تحديد تضبط مسافته بنفسك حتى 500 كم. تظهر المسافة والمساحة وعدد البلاطات وحجم الحزمة التقديري، وزر التنزيل تحت المربع.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
                 Button(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    enabled = mapInstance != null && !offlineMapRunning,
+                    enabled = mapInstance != null && !clearAreaRunning,
                     onClick = {
-                        val map = mapInstance
-                        if (map == null) {
-                            offlineMapStatus = "الخريطة غير جاهزة بعد"
-                        } else {
-                            val zoom = map.cameraPosition.zoom
-                            if (zoom < 10.0) {
-                                offlineMapStatus = "قرّب الخريطة إلى مستوى 10 أو أكثر قبل التنزيل"
-                            } else {
-                                val bounds = map.projection.visibleRegion.latLngBounds
-                                val styleUrl = if (mapAppearance == "night") {
-                                    "https://tiles.openfreemap.org/styles/dark"
-                                } else {
-                                    "https://tiles.openfreemap.org/styles/bright"
-                                }
-                                offlineMapStatus = "جارٍ تجهيز تنزيل النطاق الظاهر..."
-                                offlineMapProgress = 0f
-                                offlineMapRunning = true
-                                // Use a valid integer zoom interval within the supported offline range.
-                                // Clamping the start level to 13 guarantees the end level is never below it.
-                                val offlineMinZoom = kotlin.math.floor(zoom).coerceIn(10.0, 13.0)
-                                val offlineMaxZoom = offlineMinZoom + 1.0
-                                offlineMapDownloader.download(
-                                    name = "",
-                                    layerType = "road",
-                                    styleUrl = styleUrl,
-                                    bounds = bounds,
-                                    minZoom = offlineMinZoom,
-                                    maxZoom = offlineMaxZoom,
-                                    onProgress = { completed, required, completedBytes, complete ->
-                                        offlineMapProgress = if (required > 0L) {
-                                            (completed.toFloat() / required).coerceIn(0f, 1f)
-                                        } else 0f
-                                        offlineMapStatus = if (complete) {
-                                            offlineMapRunning = false
-                                            "اكتمل تنزيل موارد المنطقة"
-                                        } else {
-                                            "تم تنزيل $completed من $required مورد • ${completedBytes / (1024 * 1024)} MB"
-                                        }
-                                    },
-                                    onError = { message ->
-                                        offlineMapStatus = "تعذر تنزيل المنطقة: $message"
-                                        offlineMapRunning = false
-                                    },
-                                    onCreated = {
-                                        offlineMapStatus = "بدأ تنزيل المنطقة"
-                                    }
-                                )
-                            }
-                        }
+                        // Hilal's wiring: this button goes straight to the
+                        // map selection box, where distance, area, exact
+                        // tile count and labelled package-size estimate are
+                        // shown with the download button under the box.
+                        showSettings = false
+                        selectionConfirmLarge = false
+                        showAreaSelection = true
                     }
                 ) { Text("تنزيل المنطقة الظاهرة") }
                 Column(
@@ -2780,7 +2757,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.29.0")
+                        Text("الإصدار 1.30.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

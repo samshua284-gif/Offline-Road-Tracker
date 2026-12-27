@@ -1,4 +1,4 @@
-"""1.29.0: clear downloaded areas like Guardian, from offline settings."""
+"""1.30.0: visible-area button opens map selection box with size estimate."""
 import math, pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -57,9 +57,25 @@ class ClearAreaTest(unittest.TestCase):
         # 1.28.0 fixes preserved.
         self.assertIn("20_000L", MAIN)
 
+    def test_visible_area_button_opens_selection_box(self):
+        start = MAIN.index('Text("تنزيل المنطقة الظاهرة")')
+        segment = MAIN[max(0, start - 900):start]
+        self.assertIn("showSettings = false", segment)
+        self.assertIn("showAreaSelection = true", segment)
+        self.assertNotIn("offlineMapDownloader.download", segment)
+        # Distance, area, exact tiles and labelled estimate on the map,
+        # download button under the box.
+        self.assertIn("المسافة:", MAIN)
+        self.assertIn("المساحة:", MAIN)
+        self.assertIn("حجم الحزمة التقديري:", MAIN)
+        self.assertIn("تقدير فقط؛ الحجم الفعلي يُقاس أثناء التنزيل", MAIN)
+        self.assertIn("estimatedPackageBytes(plannedTiles)", MAIN)
+        self.assertIn("fun estimatedPackageBytes", MGR)
+        self.assertIn('"تنزيل المربع المحدد"', MAIN)
+
     def test_version(self):
-        self.assertIn("versionCode = 30", GRADLE)
-        self.assertIn('versionName = "1.29.0"', GRADLE)
+        self.assertIn("versionCode = 31", GRADLE)
+        self.assertIn('versionName = "1.30.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()

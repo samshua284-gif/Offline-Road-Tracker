@@ -1,4 +1,4 @@
-"""1.29.0 ordered step: search pin 20s, edge labels inside, location first try.
+"""1.30.0 ordered step: search pin 20s, edge labels inside, location first try.
 
 Field reports: red search pin never disappeared; Ja'alan label sat outside
 the coast; location did not show on first activation and services delayed
@@ -14,9 +14,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class SearchPinLabelLocation(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 30", GRADLE)
-        self.assertIn('versionName = "1.29.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.29.0")', MAIN)
+        self.assertIn("versionCode = 31", GRADLE)
+        self.assertIn('versionName = "1.30.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.30.0")', MAIN)
 
     def test_search_pin_twenty_seconds(self):
         self.assertIn("fun showSearchMarker", MAIN)
