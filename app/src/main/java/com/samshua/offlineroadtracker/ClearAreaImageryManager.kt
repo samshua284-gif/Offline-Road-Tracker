@@ -43,7 +43,8 @@ internal data class ClearAreaInfo(
     val south: Double = 0.0,
     val east: Double = 0.0,
     val north: Double = 0.0,
-    val widthKm: Double = 0.0
+    val widthKm: Double = 0.0,
+    val missingTiles: Long = 0
 )
 
 internal class ClearAreaImageryManager(context: Context) {
@@ -189,7 +190,8 @@ internal class ClearAreaImageryManager(context: Context) {
                         complete = meta.optBoolean("complete"),
                         west = meta.optDouble("west"), south = meta.optDouble("south"),
                         east = meta.optDouble("east"), north = meta.optDouble("north"),
-                        widthKm = meta.optDouble("widthKm")
+                        widthKm = meta.optDouble("widthKm"),
+                        missingTiles = meta.optLong("missingTiles")
                     )
                 }.getOrNull()
             }
@@ -289,48 +291,94 @@ internal class ClearAreaImageryManager(context: Context) {
                 require(tiles.size <= MAX_TILES) {
                     "المنطقة كبيرة: ${tiles.size} بلاطة، والحد $MAX_TILES. اختر نصف قطر أصغر."
                 }
-                val createdAt = System.currentTimeMillis()
-                val id = "area-$createdAt"
+                // Resume a partial area with the same bounds instead of
+                // restarting: tiles already on the phone are kept and
+                // only the missing ones are fetched again.
+                val resumable = list().firstOrNull { area ->
+                    !area.complete && areaBounds != null &&
+                        kotlin.math.abs(area.west - areaBounds[0]) < 1e-9 &&
+                        kotlin.math.abs(area.south - areaBounds[1]) < 1e-9 &&
+                        kotlin.math.abs(area.east - areaBounds[2]) < 1e-9 &&
+                        kotlin.math.abs(area.north - areaBounds[3]) < 1e-9
+                }
+                val createdAt = resumable?.createdAt ?: System.currentTimeMillis()
+                val id = resumable?.id ?: "area-$createdAt"
                 val dir = File(root, id)
                 dir.mkdirs()
-                val done = AtomicInteger(0)
                 val bytes = AtomicLong(0)
-                val failures = AtomicInteger(0)
-                // Create every tile directory once, up front, instead of
-                // mkdirs() racing inside each of thousands of tile tasks.
+                val missing = AtomicInteger(0)
+                val settled = AtomicInteger(0)
                 tiles.mapTo(HashSet()) { File(dir, "${it.zoom}/${it.x}") }
                     .forEach { it.mkdirs() }
-                // Widen the keep-alive pool to match the thread count so
-                // connections are reused instead of re-handshaking TLS
-                // for every tile.
                 System.setProperty("http.maxConnections", PARALLEL_TILES.toString())
                 val startedAt = System.currentTimeMillis()
                 val lastProgressAt = AtomicLong(0)
-                val pool = Executors.newFixedThreadPool(PARALLEL_TILES)
-                val futures = tiles.map { tile ->
-                    pool.submit {
-                        val file = File(dir, "${tile.zoom}/${tile.x}/${tile.y}.jpg")
-                        val ok = if (cancelled) false
-                            else if (isValidJpeg(file)) true else fetchTile(tile, file)
-                        if (ok) bytes.addAndGet(file.length()) else failures.incrementAndGet()
-                        val finished = done.incrementAndGet()
-                        // At most one UI update per 250 ms: progress must
-                        // never bottleneck the download itself.
-                        val now = System.currentTimeMillis()
-                        val last = lastProgressAt.get()
-                        if (finished == tiles.size ||
-                            (now - last >= 250 && lastProgressAt.compareAndSet(last, now))
-                        ) {
-                            val elapsedMs = (now - startedAt).coerceAtLeast(1)
-                            onProgress(
-                                finished, tiles.size, bytes.get(),
-                                bytes.get() * 1000 / elapsedMs
-                            )
-                        }
+                fun reportProgress(force: Boolean = false) {
+                    val now = System.currentTimeMillis()
+                    val last = lastProgressAt.get()
+                    if (force || (now - last >= 250 &&
+                            lastProgressAt.compareAndSet(last, now))
+                    ) {
+                        val elapsedMs = (now - startedAt).coerceAtLeast(1)
+                        onProgress(
+                            settled.get().coerceAtMost(tiles.size), tiles.size,
+                            bytes.get(), bytes.get() * 1000 / elapsedMs
+                        )
                     }
                 }
-                futures.forEach { it.get() }
-                pool.shutdown()
+                // Tiles already downloaded (resume) settle immediately.
+                var pending = tiles.filter { tile ->
+                    val file = File(dir, "${tile.zoom}/${tile.x}/${tile.y}.jpg")
+                    if (isValidJpeg(file)) {
+                        bytes.addAndGet(file.length()); settled.incrementAndGet(); false
+                    } else true
+                }
+                reportProgress(force = true)
+                val gate = AdaptiveGate()
+                // Up to four passes over the failed tiles only, each
+                // slower and gentler than the last. A recoverable tile
+                // never fails the whole download on its first error.
+                for (pass in 0..3) {
+                    if (pending.isEmpty() || cancelled) break
+                    if (pass > 0) {
+                        Thread.sleep(2_000L shl (pass - 1))
+                        gate.capLimit(when (pass) { 1 -> 4; 2 -> 2; else -> 1 })
+                    }
+                    val failed = java.util.Collections.synchronizedList(mutableListOf<Tile>())
+                    val pool = Executors.newFixedThreadPool(PARALLEL_TILES)
+                    val futures = pending.map { tile ->
+                        pool.submit {
+                            if (cancelled) { failed.add(tile); return@submit }
+                            gate.acquire { cancelled }
+                            val file = File(dir, "${tile.zoom}/${tile.x}/${tile.y}.jpg")
+                            try {
+                                when (fetchTile(tile, file)) {
+                                    TileResult.OK -> {
+                                        gate.onSuccess()
+                                        bytes.addAndGet(file.length())
+                                        settled.incrementAndGet()
+                                    }
+                                    TileResult.MISSING -> {
+                                        // Server has no such tile: count it
+                                        // honestly, never retry, never fail.
+                                        missing.incrementAndGet()
+                                        settled.incrementAndGet()
+                                    }
+                                    TileResult.FAILED -> {
+                                        gate.onError()
+                                        failed.add(tile)
+                                    }
+                                }
+                            } finally { gate.release() }
+                            reportProgress()
+                        }
+                    }
+                    futures.forEach { it.get() }
+                    pool.shutdown()
+                    pending = failed
+                }
+                val failures = AtomicInteger(if (cancelled) 0 else pending.size)
+                reportProgress(force = true)
                 val complete = failures.get() == 0
                 val info = ClearAreaInfo(
                     id = id,
@@ -338,13 +386,14 @@ internal class ClearAreaImageryManager(context: Context) {
                     centerLat = centerLat, centerLon = centerLon,
                     radiusKm = radiusKm,
                     minZoom = MIN_ZOOM, maxZoom = MAX_ZOOM,
-                    tileCount = tiles.size.toLong(),
+                    tileCount = (tiles.size - missing.get() - failures.get()).toLong(),
                     bytes = bytes.get(),
                     createdAt = createdAt,
                     complete = complete,
                     west = areaBounds?.get(0) ?: 0.0, south = areaBounds?.get(1) ?: 0.0,
                     east = areaBounds?.get(2) ?: 0.0, north = areaBounds?.get(3) ?: 0.0,
-                    widthKm = widthKm
+                    widthKm = widthKm,
+                    missingTiles = missing.get().toLong()
                 )
                 File(dir, "meta.json").writeText(
                     JSONObject()
@@ -357,17 +406,19 @@ internal class ClearAreaImageryManager(context: Context) {
                         .put("west", info.west).put("south", info.south)
                         .put("east", info.east).put("north", info.north)
                         .put("widthKm", widthKm)
+                        .put("missingTiles", info.missingTiles)
                         .put("attribution", ATTRIBUTION)
                         .toString(),
                     Charsets.UTF_8
                 )
                 if (cancelled) {
-                    throw IllegalStateException("أُلغي التنزيل؛ المنطقة الجزئية محفوظة في القائمة ويمكن حذفها.")
+                    throw IllegalStateException("أُلغي التنزيل؛ المنطقة الجزئية محفوظة، واضغط التنزيل من جديد لاستئناف الناقص فقط.")
                 }
                 if (!complete) {
                     throw IllegalStateException(
-                        "تعذر تنزيل ${failures.get()} بلاطة من ${tiles.size}؛ " +
-                            "المنطقة محفوظة جزئيًا ويمكن حذفها وإعادة المحاولة باتصال أفضل."
+                        "تعذر تنزيل ${failures.get()} بلاطة من ${tiles.size} بعد إعادة المحاولة" +
+                            (if (missing.get() > 0) "، و${missing.get()} بلاطة غير موجودة عند المصدر" else "") +
+                            "؛ المنطقة الجزئية محفوظة، واضغط التنزيل من جديد لاستئناف الناقص فقط."
                     )
                 }
                 info
@@ -384,17 +435,49 @@ internal class ClearAreaImageryManager(context: Context) {
         }.getOrDefault(false)
     }
 
+    private enum class TileResult { OK, MISSING, FAILED }
+
+    /**
+     * Adaptive concurrency: starts at 8, grows toward 16 while tiles
+     * succeed, halves (floor 2) on any server/network error, so speed
+     * never turns into a wall of failures on a limiting server.
+     */
+    private class AdaptiveGate {
+        private val lock = Object()
+        private var active = 0
+        @Volatile private var limit = 8
+        private val successStreak = AtomicInteger(0)
+        fun capLimit(cap: Int) { synchronized(lock) { limit = minOf(limit, cap); lock.notifyAll() } }
+        fun acquire(cancelled: () -> Boolean) {
+            synchronized(lock) {
+                while (active >= limit && !cancelled()) lock.wait(200)
+                active++
+            }
+        }
+        fun release() { synchronized(lock) { active--; lock.notifyAll() } }
+        fun onSuccess() {
+            if (successStreak.incrementAndGet() >= 64) {
+                successStreak.set(0)
+                synchronized(lock) { if (limit < PARALLEL_TILES) limit++; lock.notifyAll() }
+            }
+        }
+        fun onError() {
+            successStreak.set(0)
+            synchronized(lock) { limit = maxOf(2, limit / 2); lock.notifyAll() }
+        }
+    }
+
     // Shared pause after a 429/503: every worker waits it out together
     // instead of each retrying into the limit on its own.
     private val serverBackoffUntil = AtomicLong(0)
 
-    private fun fetchTile(tile: Tile, file: File): Boolean {
-        repeat(3) { attempt ->
-            if (cancelled) return false
+    private fun fetchTile(tile: Tile, file: File): TileResult {
+        repeat(2) { attempt ->
+            if (cancelled) return TileResult.FAILED
             val waitMs = serverBackoffUntil.get() - System.currentTimeMillis()
             if (waitMs > 0) Thread.sleep(waitMs)
             var connection: HttpURLConnection? = null
-            val ok = runCatching {
+            val result = runCatching {
                 connection = URL("$TILE_URL/${tile.zoom}/${tile.y}/${tile.x}")
                     .openConnection() as HttpURLConnection
                 val conn = connection!!
@@ -413,11 +496,15 @@ internal class ClearAreaImageryManager(context: Context) {
                         System.currentTimeMillis() + retryAfterSec * 1000
                     ) { a, b -> maxOf(a, b) }
                     conn.disconnect()
-                    return@runCatching false
+                    return@runCatching TileResult.FAILED
+                }
+                if (status == 404) {
+                    conn.disconnect()
+                    return@runCatching TileResult.MISSING
                 }
                 if (status != 200) {
                     conn.disconnect()
-                    return@runCatching false
+                    return@runCatching TileResult.FAILED
                 }
                 val tmp = File(file.parentFile, file.name + ".tmp")
                 var first = -1
@@ -439,15 +526,15 @@ internal class ClearAreaImageryManager(context: Context) {
                 // here — that forced a fresh TLS handshake per tile and
                 // was the main reason a fast Wi-Fi still crawled.
                 if (first != 0xFF || second != 0xD8 || tmp.length() < 100) {
-                    tmp.delete(); return@runCatching false
+                    tmp.delete(); return@runCatching TileResult.FAILED
                 }
                 if (file.exists()) file.delete()
-                tmp.renameTo(file)
-            }.getOrDefault(false)
-            if (ok) return true
+                if (tmp.renameTo(file)) TileResult.OK else TileResult.FAILED
+            }.getOrDefault(TileResult.FAILED)
+            if (result != TileResult.FAILED) return result
             connection?.disconnect()
             if (attempt < 2 && !cancelled) Thread.sleep(400L shl attempt)
         }
-        return false
+        return TileResult.FAILED
     }
 }

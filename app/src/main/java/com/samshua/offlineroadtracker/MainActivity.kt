@@ -1535,7 +1535,10 @@ private fun RoadTrackerApp(
                                                                 clearAreaStatus =
                                                                     "اكتمل المربع الواضح وفُعّل • " +
                                                                         "${area.tileCount} بلاطة • " +
-                                                                        "${area.bytes / (1024 * 1024)} MB • دون إنترنت الآن"
+                                                                        "${area.bytes / (1024 * 1024)} MB • دون إنترنت الآن" +
+                                                                        if (area.missingTiles > 0)
+                                                                            " • ${area.missingTiles} بلاطة غير موجودة عند المصدر"
+                                                                        else ""
                                                             }
                                                         },
                                                         onError = { message ->

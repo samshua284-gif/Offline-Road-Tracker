@@ -21,7 +21,7 @@ class DownloadSpeedTest(unittest.TestCase):
         self.assertIn('"Connection", "keep-alive"', MGR)
         # No disconnect on the success path of fetchTile.
         fetch = MGR[MGR.index("private fun fetchTile"):]
-        success = fetch[:fetch.index("if (ok) return true")]
+        success = fetch[:fetch.index("if (result != TileResult.FAILED)")]
         self.assertIn("keep-alive pool", success)
         self.assertNotIn("finally {\n                    connection.disconnect()", MGR)
 
@@ -29,8 +29,8 @@ class DownloadSpeedTest(unittest.TestCase):
         self.assertIn("status == 429 || status == 503", MGR)
         self.assertIn("Retry-After", MGR)
         self.assertIn("serverBackoffUntil", MGR)
-        self.assertIn("repeat(3)", MGR)
-        self.assertIn("if (cancelled) return false", MGR)
+        self.assertIn("repeat(2)", MGR)
+        self.assertIn("if (cancelled) return TileResult.FAILED", MGR)
         self.assertIn("fun cancelDownload()", MGR)
 
     def test_progress_throttled_and_speed_honest(self):
@@ -42,6 +42,21 @@ class DownloadSpeedTest(unittest.TestCase):
     def test_complete_pack_parallel(self):
         self.assertIn("PARALLEL_CONNECTIONS = 8", ATOMIC)
         self.assertIn("keep-alive pool", ATOMIC)
+
+    def test_retry_resume_missing_adaptive(self):
+        # Failed tiles retried in gentler passes; partial area resumed.
+        self.assertIn("for (pass in 0..3)", MGR)
+        self.assertIn("gate.capLimit", MGR)
+        self.assertIn("resumable", MGR)
+        self.assertIn("استئناف الناقص فقط", MGR)
+        # Missing tile distinguished from network/server error.
+        self.assertIn("status == 404", MGR)
+        self.assertIn("TileResult.MISSING", MGR)
+        self.assertIn("missingTiles", MGR)
+        self.assertIn("غير موجودة عند المصدر", MAIN)
+        # Adaptive concurrency halves on error, grows on success.
+        self.assertIn("class AdaptiveGate", MGR)
+        self.assertIn("limit = maxOf(2, limit / 2)", MGR)
 
     def test_version_and_preserved(self):
         self.assertIn('versionName = "1.38.0"', GRADLE)
