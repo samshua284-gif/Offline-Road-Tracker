@@ -1,4 +1,4 @@
-"""1.37.0: red selection box is geographic, not a fixed screen fraction.
+"""1.38.0: red selection box is geographic, not a fixed screen fraction.
 
 Hilal field fault: moving the expansion slider changed the km text but
 the box neither grew nor shrank (fractions were clamped), so the covered
@@ -68,9 +68,9 @@ class GeographicSelectionBoxTest(unittest.TestCase):
         self.assertIn("delay(3000)", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 38", GRADLE)
-        self.assertIn('versionName = "1.37.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.37.0")', MAIN)
+        self.assertIn("versionCode = 39", GRADLE)
+        self.assertIn('versionName = "1.38.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.38.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

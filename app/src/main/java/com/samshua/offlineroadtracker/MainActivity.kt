@@ -1490,7 +1490,7 @@ private fun RoadTrackerApp(
                                                     clearAreaManager.downloadBounds(
                                                         west = areaBounds[0], south = areaBounds[1],
                                                         east = areaBounds[2], north = areaBounds[3],
-                                                        onProgress = { doneTiles, totalTiles, doneBytes ->
+                                                        onProgress = { doneTiles, totalTiles, doneBytes, bytesPerSecond ->
                                                             android.os.Handler(
                                                                 android.os.Looper.getMainLooper()
                                                             ).post {
@@ -1499,7 +1499,8 @@ private fun RoadTrackerApp(
                                                                         .coerceIn(0f, 1f)
                                                                 clearAreaStatus =
                                                                     "تم تنزيل $doneTiles من $totalTiles بلاطة • " +
-                                                                        "${doneBytes / (1024 * 1024)} MB مقاسة فعليًا"
+                                                                        "${doneBytes / (1024 * 1024)} MB مقاسة فعليًا • " +
+                                                                        "السرعة المقاسة ${"%.1f".format(bytesPerSecond / 1048576.0)} MB/s"
                                                             }
                                                         },
                                                         onDone = { area ->
@@ -2892,7 +2893,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.37.0")
+                        Text("الإصدار 1.38.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

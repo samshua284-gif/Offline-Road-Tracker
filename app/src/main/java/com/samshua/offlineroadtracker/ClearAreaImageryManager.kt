@@ -3,7 +3,9 @@ package com.samshua.offlineroadtracker
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -56,6 +58,10 @@ internal class ClearAreaImageryManager(context: Context) {
         const val MAX_SIDE_KM = 500.0
         const val ATTRIBUTION =
             "Esri, Maxar, Earthstar Geographics, and the GIS User Community"
+        // 16 parallel tile connections: tile download is latency-bound,
+        // so width, not bandwidth, is what a fast Wi-Fi needs. Backoff on
+        // 429/503 below keeps this from hammering the tile server.
+        const val PARALLEL_TILES = 16
         private const val TILE_URL =
             "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile"
     }
@@ -239,7 +245,7 @@ internal class ClearAreaImageryManager(context: Context) {
      */
     fun downloadBounds(
         west: Double, south: Double, east: Double, north: Double,
-        onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long) -> Unit,
+        onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long, bytesPerSecond: Long) -> Unit,
         onDone: (ClearAreaInfo) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -259,7 +265,7 @@ internal class ClearAreaImageryManager(context: Context) {
         centerLat: Double,
         centerLon: Double,
         radiusKm: Double,
-        onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long) -> Unit,
+        onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long, bytesPerSecond: Long) -> Unit,
         onDone: (ClearAreaInfo) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -273,7 +279,7 @@ internal class ClearAreaImageryManager(context: Context) {
     private fun downloadInternal(
         centerLat: Double, centerLon: Double, radiusKm: Double,
         tiles: List<Tile>, areaBounds: DoubleArray?, widthKm: Double,
-        onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long) -> Unit,
+        onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long, bytesPerSecond: Long) -> Unit,
         onDone: (ClearAreaInfo) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -290,7 +296,17 @@ internal class ClearAreaImageryManager(context: Context) {
                 val done = AtomicInteger(0)
                 val bytes = AtomicLong(0)
                 val failures = AtomicInteger(0)
-                val pool = Executors.newFixedThreadPool(6)
+                // Create every tile directory once, up front, instead of
+                // mkdirs() racing inside each of thousands of tile tasks.
+                tiles.mapTo(HashSet()) { File(dir, "${it.zoom}/${it.x}") }
+                    .forEach { it.mkdirs() }
+                // Widen the keep-alive pool to match the thread count so
+                // connections are reused instead of re-handshaking TLS
+                // for every tile.
+                System.setProperty("http.maxConnections", PARALLEL_TILES.toString())
+                val startedAt = System.currentTimeMillis()
+                val lastProgressAt = AtomicLong(0)
+                val pool = Executors.newFixedThreadPool(PARALLEL_TILES)
                 val futures = tiles.map { tile ->
                     pool.submit {
                         val file = File(dir, "${tile.zoom}/${tile.x}/${tile.y}.jpg")
@@ -298,8 +314,18 @@ internal class ClearAreaImageryManager(context: Context) {
                             else if (isValidJpeg(file)) true else fetchTile(tile, file)
                         if (ok) bytes.addAndGet(file.length()) else failures.incrementAndGet()
                         val finished = done.incrementAndGet()
-                        if (finished % 20 == 0 || finished == tiles.size) {
-                            onProgress(finished, tiles.size, bytes.get())
+                        // At most one UI update per 250 ms: progress must
+                        // never bottleneck the download itself.
+                        val now = System.currentTimeMillis()
+                        val last = lastProgressAt.get()
+                        if (finished == tiles.size ||
+                            (now - last >= 250 && lastProgressAt.compareAndSet(last, now))
+                        ) {
+                            val elapsedMs = (now - startedAt).coerceAtLeast(1)
+                            onProgress(
+                                finished, tiles.size, bytes.get(),
+                                bytes.get() * 1000 / elapsedMs
+                            )
                         }
                     }
                 }
@@ -358,34 +384,69 @@ internal class ClearAreaImageryManager(context: Context) {
         }.getOrDefault(false)
     }
 
+    // Shared pause after a 429/503: every worker waits it out together
+    // instead of each retrying into the limit on its own.
+    private val serverBackoffUntil = AtomicLong(0)
+
     private fun fetchTile(tile: Tile, file: File): Boolean {
-        repeat(2) {
+        repeat(3) { attempt ->
+            if (cancelled) return false
+            val waitMs = serverBackoffUntil.get() - System.currentTimeMillis()
+            if (waitMs > 0) Thread.sleep(waitMs)
+            var connection: HttpURLConnection? = null
             val ok = runCatching {
-                val connection = URL("$TILE_URL/${tile.zoom}/${tile.y}/${tile.x}")
+                connection = URL("$TILE_URL/${tile.zoom}/${tile.y}/${tile.x}")
                     .openConnection() as HttpURLConnection
-                connection.connectTimeout = 15_000
-                connection.readTimeout = 30_000
-                connection.setRequestProperty(
+                val conn = connection!!
+                conn.connectTimeout = 15_000
+                conn.readTimeout = 30_000
+                conn.setRequestProperty("Connection", "keep-alive")
+                conn.setRequestProperty(
                     "User-Agent",
                     "OfflineRoadTracker (Android; com.samshua.offlineroadtracker)"
                 )
-                try {
-                    if (connection.responseCode != 200) return@runCatching false
-                    file.parentFile?.mkdirs()
-                    val tmp = File(file.parentFile, file.name + ".tmp")
-                    connection.inputStream.use { input ->
-                        tmp.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    if (!isValidJpeg(tmp)) {
-                        tmp.delete(); return@runCatching false
-                    }
-                    if (file.exists()) file.delete()
-                    tmp.renameTo(file)
-                } finally {
-                    connection.disconnect()
+                val status = conn.responseCode
+                if (status == 429 || status == 503) {
+                    val retryAfterSec = conn.getHeaderField("Retry-After")
+                        ?.toLongOrNull()?.coerceIn(1, 30) ?: (2L shl attempt)
+                    serverBackoffUntil.accumulateAndGet(
+                        System.currentTimeMillis() + retryAfterSec * 1000
+                    ) { a, b -> maxOf(a, b) }
+                    conn.disconnect()
+                    return@runCatching false
                 }
+                if (status != 200) {
+                    conn.disconnect()
+                    return@runCatching false
+                }
+                val tmp = File(file.parentFile, file.name + ".tmp")
+                var first = -1
+                var second = -1
+                conn.inputStream.use { input ->
+                    BufferedOutputStream(FileOutputStream(tmp), 64 * 1024).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (first < 0 && count > 0) first = buffer[0].toInt() and 0xFF
+                            if (second < 0 && count > 1) second = buffer[1].toInt() and 0xFF
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
+                // Stream fully consumed and closed: the connection returns
+                // to the keep-alive pool for the next tile. No disconnect()
+                // here — that forced a fresh TLS handshake per tile and
+                // was the main reason a fast Wi-Fi still crawled.
+                if (first != 0xFF || second != 0xD8 || tmp.length() < 100) {
+                    tmp.delete(); return@runCatching false
+                }
+                if (file.exists()) file.delete()
+                tmp.renameTo(file)
             }.getOrDefault(false)
             if (ok) return true
+            connection?.disconnect()
+            if (attempt < 2 && !cancelled) Thread.sleep(400L shl attempt)
         }
         return false
     }

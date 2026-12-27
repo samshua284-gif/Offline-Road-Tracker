@@ -24,7 +24,7 @@ object AtomicFileDownloader {
 
     private const val MAX_REDIRECTS = 5
     private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
-    private const val PARALLEL_CONNECTIONS = 6
+    private const val PARALLEL_CONNECTIONS = 8
     private const val PARALLEL_MIN_BYTES = 8L * 1024 * 1024
     private const val BUFFER_BYTES = 256 * 1024
     private const val SEGMENT_ATTEMPTS = 4
@@ -197,7 +197,12 @@ object AtomicFileDownloader {
                             output.flush()
                         }
                     }
-                } finally { connection.disconnect() }
+                } catch (error: Exception) {
+                    connection.disconnect()
+                    throw error
+                }
+                // Fully consumed stream: connection returns to the
+                // keep-alive pool instead of a fresh TLS handshake.
                 val nowHave = if (file.exists()) file.length() else 0L
                 if (expected < 0 || nowHave >= expected) return
                 if (attempt >= SEGMENT_ATTEMPTS) throw IllegalStateException("Incomplete download")
