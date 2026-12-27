@@ -16,5 +16,5 @@ class SquaresTest(unittest.TestCase):
   self.assertIn('.put("raster-contrast", if (installed.layerType == "terrain") 0.0 else 0.06)',KT)
   self.assertIn('.put("raster-resampling", "linear")',KT)
  def test_version(self):
-  self.assertIn("versionCode = 43",GRADLE);self.assertIn('versionName = "1.42.0"',GRADLE)
+  self.assertIn("versionCode = 44",GRADLE);self.assertIn('versionName = "1.43.0"',GRADLE)
 if __name__=="__main__":unittest.main()

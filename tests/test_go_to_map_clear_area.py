@@ -36,9 +36,9 @@ class GoToMapClearAreaTest(unittest.TestCase):
         self.assertIn("if (clearAreaRunning) OutlinedButton(", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 43", GRADLE)
-        self.assertIn('versionName = "1.42.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.42.0")', MAIN)
+        self.assertIn("versionCode = 44", GRADLE)
+        self.assertIn('versionName = "1.43.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.43.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

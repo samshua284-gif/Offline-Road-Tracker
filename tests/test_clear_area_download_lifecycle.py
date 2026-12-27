@@ -5,9 +5,9 @@ UI = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").r
 
 class Lifecycle(unittest.TestCase):
     def test_meta_written_at_start_and_periodically(self):
-        self.assertIn("writeMeta(resumable?.tileCount", MGR)
+        self.assertIn("writeMeta(\n                    resumable?.tileCount", MGR)
         self.assertIn("now - lastMeta >= 5_000", MGR)
-        self.assertLess(MGR.index("writeMeta(resumable"), MGR.index("for (pass in 0..3)"))
+        self.assertLess(MGR.index("resumable?.tileCount"), MGR.index("for (pass in 0..3)"))
     def test_process_wide_state(self):
         for token in ["@Volatile var downloadRunning","@Volatile var downloadProgress",
                       "@Volatile var downloadStatus","downloadCenterLat"]:

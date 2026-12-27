@@ -57,7 +57,7 @@ internal class ClearAreaImageryManager(context: Context) {
 
     companion object {
         const val MIN_ZOOM = 10
-        const val MAX_ZOOM = 17
+        const val MAX_ZOOM = 18
         const val MAX_TILES = 25_000
         const val MAX_SIDE_KM = 500.0
         const val ATTRIBUTION =
@@ -114,12 +114,45 @@ internal class ClearAreaImageryManager(context: Context) {
         @Volatile var downloadAreaId: String? = null
     }
 
-    /** Deep zoom reaches a smaller radius so a 25 km area stays downloadable. */
-    private fun radiusForZoom(radiusKm: Double, zoom: Int): Double = when {
-        zoom >= 17 -> minOf(radiusKm, 10.0)
-        zoom == 16 -> minOf(radiusKm, 15.0)
-        else -> radiusKm
+    /**
+     * Width in km covered at each zoom for a square box: the whole
+     * box at wide zooms, then halving toward the centre, so deep
+     * detail (zoom 18) concentrates in the middle 7.5 km and even a
+     * 500 km box stays under the tile cap. Lower zooms always cover
+     * the whole selected area.
+     */
+    fun deepWidthKm(widthKm: Double, zoom: Int): Double = when {
+        zoom <= 12 -> widthKm
+        zoom == 13 -> minOf(widthKm, 300.0)
+        zoom == 14 -> minOf(widthKm, 120.0)
+        zoom == 15 -> minOf(widthKm, 60.0)
+        zoom == 16 -> minOf(widthKm, 30.0)
+        zoom == 17 -> minOf(widthKm, 15.0)
+        else -> minOf(widthKm, 7.5)
     }
+
+    /**
+     * Deepest zoom with real downloaded tiles at a point inside the
+     * area. Display zoom is capped here so the picture is never
+     * stretched past its true detail (the field-proven blur at the
+     * last zoom): zoom 18 near the centre, less toward the edges.
+     */
+    fun deepestZoomAt(area: ClearAreaInfo, lat: Double, lon: Double): Int {
+        val widthKm = if (area.widthKm > 0) area.widthKm else area.radiusKm * 2.0
+        val dxKm = (lon - area.centerLon) * 111.32 *
+            cos(Math.toRadians(area.centerLat)).coerceAtLeast(0.2)
+        val dyKm = (lat - area.centerLat) * 111.32
+        val neededWidthKm = 2.0 * maxOf(kotlin.math.abs(dxKm), kotlin.math.abs(dyKm))
+        var deepest = MIN_ZOOM
+        for (zoom in MIN_ZOOM..area.maxZoom) {
+            if (deepWidthKm(widthKm, zoom) >= neededWidthKm) deepest = zoom
+        }
+        return deepest
+    }
+
+    /** Deep zoom reaches a smaller radius so a 25 km area stays downloadable. */
+    private fun radiusForZoom(radiusKm: Double, zoom: Int): Double =
+        minOf(radiusKm, deepWidthKm(radiusKm * 2.0, zoom) / 2.0)
 
     private data class Tile(val zoom: Int, val x: Int, val y: Int)
 
@@ -171,16 +204,7 @@ internal class ClearAreaImageryManager(context: Context) {
         val widthKm = (east - west) * 111.32 * cos(Math.toRadians(centerLat)).coerceAtLeast(0.2)
         val tiles = mutableListOf<Tile>()
         for (zoom in MIN_ZOOM..MAX_ZOOM) {
-            // Guardian-style taper: the whole box at wide zooms, deep
-            // detail toward the centre, so a 500 km box stays finite.
-            val maxWidthKm = when {
-                zoom <= 12 -> widthKm
-                zoom == 13 -> minOf(widthKm, 300.0)
-                zoom == 14 -> minOf(widthKm, 120.0)
-                zoom == 15 -> minOf(widthKm, 60.0)
-                zoom == 16 -> minOf(widthKm, 30.0)
-                else -> minOf(widthKm, 15.0)
-            }
+            val maxWidthKm = deepWidthKm(widthKm, zoom)
             val fraction = if (widthKm > 0) (maxWidthKm / widthKm).coerceIn(0.0, 1.0) else 1.0
             val halfLon = (east - west) / 2.0 * fraction
             val halfLat = (north - south) / 2.0 * fraction
@@ -357,8 +381,11 @@ internal class ClearAreaImageryManager(context: Context) {
         // restarting: tiles already on the phone are kept and only
         // the missing ones are fetched again. Determined before the
         // thread starts so downloadAreaId is known immediately.
+        // A complete area downloaded before zoom 18 existed is
+        // resumable too: its tiles stay, only the missing deep
+        // centre tiles are fetched, upgrading it in place.
         val resumableArea = list().firstOrNull { area ->
-            !area.complete && areaBounds != null &&
+            (!area.complete || area.maxZoom < MAX_ZOOM) && areaBounds != null &&
                 kotlin.math.abs(area.west - areaBounds[0]) < 1e-9 &&
                 kotlin.math.abs(area.south - areaBounds[1]) < 1e-9 &&
                 kotlin.math.abs(area.east - areaBounds[2]) < 1e-9 &&
@@ -384,14 +411,14 @@ internal class ClearAreaImageryManager(context: Context) {
                 // or the activity is recreated mid-download. Before
                 // this, meta was written only at the end and a
                 // stopped download vanished from settings entirely.
-                fun writeMeta(doneTiles: Long, doneBytes: Long, isComplete: Boolean, missingCount: Long) {
+                fun writeMeta(doneTiles: Long, doneBytes: Long, isComplete: Boolean, missingCount: Long, metaMaxZoom: Int = MAX_ZOOM) {
                     runCatching {
                         File(dir, "meta.json").writeText(
                             JSONObject()
                                 .put("name", "منطقة واضحة • مربع ${widthKm.toInt()} كم")
                                 .put("centerLat", centerLat).put("centerLon", centerLon)
                                 .put("radiusKm", radiusKm)
-                                .put("minZoom", MIN_ZOOM).put("maxZoom", MAX_ZOOM)
+                                .put("minZoom", MIN_ZOOM).put("maxZoom", metaMaxZoom)
                                 .put("tileCount", doneTiles).put("bytes", doneBytes)
                                 .put("createdAt", createdAt).put("complete", isComplete)
                                 .put("west", areaBounds?.get(0) ?: 0.0)
@@ -406,7 +433,16 @@ internal class ClearAreaImageryManager(context: Context) {
                         )
                     }
                 }
-                writeMeta(resumable?.tileCount ?: 0, resumable?.bytes ?: 0, false, 0)
+                // Upgrading a complete older area: keep it listed
+                // complete at its old zoom until the deep tiles
+                // land, so cancelling never loses the working area.
+                val upgrading = resumable?.complete == true &&
+                    resumable.maxZoom < MAX_ZOOM
+                val keptMaxZoom = if (upgrading) resumable.maxZoom else MAX_ZOOM
+                writeMeta(
+                    resumable?.tileCount ?: 0, resumable?.bytes ?: 0,
+                    upgrading, 0, keptMaxZoom
+                )
                 val bytes = AtomicLong(0)
                 val missing = AtomicInteger(0)
                 val settled = AtomicInteger(0)
@@ -452,7 +488,10 @@ internal class ClearAreaImageryManager(context: Context) {
                         val lastMeta = lastMetaAt.get()
                         if (now - lastMeta >= 5_000 &&
                             lastMetaAt.compareAndSet(lastMeta, now)
-                        ) writeMeta(settled.get().toLong(), bytes.get(), false, missing.get().toLong())
+                        ) writeMeta(
+                            settled.get().toLong(), bytes.get(), upgrading,
+                            missing.get().toLong(), keptMaxZoom
+                        )
                         onProgress(
                             settled.get().coerceAtMost(tiles.size), tiles.size,
                             bytes.get(), speedBps
@@ -540,7 +579,10 @@ internal class ClearAreaImageryManager(context: Context) {
                     widthKm = widthKm,
                     missingTiles = missing.get().toLong()
                 )
-                writeMeta(info.tileCount, info.bytes, complete, info.missingTiles)
+                writeMeta(
+                    info.tileCount, info.bytes, complete || upgrading,
+                    info.missingTiles, if (complete) MAX_ZOOM else keptMaxZoom
+                )
                 if (cancelled) {
                     throw IllegalStateException("أُلغي التنزيل؛ المنطقة الجزئية محفوظة، واضغط التنزيل من جديد لاستئناف الناقص فقط.")
                 }

@@ -12,8 +12,8 @@ def tile_count(lat, lon, side_km):
     west, east, south, north = lon - lon_d, lon + lon_d, lat - lat_d, lat + lat_d
     width = (east - west) * 111.32 * max(math.cos(math.radians(lat)), 0.2)
     total = 0
-    for zoom in range(10, 18):
-        max_w = width if zoom <= 12 else min(width, {13:300,14:120,15:60,16:30}.get(zoom, 15))
+    for zoom in range(10, 19):
+        max_w = width if zoom <= 12 else min(width, {13:300,14:120,15:60,16:30,17:15}.get(zoom, 7.5))
         frac = max_w / width
         hl, ht = (east - west) / 2 * frac, (north - south) / 2 * frac
         n = 2 ** zoom
@@ -35,7 +35,7 @@ class ClearAreaTest(unittest.TestCase):
 
     def test_user_initiated_area_only(self):
         self.assertIn("World_Imagery/MapServer/tile", MGR)
-        self.assertIn("MAX_ZOOM = 17", MGR)
+        self.assertIn("MAX_ZOOM = 18", MGR)
         self.assertIn("MAX_TILES = 25_000", MGR)
         self.assertIn("MAX_SIDE_KM = 500.0", MGR)
         self.assertIn("Esri, Maxar, Earthstar Geographics", MGR)
@@ -90,8 +90,8 @@ class ClearAreaTest(unittest.TestCase):
                            MAIN.index('Text("تحديد مربع على الخريطة وتنزيله")'))
 
     def test_version(self):
-        self.assertIn("versionCode = 43", GRADLE)
-        self.assertIn('versionName = "1.42.0"', GRADLE)
+        self.assertIn("versionCode = 44", GRADLE)
+        self.assertIn('versionName = "1.43.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()

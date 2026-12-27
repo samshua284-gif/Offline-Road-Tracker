@@ -432,6 +432,13 @@ private fun RoadTrackerApp(
     var routeVisible by remember { mutableStateOf(appPreferences.getBoolean("route_visible", true)) }
     var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
+    var activeClearAreaInfo by remember { mutableStateOf<ClearAreaInfo?>(null) }
+    var lastAppliedMaxZoom by remember { mutableStateOf<Double?>(null) }
+    LaunchedEffect(activeClearAreaId) {
+        activeClearAreaInfo = withContext(Dispatchers.IO) {
+            clearAreaManager.find(activeClearAreaId)
+        }
+    }
     var mapBearing by remember { mutableStateOf(0.0) }
     // Compass stays visible in the interface: needle follows map bearing.
     DisposableEffect(mapInstance) {
@@ -536,6 +543,36 @@ private fun RoadTrackerApp(
     var installedMapPackages by remember { mutableStateOf(offlineMapPackageManager.listInstalled()) }
     var activeOfflineMapPackageId by remember {
         mutableStateOf(appPreferences.getString("active_offline_map_package", null))
+    }
+    // Cap display zoom at the true downloaded detail where the
+    // camera is: zoom 18 near the clear-area centre, less toward
+    // its edges, 16 for the 10 m base imagery. Stretching past the
+    // deepest real tile is the blur Hilal saw at the last zoom.
+    LaunchedEffect(
+        cameraTick, activeClearAreaInfo, activeOfflineMapPackageId,
+        installedMapPackages, mapInstance
+    ) {
+        val map = mapInstance ?: return@LaunchedEffect
+        val layerType = installedMapPackages
+            .firstOrNull { it.packageId == activeOfflineMapPackageId }?.layerType
+        val area = activeClearAreaInfo
+        val cap = when {
+            area != null && (layerType in setOf("satellite", "hybrid") ||
+                activeOfflineMapPackageId == null) -> {
+                val target = map.cameraPosition.target
+                if (target != null) {
+                    clearAreaManager.deepestZoomAt(
+                        area, target.latitude, target.longitude
+                    ).toDouble()
+                } else area.maxZoom.toDouble()
+            }
+            layerType in setOf("satellite", "hybrid") -> 16.0
+            else -> 20.0
+        }
+        if (lastAppliedMaxZoom != cap) {
+            lastAppliedMaxZoom = cap
+            map.setMaxZoomPreference(cap)
+        }
     }
     var mapPackageStatus by remember { mutableStateOf("لم يتم استيراد حزم خرائط PMTiles بعد") }
     val mergedLandmarksWorkIds = remember { mutableSetOf<java.util.UUID>() }
@@ -894,9 +931,11 @@ private fun RoadTrackerApp(
             map.setMaxZoomPreference(
                 when {
                     // A downloaded clear area carries real detail to
-                    // zoom 17, so satellite/hybrid may reach 18 there.
+                    // its own maxZoom (18 near the centre); the
+                    // camera effect refines this by position.
                     activeClearAreaId != null &&
-                        activeLayerType in setOf("satellite", "hybrid") -> 18.0
+                        activeLayerType in setOf("satellite", "hybrid") ->
+                        (activeClearAreaInfo?.maxZoom ?: 17).toDouble()
                     activeLayerType in setOf("satellite", "hybrid") -> 16.0
                     else -> 20.0
                 }
@@ -932,7 +971,7 @@ private fun RoadTrackerApp(
                         .put(clearAreaManager.layerJson(1.0))
                 )
                 .toString()
-            map.setMaxZoomPreference(18.0)
+            map.setMaxZoomPreference(standaloneClearArea.maxZoom.toDouble())
             map.setStyle(Style.Builder().fromJson(withCurrentLocationDot(styleJson, currentLocationPoint))) {
                 mapPackageStatus = "المنطقة الواضحة مفعّلة دون إنترنت • " +
                     ClearAreaImageryManager.ATTRIBUTION
@@ -1534,7 +1573,8 @@ private fun RoadTrackerApp(
                                 if (plannedTiles > 3000) {
                                     Text(
                                         "تنبيه: منطقة كبيرة. التنزيل قد يطول ويستهلك مساحة ورصيدًا" +
-                                            " كبيرين، والتفاصيل العميقة تتركز قرب وسط المربع.",
+                                            " كبيرين. أعمق تفاصيل (تكبير 18) في وسط المربع " +
+                                            "نحو 7.5 كم، والأطراف بتفاصيل أقل، والمربع كله مغطى.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error
                                     )
@@ -2641,7 +2681,7 @@ private fun RoadTrackerApp(
                 Text("مناطق واضحة", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
-                    "حدّد مربعًا حتى 500 كم ونزّله بصور واضحة حتى تكبير 17؛ يظهر عدد البلاطات والحجم قبل التنزيل، وتُحفظ المنطقة على هاتفك دون إنترنت.",
+                    "حدّد مربعًا حتى 500 كم ونزّله بصور واضحة حتى تكبير 18 في وسط المربع (نحو 7.5 كم) وتفاصيل أقل عند الأطراف والمربع كله مغطى؛ يظهر عدد البلاطات والحجم التقديري قبل التنزيل، وتُحفظ المنطقة على هاتفك دون إنترنت.",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -2740,6 +2780,66 @@ private fun RoadTrackerApp(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
                             ) {
+                                // Upgrade a complete area downloaded
+                                // before zoom 18: existing tiles stay,
+                                // only missing deep centre tiles fetch.
+                                if (area.complete &&
+                                    area.maxZoom < ClearAreaImageryManager.MAX_ZOOM &&
+                                    area.east > area.west && area.north > area.south &&
+                                    !clearAreaRunning
+                                ) {
+                                    TextButton(onClick = {
+                                        clearAreaRunning = true
+                                        clearAreaProgress = 0f
+                                        clearAreaStatus =
+                                            "جارٍ ترقية الوضوح إلى تكبير 18؛ " +
+                                                "تُستأنف البلاطات الموجودة ويُنزَّل الناقص فقط..."
+                                        clearAreaManager.downloadBounds(
+                                            west = area.west, south = area.south,
+                                            east = area.east, north = area.north,
+                                            onProgress = { doneTiles, totalTiles, doneBytes, bytesPerSecond ->
+                                                android.os.Handler(
+                                                    android.os.Looper.getMainLooper()
+                                                ).post {
+                                                    clearAreaProgress =
+                                                        (doneTiles.toFloat() / totalTiles)
+                                                            .coerceIn(0f, 1f)
+                                                    clearAreaStatus =
+                                                        "تم تنزيل $doneTiles من $totalTiles بلاطة • " +
+                                                            "${doneBytes / (1024 * 1024)} MB مقاسة فعليًا • " +
+                                                            "السرعة المقاسة ${"%.1f".format(bytesPerSecond / 1048576.0)} MB/s"
+                                                }
+                                            },
+                                            onDone = { upgraded ->
+                                                android.os.Handler(
+                                                    android.os.Looper.getMainLooper()
+                                                ).post {
+                                                    clearAreaRunning = false
+                                                    clearAreaProgress = 1f
+                                                    clearAreas = clearAreaManager.list()
+                                                    activeClearAreaId = upgraded.id
+                                                    appPreferences.edit().putString(
+                                                        "active_clear_area_id", upgraded.id
+                                                    ).apply()
+                                                    clearAreaStatus =
+                                                        "اكتملت ترقية الوضوح إلى تكبير 18 • " +
+                                                            "${upgraded.tileCount} بلاطة • " +
+                                                            "${upgraded.bytes / (1024 * 1024)} MB • دون إنترنت الآن"
+                                                }
+                                            },
+                                            onError = { message ->
+                                                android.os.Handler(
+                                                    android.os.Looper.getMainLooper()
+                                                ).post {
+                                                    clearAreaRunning = false
+                                                    clearAreas = clearAreaManager.list()
+                                                    clearAreaStatus =
+                                                        "تعذر إكمال ترقية الوضوح: $message"
+                                                }
+                                            }
+                                        )
+                                    }) { Text("ترقية الوضوح إلى 18") }
+                                }
                                 if (area.complete && activeClearAreaId != area.id) {
                                     TextButton(onClick = {
                                         activeClearAreaId = area.id
@@ -3092,7 +3192,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.42.0")
+                        Text("الإصدار 1.43.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
