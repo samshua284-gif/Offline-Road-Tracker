@@ -314,6 +314,12 @@ private fun RoadTrackerApp(
     var offlineRegionsMessage by remember { mutableStateOf("لم يتم تحميل قائمة المناطق بعد") }
     var regionPendingDelete by remember { mutableStateOf<OfflineMapRegionInfo?>(null) }
     var clearAreaPendingDelete by remember { mutableStateOf<ClearAreaInfo?>(null) }
+    var clearAreaPendingRename by remember { mutableStateOf<ClearAreaInfo?>(null) }
+    var clearAreaRenameDraft by remember { mutableStateOf("") }
+    // Bumped when returning to a downloaded area so the map style
+    // is rebuilt and reapplied even if the same area and layer were
+    // already selected (field report: clarity vanished on return).
+    var clearAreaStyleTick by remember { mutableIntStateOf(0) }
     val offlineRegionManager = remember(context) { OfflineMapRegionManager(context) }
     fun refreshOfflineRegions() {
         offlineRegionManager.list(
@@ -404,6 +410,7 @@ private fun RoadTrackerApp(
                     clearAreas = withContext(Dispatchers.IO) { clearAreaManager.list() }
                     ClearAreaImageryManager.completedAreaId?.let { completedId ->
                         activeClearAreaId = completedId
+                        clearAreaStyleTick++
                         appPreferences.edit()
                             .putString("active_clear_area_id", completedId).apply()
                         showAreaSelection = false
@@ -527,6 +534,27 @@ private fun RoadTrackerApp(
     var locationSearchListener by remember { mutableStateOf<android.location.LocationListener?>(null) }
     var locationSearchTimeout by remember { mutableStateOf<Runnable?>(null) }
     val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
+    // Older downloaded areas carry only the generic box name:
+    // backfill the nearest named place once and persist it, so the
+    // settings list names every area by its real place.
+    val clearAreaNameAttempted = remember { mutableSetOf<String>() }
+    LaunchedEffect(clearAreas) {
+        val unnamed = clearAreas.filter {
+            it.placeName.isBlank() && it.id !in clearAreaNameAttempted
+        }
+        if (unnamed.isEmpty()) return@LaunchedEffect
+        unnamed.forEach { clearAreaNameAttempted.add(it.id) }
+        val named = withContext(Dispatchers.IO) {
+            unnamed.count { area ->
+                offlinePlaceDatabase.nearestPlaceName(
+                    area.centerLat, area.centerLon
+                )?.let { clearAreaManager.setPlaceName(area.id, it) } == true
+            }
+        }
+        if (named > 0) {
+            clearAreas = withContext(Dispatchers.IO) { clearAreaManager.list() }
+        }
+    }
     var placeImportStatus by remember { mutableStateOf("") }
     var placeImportRunning by remember { mutableStateOf(false) }
     LaunchedEffect(placeImportStatus, placeImportRunning) {
@@ -853,12 +881,34 @@ private fun RoadTrackerApp(
     // report: switching delayed a little). No time is promised;
     // the removed work is the manifest/overlay/label rebuild.
     val layerStyleCache = remember { mutableMapOf<String, String>() }
-    fun layerStyleCacheKey(selectedPackageId: String): String =
-        selectedPackageId + "|" + activeClearAreaId + "|" +
+    fun layerStyleCacheKey(
+        selectedPackageId: String, clearAreaId: String?
+    ): String =
+        selectedPackageId + "|" + clearAreaId + "|" + clearAreaStyleTick + "|" +
             installedMapPackages.joinToString(",") {
                 it.packageId + "@" + it.version
             } + "|" + placeImportStatus.hashCode()
-    suspend fun buildLayerStyle(selectedPackageId: String): String? {
+    // A cached satellite/hybrid style built before the area was
+    // complete (or before it was activated) has no clear layers;
+    // never serve it again on return or layer switch.
+    fun cachedLayerStyle(
+        selectedPackageId: String, clearAreaId: String?
+    ): String? {
+        val key = layerStyleCacheKey(selectedPackageId, clearAreaId)
+        val cached = layerStyleCache[key] ?: return null
+        val layerType = installedMapPackages
+            .firstOrNull { it.packageId == selectedPackageId }?.layerType
+        if (clearAreaId != null && layerType in setOf("satellite", "hybrid") &&
+            ClearAreaImageryManager.featherLayerId(0) !in cached
+        ) {
+            layerStyleCache.remove(key)
+            return null
+        }
+        return cached
+    }
+    suspend fun buildLayerStyle(
+        selectedPackageId: String, clearAreaId: String?
+    ): String? {
             return withContext(Dispatchers.IO) {
                 offlineMapPackageManager.buildOfflineStyleJson(selectedPackageId)?.let { baseStyle ->
                     // Draw place, mountain, valley/shaab, relief and wadi
@@ -925,7 +975,7 @@ private fun RoadTrackerApp(
                         // area the base pack shows through.
                         val layerType = installedMapPackages
                             .firstOrNull { it.packageId == selectedPackageId }?.layerType
-                        val clearArea = clearAreaManager.find(activeClearAreaId)
+                        val clearArea = clearAreaManager.find(clearAreaId)
                         if (clearArea != null && layerType in setOf("satellite", "hybrid")) {
                             val clearSources = clearAreaManager.sourcesJson(clearArea)
                             clearSources.keys().forEach { key ->
@@ -961,23 +1011,26 @@ private fun RoadTrackerApp(
                 }
             }
     }
-    LaunchedEffect(installedMapPackages, activeClearAreaId) {
+    LaunchedEffect(installedMapPackages, activeClearAreaId, clearAreaStyleTick) {
         delay(1200)
+        val preloadAreaId = activeClearAreaId
         installedMapPackages.filter { it.region == "OM" }.forEach { pack ->
-            val key = layerStyleCacheKey(pack.packageId)
-            if (key !in layerStyleCache) {
-                buildLayerStyle(pack.packageId)?.let { layerStyleCache[key] = it }
+            val key = layerStyleCacheKey(pack.packageId, preloadAreaId)
+            if (cachedLayerStyle(pack.packageId, preloadAreaId) == null) {
+                buildLayerStyle(pack.packageId, preloadAreaId)
+                    ?.let { layerStyleCache[key] = it }
             }
         }
     }
 
-    LaunchedEffect(mapInstance, mapAppearance, activeOfflineMapPackageId, activeClearAreaId) {
+    LaunchedEffect(mapInstance, mapAppearance, activeOfflineMapPackageId, activeClearAreaId, clearAreaStyleTick) {
         val map = mapInstance ?: return@LaunchedEffect
         val selectedPackageId = activeOfflineMapPackageId
         if (selectedPackageId != null) {
-            val cacheKey = layerStyleCacheKey(selectedPackageId)
-            val offlineStyleJson = layerStyleCache[cacheKey]
-                ?: buildLayerStyle(selectedPackageId)
+            val styleAreaId = activeClearAreaId
+            val cacheKey = layerStyleCacheKey(selectedPackageId, styleAreaId)
+            val offlineStyleJson = cachedLayerStyle(selectedPackageId, styleAreaId)
+                ?: buildLayerStyle(selectedPackageId, styleAreaId)
                     ?.also { layerStyleCache[cacheKey] = it }
             if (offlineStyleJson == null) {
                 activeOfflineMapPackageId = null
@@ -2318,6 +2371,45 @@ private fun RoadTrackerApp(
         }
     )
 }
+        clearAreaPendingRename?.let { area ->
+            AlertDialog(
+                onDismissRequest = { clearAreaPendingRename = null },
+                title = { Text("اسم المنطقة المنزّلة") },
+                text = {
+                    OutlinedTextField(
+                        value = clearAreaRenameDraft,
+                        onValueChange = { clearAreaRenameDraft = it },
+                        singleLine = true,
+                        label = { Text("اسم المنطقة") }
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = clearAreaRenameDraft.isNotBlank(),
+                        onClick = {
+                            val newName = clearAreaRenameDraft.trim()
+                            clearAreaPendingRename = null
+                            Thread {
+                                val renamed = clearAreaManager.rename(area.id, newName)
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    if (renamed) {
+                                        clearAreas = clearAreaManager.list()
+                                        clearAreaStatus = "حُفظ اسم المنطقة: $newName"
+                                    } else {
+                                        clearAreaStatus = "تعذر حفظ اسم المنطقة"
+                                    }
+                                }
+                            }.start()
+                        }
+                    ) { Text("حفظ الاسم") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { clearAreaPendingRename = null }) {
+                        Text("إلغاء")
+                    }
+                }
+            )
+        }
         if (showPlaceNameDialog) {
             AlertDialog(
                 onDismissRequest = { showPlaceNameDialog = false },
@@ -2937,14 +3029,17 @@ private fun RoadTrackerApp(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                area.name + if (activeClearAreaId == area.id) " • مفعّلة" else "",
+                                area.displayName +
+                                    if (activeClearAreaId == area.id) " • مفعّلة" else "",
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                if (area.complete)
-                                    "مكتملة دون إنترنت • ${area.tileCount} بلاطة • " +
-                                        "${area.bytes / (1024 * 1024)} MB • حتى تكبير ${area.maxZoom}"
-                                else "غير مكتملة • ${area.tileCount} بلاطة مخططة",
+                                "منطقة واضحة • مربع " +
+                                    "${(if (area.widthKm > 0) area.widthKm else area.radiusKm * 2).toInt()} كم • " +
+                                    if (area.complete)
+                                        "مكتملة دون إنترنت • ${area.tileCount} بلاطة • " +
+                                            "${area.bytes / (1024 * 1024)} MB • حتى تكبير ${area.maxZoom}"
+                                    else "غير مكتملة • ${area.tileCount} بلاطة مخططة",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Row(
@@ -2993,16 +3088,24 @@ private fun RoadTrackerApp(
                                         )
                                     }) { Text("توسيع الوضوح إلى 18") }
                                 }
-                                if (area.complete && activeClearAreaId != area.id) {
+                                if (area.complete) {
                                     TextButton(onClick = {
                                         activeClearAreaId = area.id
+                                        clearAreaStyleTick++
                                         appPreferences.edit()
                                             .putString("active_clear_area_id", area.id).apply()
-                                        val satellitePack = installedMapPackages.firstOrNull {
-                                            it.layerType == "satellite" && it.region == "OM"
-                                        } ?: installedMapPackages.firstOrNull {
-                                            it.layerType == "hybrid" && it.region == "OM"
+                                        val currentPack = installedMapPackages.firstOrNull {
+                                            it.packageId == activeOfflineMapPackageId
                                         }
+                                        val satellitePack =
+                                            if (currentPack?.layerType in
+                                                setOf("satellite", "hybrid")
+                                            ) currentPack
+                                            else installedMapPackages.firstOrNull {
+                                                it.layerType == "satellite" && it.region == "OM"
+                                            } ?: installedMapPackages.firstOrNull {
+                                                it.layerType == "hybrid" && it.region == "OM"
+                                            }
                                         if (satellitePack != null) {
                                             activeOfflineMapPackageId = satellitePack.packageId
                                             appPreferences.edit().putString(
@@ -3026,6 +3129,10 @@ private fun RoadTrackerApp(
                                             .remove("active_clear_area_id").apply()
                                     }) { Text("إيقاف الواضحة") }
                                 }
+                                TextButton(onClick = {
+                                    clearAreaRenameDraft = area.displayName
+                                    clearAreaPendingRename = area
+                                }) { Text("تسمية المنطقة") }
                                 // No delete for the area downloading
                                 // right now: its folder is being written.
                                 // Other areas ask for confirmation first.
@@ -3345,7 +3452,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.53.0")
+                        Text("الإصدار 1.54.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

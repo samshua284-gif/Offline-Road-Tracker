@@ -48,10 +48,17 @@ internal data class ClearAreaInfo(
     val north: Double = 0.0,
     val widthKm: Double = 0.0,
     val missingTiles: Long = 0,
-    val planVersion: Int = 0
-)
+    val planVersion: Int = 0,
+    val placeName: String = "",
+    val customName: String = ""
+) {
+    /** User name first, then nearest named place, then generic. */
+    val displayName: String
+        get() = customName.ifBlank { placeName.ifBlank { name } }
+}
 
 internal class ClearAreaImageryManager(context: Context) {
+    private val appContext = context.applicationContext
     private val cancelled: Boolean get() = downloadCancelled
     fun cancelDownload() { downloadCancelled = true }
     private val root = File(context.applicationContext.filesDir, "clear-areas")
@@ -277,7 +284,9 @@ internal class ClearAreaImageryManager(context: Context) {
                         east = meta.optDouble("east"), north = meta.optDouble("north"),
                         widthKm = meta.optDouble("widthKm"),
                         missingTiles = meta.optLong("missingTiles"),
-                        planVersion = meta.optInt("planVersion", 0)
+                        planVersion = meta.optInt("planVersion", 0),
+                        placeName = meta.optString("placeName"),
+                        customName = meta.optString("customName")
                     )
                 }.getOrNull()
             }
@@ -286,6 +295,28 @@ internal class ClearAreaImageryManager(context: Context) {
 
     fun find(id: String?): ClearAreaInfo? =
         id?.let { wanted -> list().firstOrNull { it.id == wanted && it.complete } }
+
+    private fun updateMetaName(id: String, key: String, value: String): Boolean {
+        if (!id.matches(Regex("[A-Za-z0-9._-]{1,80}"))) return false
+        val dir = File(root, id).canonicalFile
+        if (!dir.path.startsWith(root.canonicalPath + File.separator)) return false
+        val metaFile = File(dir, "meta.json")
+        if (!metaFile.isFile) return false
+        return runCatching {
+            val meta = JSONObject(metaFile.readText(Charsets.UTF_8))
+            meta.put(key, value.trim().take(80))
+            metaFile.writeText(meta.toString(), Charsets.UTF_8)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Persist the user's own name for a downloaded area. */
+    fun rename(id: String, customName: String): Boolean =
+        updateMetaName(id, "customName", customName)
+
+    /** Persist the nearest-place default name for an older area. */
+    fun setPlaceName(id: String, placeName: String): Boolean =
+        placeName.isNotBlank() && updateMetaName(id, "placeName", placeName)
 
     fun delete(id: String): Boolean {
         // Never delete the area currently downloading: its folder is
@@ -475,6 +506,15 @@ internal class ClearAreaImageryManager(context: Context) {
                 val id = downloadId
                 val dir = File(root, id)
                 dir.mkdirs()
+                // Default area name is the nearest named place from
+                // the offline index; a user rename or an earlier
+                // default survives resume and clarity upgrade.
+                val areaPlaceName = resumable?.placeName?.takeIf { it.isNotBlank() }
+                    ?: runCatching {
+                        OfflinePlaceSearchDatabase(appContext)
+                            .nearestPlaceName(centerLat, centerLon)
+                    }.getOrNull().orEmpty()
+                val areaCustomName = resumable?.customName.orEmpty()
                 // Write meta.json at the START and refresh it during
                 // the download, so the partial area is always saved
                 // and listed and can resume even if the process dies
@@ -502,6 +542,8 @@ internal class ClearAreaImageryManager(context: Context) {
                                 .put("widthKm", widthKm)
                                 .put("missingTiles", missingCount)
                                 .put("planVersion", metaPlanVersion)
+                                .put("placeName", areaPlaceName)
+                                .put("customName", areaCustomName)
                                 .put("attribution", ATTRIBUTION)
                                 .toString(),
                             Charsets.UTF_8
@@ -656,7 +698,9 @@ internal class ClearAreaImageryManager(context: Context) {
                     east = areaBounds?.get(2) ?: 0.0, north = areaBounds?.get(3) ?: 0.0,
                     widthKm = widthKm,
                     missingTiles = missing.get().toLong(),
-                    planVersion = PLAN_VERSION
+                    planVersion = PLAN_VERSION,
+                    placeName = areaPlaceName,
+                    customName = areaCustomName
                 )
                 writeMeta(
                     info.tileCount, info.bytes, complete || upgrading,

@@ -1,4 +1,4 @@
-"""1.53.0: clear area colour matched, feathered boundary (Hilal)."""
+"""1.54.0: clear area colour matched, feathered boundary (Hilal)."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryManager.kt").read_text(encoding="utf-8")
@@ -15,6 +15,6 @@ class FeatheredColourTest(unittest.TestCase):
         self.assertIn('sourcesJson(clearArea)',MAIN)
         self.assertIn('layersJson(layerType)',MAIN)
     def test_version(self):
-        self.assertIn('versionCode = 54',GRADLE);self.assertIn('versionName = "1.53.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.53.0")',MAIN)
+        self.assertIn('versionCode = 55',GRADLE);self.assertIn('versionName = "1.54.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.54.0")',MAIN)
 if __name__=="__main__": unittest.main()

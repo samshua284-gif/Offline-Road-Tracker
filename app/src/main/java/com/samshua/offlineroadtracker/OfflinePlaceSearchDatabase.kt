@@ -210,6 +210,44 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         "SELECT COUNT(*) FROM places", null
     ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
 
+    /**
+     * Nearest named populated place to a point, Arabic name first.
+     * Used as the default name of a downloaded clear area, so the
+     * settings list reads as a real place instead of a generic box.
+     * Falls back to the nearest named feature of any kind.
+     */
+    fun nearestPlaceName(latitude: Double, longitude: Double): String? {
+        if (!latitude.isFinite() || !longitude.isFinite()) return null
+        val lonScale = kotlin.math.cos(Math.toRadians(latitude)).coerceAtLeast(0.2)
+        fun query(where: String): String? = runCatching {
+            readableDatabase.rawQuery(
+                """SELECT name, name_ar, alternate_names FROM places
+                   WHERE $where
+                   ORDER BY ((latitude - ?) * (latitude - ?)) +
+                            ((longitude - ?) * ? * (longitude - ?) * ?)
+                   LIMIT 1""".trimIndent(),
+                arrayOf(
+                    latitude.toString(), latitude.toString(),
+                    longitude.toString(), lonScale.toString(),
+                    longitude.toString(), lonScale.toString()
+                )
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val arabicAlternate = (cursor.getString(2) ?: "").split('|')
+                    .map { it.trim() }.firstOrNull { alt ->
+                        alt.any { ch -> ch in '\u0600'..'\u06FF' }
+                    }
+                cursor.getString(1)?.takeIf { it.isNotBlank() }
+                    ?: arabicAlternate
+                    ?: cursor.getString(0)?.takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+        return query(
+            "category IN ('place:city','place:town','place:suburb'," +
+                "'place:village','place:hamlet','place:locality')"
+        ) ?: query("name <> ''")
+    }
+
     fun search(query: String, limit: Int = 12): List<OfflinePlaceResult> {
         val normalized = normalize(query)
         val tokens = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
