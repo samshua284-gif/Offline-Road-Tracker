@@ -76,6 +76,16 @@ internal class ClearAreaImageryManager(context: Context) {
         @Volatile var downloadStatus = ""
         @Volatile var downloadCenterLat: Double? = null
         @Volatile var downloadCenterLon: Double? = null
+        // Exact geographic bounds and camera zoom of the running
+        // download, so reopening the selection via «الذهاب إلى الخريطة»
+        // pins the square and the map to the same place every time
+        // instead of recomputing the box from wherever the camera is.
+        @Volatile var downloadWest: Double? = null
+        @Volatile var downloadSouth: Double? = null
+        @Volatile var downloadEast: Double? = null
+        @Volatile var downloadNorth: Double? = null
+        @Volatile var downloadSideKm: Double? = null
+        @Volatile var downloadZoom: Double? = null
         @Volatile var downloadCancelled = false
     }
 
@@ -259,6 +269,7 @@ internal class ClearAreaImageryManager(context: Context) {
      */
     fun downloadBounds(
         west: Double, south: Double, east: Double, north: Double,
+        cameraZoom: Double? = null,
         onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long, bytesPerSecond: Long) -> Unit,
         onDone: (ClearAreaInfo) -> Unit,
         onError: (String) -> Unit
@@ -271,7 +282,7 @@ internal class ClearAreaImageryManager(context: Context) {
             centerLat, centerLon, widthKm / 2.0,
             planBounds(west, south, east, north),
             doubleArrayOf(west, south, east, north), widthKm,
-            onProgress, onDone, onError
+            onProgress, onDone, onError, cameraZoom
         )
     }
 
@@ -295,7 +306,8 @@ internal class ClearAreaImageryManager(context: Context) {
         tiles: List<Tile>, areaBounds: DoubleArray?, widthKm: Double,
         onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long, bytesPerSecond: Long) -> Unit,
         onDone: (ClearAreaInfo) -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        cameraZoom: Double? = null
     ) {
         if (downloadRunning) {
             onError("تنزيل منطقة واضحة جارٍ بالفعل؛ انتظر اكتماله أو ألغه أولًا.")
@@ -306,6 +318,12 @@ internal class ClearAreaImageryManager(context: Context) {
         downloadProgress = 0f
         downloadCenterLat = centerLat
         downloadCenterLon = centerLon
+        downloadWest = areaBounds?.get(0)
+        downloadSouth = areaBounds?.get(1)
+        downloadEast = areaBounds?.get(2)
+        downloadNorth = areaBounds?.get(3)
+        downloadSideKm = widthKm
+        downloadZoom = cameraZoom
         downloadStatus = "جارٍ تنزيل المربع المحدد: ${tiles.size} بلاطة..."
         Thread {
             runCatching {

@@ -1333,8 +1333,24 @@ private fun RoadTrackerApp(
                     val tick = cameraTick
                     val map = mapInstance
                     val center = map?.cameraPosition?.target
-                    val sideKm = selectionSideKm.toDouble().coerceIn(5.0, 500.0)
-                    val areaBounds = if (center != null) {
+                    // While a download runs the square is pinned to the
+                    // exact geographic bounds being downloaded, never
+                    // recomputed from wherever the camera happens to be:
+                    // returning via «الذهاب إلى الخريطة» must not move it.
+                    val pinnedBounds = if (clearAreaRunning) {
+                        val w = ClearAreaImageryManager.downloadWest
+                        val so = ClearAreaImageryManager.downloadSouth
+                        val e = ClearAreaImageryManager.downloadEast
+                        val n = ClearAreaImageryManager.downloadNorth
+                        if (w != null && so != null && e != null && n != null) {
+                            doubleArrayOf(w, so, e, n)
+                        } else null
+                    } else null
+                    val sideKm = if (pinnedBounds != null) {
+                        (ClearAreaImageryManager.downloadSideKm ?: selectionSideKm.toDouble())
+                            .coerceIn(5.0, 500.0)
+                    } else selectionSideKm.toDouble().coerceIn(5.0, 500.0)
+                    val areaBounds = pinnedBounds ?: if (center != null) {
                         clearAreaManager.boundsForSquare(
                             center.latitude, center.longitude, sideKm
                         )
@@ -1360,6 +1376,43 @@ private fun RoadTrackerApp(
                         onDispose {
                             map?.setPadding(0, 0, 0, 0)
                             selectionMapPaddingPx = -1
+                        }
+                    }
+                    // Pin the map itself while the download runs: no pan,
+                    // zoom, rotate or tilt can drift the square or change
+                    // the coverage, and any programmatic camera move is
+                    // restored to the exact download centre and zoom.
+                    // Gestures return when the selection closes or the
+                    // download ends. The download itself never stops.
+                    DisposableEffect(map, clearAreaRunning) {
+                        if (map != null && clearAreaRunning) {
+                            map.uiSettings.setAllGesturesEnabled(false)
+                        }
+                        onDispose { map?.uiSettings?.setAllGesturesEnabled(true) }
+                    }
+                    LaunchedEffect(showAreaSelection, clearAreaRunning, tick) {
+                        if (clearAreaRunning && map != null) {
+                            val pinLat = ClearAreaImageryManager.downloadCenterLat
+                            val pinLon = ClearAreaImageryManager.downloadCenterLon
+                            val pinZoom = ClearAreaImageryManager.downloadZoom
+                            if (pinLat != null && pinLon != null) {
+                                val target = map.cameraPosition.target
+                                val currentZoom = map.cameraPosition.zoom
+                                if (target == null ||
+                                    kotlin.math.abs(target.latitude - pinLat) > 1e-6 ||
+                                    kotlin.math.abs(target.longitude - pinLon) > 1e-6 ||
+                                    (pinZoom != null &&
+                                        kotlin.math.abs(currentZoom - pinZoom) > 0.01)
+                                ) {
+                                    map.moveCamera(
+                                        org.maplibre.android.camera.CameraUpdateFactory
+                                            .newLatLngZoom(
+                                                LatLng(pinLat, pinLon),
+                                                (pinZoom ?: currentZoom).coerceIn(2.0, 20.0)
+                                            )
+                                    )
+                                }
+                            }
                         }
                     }
                     // One reserved column: the selection rectangle gets
@@ -1391,8 +1444,8 @@ private fun RoadTrackerApp(
                                 showAreaSelection, selectionSideKm, tick,
                                 selectionPanelHeightPx
                             ) {
-                                if (map != null && center != null && boxPixels > 0.0 &&
-                                    targetPixels > 0.0
+                                if (!clearAreaRunning && map != null && center != null &&
+                                    boxPixels > 0.0 && targetPixels > 0.0
                                 ) {
                                     val currentZoom = map.cameraPosition.zoom
                                     val fitZoom = when {
@@ -1537,6 +1590,7 @@ private fun RoadTrackerApp(
                                                     clearAreaManager.downloadBounds(
                                                         west = areaBounds[0], south = areaBounds[1],
                                                         east = areaBounds[2], north = areaBounds[3],
+                                                        cameraZoom = mapInstance?.cameraPosition?.zoom,
                                                         onProgress = { doneTiles, totalTiles, doneBytes, bytesPerSecond ->
                                                             android.os.Handler(
                                                                 android.os.Looper.getMainLooper()
@@ -1614,6 +1668,12 @@ private fun RoadTrackerApp(
                                         selectionInitialFitDone = false
                                         selectionConfirmLarge = false
                                     }) { Text("إغلاق التحديد") }
+                                }
+                                if (clearAreaRunning) {
+                                    Text(
+                                        "إغلاق التحديد والتنزيل يستمر في الإعدادات",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
                                 }
                                 if (!clearAreaRunning && clearAreaStatus.isNotBlank()) {
                                     Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
@@ -2600,7 +2660,12 @@ private fun RoadTrackerApp(
                                 ) {
                                     mapInstance?.moveCamera(
                                         org.maplibre.android.camera.CameraUpdateFactory
-                                            .newLatLng(LatLng(downloadLat, downloadLon))
+                                            .newLatLngZoom(
+                                                LatLng(downloadLat, downloadLon),
+                                                (ClearAreaImageryManager.downloadZoom
+                                                    ?: mapInstance?.cameraPosition?.zoom
+                                                    ?: 6.0).coerceIn(2.0, 20.0)
+                                            )
                                     )
                                 }
                                 showSettings = false
@@ -2994,7 +3059,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.40.0")
+                        Text("الإصدار 1.41.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

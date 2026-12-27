@@ -1,4 +1,4 @@
-"""1.40.0: go-to-map button beside square download; no «كالحارس» wording."""
+"""1.41.0: go-to-map button beside square download; no «كالحارس» wording."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -36,9 +36,9 @@ class GoToMapClearAreaTest(unittest.TestCase):
         self.assertIn("if (clearAreaRunning) OutlinedButton(", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 41", GRADLE)
-        self.assertIn('versionName = "1.40.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.40.0")', MAIN)
+        self.assertIn("versionCode = 42", GRADLE)
+        self.assertIn('versionName = "1.41.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.41.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()
