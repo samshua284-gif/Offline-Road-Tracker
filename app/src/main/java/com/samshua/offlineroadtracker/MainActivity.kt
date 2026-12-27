@@ -389,6 +389,10 @@ private fun RoadTrackerApp(
     var selectionSideKm by remember { mutableFloatStateOf(25f) }
     var selectionConfirmLarge by remember { mutableStateOf(false) }
     var selectionPanelHeightPx by remember { mutableIntStateOf(0) }
+    // Hilal: the selection panel hides/shows by tapping it, like the
+    // trip-recording panel, so the square is never behind the panel.
+    var selectionPanelExpanded by remember { mutableStateOf(true) }
+    var selectionPanelFitRequest by remember { mutableIntStateOf(0) }
     var selectionMapPaddingPx by remember { mutableIntStateOf(-1) }
     var selectionInitialFitDone by remember { mutableStateOf(false) }
     var cameraTick by remember { mutableIntStateOf(0) }
@@ -1391,7 +1395,21 @@ private fun RoadTrackerApp(
                     // bounds, so what is inside the box is what downloads.
                     val tick = cameraTick
                     val map = mapInstance
-                    val center = map?.cameraPosition?.target
+                    // The square centre is the geographic point under
+                    // the centre of the visible area ABOVE the panel,
+                    // not the camera target at screen centre: with a
+                    // tall panel the screen centre is behind it, which
+                    // hid the square's lower edge (Hilal's screenshot).
+                    val panelTopOffsetPx = (selectionPanelHeightPx +
+                        with(LocalDensity.current) { 8.dp.roundToPx() }) / 2f
+                    val center = if (map != null && map.width > 0 && map.height > 0) {
+                        map.projection.fromScreenLocation(
+                            android.graphics.PointF(
+                                map.width / 2f,
+                                map.height / 2f - panelTopOffsetPx
+                            )
+                        )
+                    } else map?.cameraPosition?.target
                     // While a download runs the square is pinned to the
                     // exact geographic bounds being downloaded, never
                     // recomputed from wherever the camera happens to be:
@@ -1420,21 +1438,15 @@ private fun RoadTrackerApp(
                         )
                     } else 0
                     val density = LocalDensity.current
-                    // Reserve the panel height as map bottom padding so
-                    // the camera target (box centre) sits in the visible
-                    // area above the panel, not behind it.
-                    val wantedPaddingPx = selectionPanelHeightPx +
-                        with(density) { 8.dp.roundToPx() }
+                    // No map padding: it did not move the projected
+                    // square above the panel on Hilal's phone. The
+                    // visible-centre projection above and the camera
+                    // offset in the fit below do it deterministically,
+                    // expanded and collapsed alike.
                     SideEffect {
-                        if (map != null && wantedPaddingPx != selectionMapPaddingPx) {
-                            selectionMapPaddingPx = wantedPaddingPx
-                            map.setPadding(0, 0, 0, wantedPaddingPx)
-                        }
-                    }
-                    DisposableEffect(map) {
-                        onDispose {
-                            map?.setPadding(0, 0, 0, 0)
-                            selectionMapPaddingPx = -1
+                        if (map != null && selectionMapPaddingPx != 0) {
+                            selectionMapPaddingPx = 0
+                            map.setPadding(0, 0, 0, 0)
                         }
                     }
                     // The square stays anchored to the exact download
@@ -1472,9 +1484,18 @@ private fun RoadTrackerApp(
                             // it at the current map scale; only when it
                             // would exceed the visible area does the map
                             // zoom out just enough to keep every edge seen.
+                            // After the panel is folded or unfolded,
+                            // wait for its new height to settle, then
+                            // refit the square above it once.
+                            LaunchedEffect(selectionPanelExpanded) {
+                                if (showAreaSelection) {
+                                    delay(350)
+                                    selectionPanelFitRequest++
+                                }
+                            }
                             LaunchedEffect(
                                 showAreaSelection, selectionSideKm, tick,
-                                selectionPanelHeightPx
+                                selectionPanelHeightPx, selectionPanelFitRequest
                             ) {
                                 // Fit once on opening (including reopening
                                 // a running download via «الذهاب إلى
@@ -1489,10 +1510,14 @@ private fun RoadTrackerApp(
                                         (pinnedBounds[0] + pinnedBounds[2]) / 2.0
                                     )
                                 } else center
+                                val panelFitRequested = selectionPanelFitRequest > 0
+                                if (panelFitRequested && selectionPanelHeightPx > 0) {
+                                    selectionPanelFitRequest = 0
+                                }
                                 if (map != null && fitCenter != null &&
                                     boxPixels > 0.0 && targetPixels > 0.0 &&
                                     selectionPanelHeightPx > 0 &&
-                                    (!selectionInitialFitDone ||
+                                    (!selectionInitialFitDone || panelFitRequested ||
                                         (!clearAreaRunning && boxPixels > targetPixels))
                                 ) {
                                     val currentZoom = map.cameraPosition.zoom
@@ -1508,12 +1533,26 @@ private fun RoadTrackerApp(
                                     if (firstFit) {
                                         selectionInitialFitDone = true
                                     }
-                                    if (firstFit ||
+                                    if (firstFit || panelFitRequested ||
                                         kotlin.math.abs(fitZoom - currentZoom) > 0.01
                                     ) {
+                                        // Offset the camera target south
+                                        // of the square centre by half the
+                                        // panel height, so the whole square
+                                        // sits above the panel, expanded
+                                        // and collapsed alike.
+                                        val mppAtFit = metersPerPixel *
+                                            Math.pow(2.0, currentZoom - fitZoom)
+                                        val latShift = panelTopOffsetPx * mppAtFit / 111320.0
                                         map.moveCamera(
                                             org.maplibre.android.camera.CameraUpdateFactory
-                                                .newLatLngZoom(fitCenter, fitZoom.coerceIn(2.0, 20.0))
+                                                .newLatLngZoom(
+                                                    LatLng(
+                                                        fitCenter.latitude - latShift,
+                                                        fitCenter.longitude
+                                                    ),
+                                                    fitZoom.coerceIn(2.0, 20.0)
+                                                )
                                         )
                                     }
                                 }
@@ -1551,13 +1590,64 @@ private fun RoadTrackerApp(
                             )
                         ) {
                             Column(
-                                Modifier.fillMaxWidth().padding(12.dp),
+                                Modifier.fillMaxWidth()
+                                    .padding(if (selectionPanelExpanded) 12.dp else 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                // Tap the header to fold/unfold the panel,
+                                // like the trip-recording panel. Folded,
+                                // only this small bar remains and the
+                                // square is fully visible above it.
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clickable {
+                                            selectionPanelExpanded = !selectionPanelExpanded
+                                        }
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowUp,
+                                        contentDescription = if (selectionPanelExpanded)
+                                            "إخفاء قائمة التحديد" else "إظهار قائمة التحديد",
+                                        modifier = Modifier.rotate(
+                                            if (selectionPanelExpanded) 180f else 0f
+                                        )
+                                    )
+                                    Text(
+                                        if (selectionPanelExpanded)
+                                            "مربع التحديد: ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
+                                                " • اضغط لإخفاء القائمة"
+                                        else
+                                            "إظهار قائمة التحديد • ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
+                                                if (clearAreaRunning)
+                                                    " • جارٍ التنزيل ${(clearAreaProgress * 100).toInt()}%"
+                                                else " • $plannedTiles بلاطة",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (!selectionPanelExpanded && clearAreaRunning) {
+                                        OutlinedButton(onClick = {
+                                            clearAreaManager.cancelDownload()
+                                            clearAreaStatus = "جارٍ إلغاء التنزيل..."
+                                        }) { Text("إلغاء التنزيل") }
+                                    }
+                                }
+                                if (!selectionPanelExpanded && clearAreaRunning) {
+                                    LinearProgressIndicator(
+                                        progress = { clearAreaProgress },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text(
+                                        clearAreaStatus,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                if (selectionPanelExpanded) {
                                 Text(
-                                    "مربع التحديد: ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
-                                        " (الحد الأقصى 500 كم) • حرّك الخريطة تحت المربع؛ ما داخل حدوده الحمراء هو منطقة التنزيل",
-                                    style = MaterialTheme.typography.titleSmall
+                                    "الحد الأقصى 500 كم • حرّك الخريطة تحت المربع؛ ما داخل حدوده الحمراء هو منطقة التنزيل",
+                                    style = MaterialTheme.typography.bodySmall
                                 )
                                 Slider(
                                     value = selectionSideKm,
@@ -1730,6 +1820,7 @@ private fun RoadTrackerApp(
                                 }
                                 if (!clearAreaRunning && clearAreaStatus.isNotBlank()) {
                                     Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
+                                }
                                 }
                             }
                         }
@@ -2722,6 +2813,7 @@ private fun RoadTrackerApp(
                                 showSettings = false
                                 selectionConfirmLarge = false
                                 showAreaSelection = true
+                                selectionPanelExpanded = true
                             }
                         }
                     ) { Text("تحديد مربع على الخريطة وتنزيله") }
@@ -2743,6 +2835,7 @@ private fun RoadTrackerApp(
                                 selectionInitialFitDone = false
                                 showSettings = false
                                 showAreaSelection = true
+                                selectionPanelExpanded = true
                             }
                         }
                     ) { Text("الذهاب إلى الخريطة") }
@@ -3233,7 +3326,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.46.0")
+                        Text("الإصدار 1.47.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

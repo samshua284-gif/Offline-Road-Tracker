@@ -14,7 +14,8 @@ class Lifecycle(unittest.TestCase):
             self.assertIn(token, MGR)
         self.assertIn("ClearAreaImageryManager.downloadRunning", UI)
     def test_only_explicit_cancel(self):
-        self.assertEqual(UI.count("cancelDownload()"), 1)
+        # Explicit cancel in expanded panel and collapsed bar only.
+        self.assertEqual(UI.count("cancelDownload()"), 2)
         self.assertIn("val complete = failures.get() == 0 && !cancelled", MGR)
     def test_double_start_guard(self):
         self.assertIn("if (downloadRunning)", MGR)
