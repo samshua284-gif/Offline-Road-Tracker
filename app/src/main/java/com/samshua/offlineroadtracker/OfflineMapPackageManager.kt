@@ -573,13 +573,13 @@ internal class OfflineMapPackageManager(context: Context) {
                                 // turned desert rock fiery like a volcano.
                                 // Hybrid stays slightly more muted under
                                 // its vector geometry.
-                                .put("raster-contrast", if (installed.layerType == "terrain") 0.0 else -0.04)
+                                .put("raster-contrast", if (installed.layerType == "terrain") 0.0 else 0.06)
                                 .put("raster-saturation", when (installed.layerType) {
-                                    "terrain" -> 0.0; "hybrid" -> -0.14; else -> -0.10
+                                    "terrain" -> 0.0; "hybrid" -> -0.08; else -> -0.04
                                 })
                                 .put("raster-brightness-min", 0.0)
                                 .put("raster-brightness-max", when (installed.layerType) {
-                                    "terrain" -> 1.0; "hybrid" -> 0.74; else -> 0.76
+                                    "terrain" -> 1.0; "hybrid" -> 0.80; else -> 0.82
                                 }))
                     )
                     "vector" -> {

@@ -48,5 +48,13 @@ class SearchPinLabelLocation(unittest.TestCase):
         self.assertIn("handler.postDelayed(timeout, 45_000L)", MAIN)
         self.assertIn("manager.removeUpdates(listener)", MAIN)
 
+    def test_imagery_native_limit_honest(self):
+        # .4 packs downloaded, still blurry zoomed far past native 10m/z14:
+        # cap imagery zoom, sharpen display, state the limit in settings.
+        self.assertIn('if (activeLayerType in setOf("satellite", "hybrid")) 16.0 else 20.0', MAIN)
+        self.assertIn("map.setMaxZoomPreference(", MAIN)
+        self.assertIn("بدقة ١٠ أمتار", MAIN)
+        self.assertIn('else 0.06)', PM)
+
 if __name__ == "__main__":
     unittest.main()

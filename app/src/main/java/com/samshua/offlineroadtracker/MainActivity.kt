@@ -680,6 +680,15 @@ private fun RoadTrackerApp(
                 return@LaunchedEffect
             }
             mapPackageStatus = "جارٍ تحميل طبقة الخرائط المحلية..."
+            // Imagery native limit (field-proven blur): the satellite
+            // pack is Sentinel-2 at 10 m to zoom 14. Zooming far past
+            // that only stretches the same pixels, so satellite and
+            // hybrid stop at zoom 16 instead of smearing to zoom 20.
+            val activeLayerType = installedMapPackages
+                .firstOrNull { it.packageId == selectedPackageId }?.layerType
+            map.setMaxZoomPreference(
+                if (activeLayerType in setOf("satellite", "hybrid")) 16.0 else 20.0
+            )
             map.setStyle(Style.Builder().fromJson(offlineStyleJson)) {
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
             }
@@ -2000,6 +2009,11 @@ private fun RoadTrackerApp(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
+                Text(
+                    "صورة القمر والهجين بدقة ١٠ أمتار؛ التكبير بعد حدّها يكبّر الصورة ولا يضيف تفاصيل جديدة.",
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    style = MaterialTheme.typography.bodySmall
+                )
                 val visibleDownloadWorkInfos = offlineDownloadWorkInfos
                     .filter { workInfo ->
                         workInfo.tags.any { it.startsWith(OfflineAssetDownloadWorker.TAG_LAYER_PREFIX) } ||
