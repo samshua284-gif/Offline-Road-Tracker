@@ -16,9 +16,9 @@ MAIN = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt
 
 class SatelliteNativeClarityTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 37", GRADLE)
-        self.assertIn('versionName = "1.36.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.36.0")', MAIN)
+        self.assertIn("versionCode = 38", GRADLE)
+        self.assertIn('versionName = "1.37.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.37.0")', MAIN)
 
     def test_native_resolution_and_zoom(self):
         self.assertIn("RESOLUTION_METRES = 10", SAT)

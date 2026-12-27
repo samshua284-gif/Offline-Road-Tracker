@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -61,6 +62,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -142,6 +148,17 @@ private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNigh
 }
 
 private const val PLACES_SEED_VERSION = 121
+
+// Geographic selection-box scale: pixel size comes from the map's own
+// metres-per-pixel at the centre latitude, never from fixed screen
+// fractions, so the red edges are the download bounds at every zoom.
+internal fun selectionBoxPixelSize(sideKm: Double, metersPerPixel: Double): Double =
+    if (metersPerPixel > 0.0) sideKm * 1000.0 / metersPerPixel else 0.0
+
+internal fun selectionFitZoom(currentZoom: Double, boxPixels: Double, targetPixels: Double): Double =
+    if (boxPixels > targetPixels && targetPixels > 0.0) {
+        currentZoom - kotlin.math.log2(boxPixels / targetPixels)
+    } else currentZoom
 
 private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double)
 
@@ -325,6 +342,9 @@ private fun RoadTrackerApp(
     }
     var selectionSideKm by remember { mutableFloatStateOf(25f) }
     var selectionConfirmLarge by remember { mutableStateOf(false) }
+    var selectionPanelHeightPx by remember { mutableIntStateOf(0) }
+    var selectionMapPaddingPx by remember { mutableIntStateOf(-1) }
+    var selectionInitialFitDone by remember { mutableStateOf(false) }
     var cameraTick by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
@@ -1261,22 +1281,14 @@ private fun RoadTrackerApp(
             Box(Modifier.fillMaxSize().padding(padding)) {
                 AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
                 if (showAreaSelection) {
-                    // Adjustable selection box: pan the map under it and
-                    // size it with the slider, side at most 500 km.
+                    // Geographic selection box: pan/zoom the map under it
+                    // and size it with the slider, side at most 500 km.
+                    // The red edges are projected from the exact download
+                    // bounds, so what is inside the box is what downloads.
                     val tick = cameraTick
                     val map = mapInstance
-                    val visible = map?.projection?.visibleRegion?.latLngBounds
                     val center = map?.cameraPosition?.target
                     val sideKm = selectionSideKm.toDouble().coerceIn(5.0, 500.0)
-                    val visibleWidthKm = if (visible != null && center != null) {
-                        (visible.longitudeEast - visible.longitudeWest) * 111.32 *
-                            kotlin.math.cos(Math.toRadians(center.latitude)).coerceAtLeast(0.2)
-                    } else sideKm
-                    val visibleHeightKm = if (visible != null) {
-                        (visible.latitudeNorth - visible.latitudeSouth) * 111.32
-                    } else sideKm
-                    val fractionW = (sideKm / visibleWidthKm).toFloat().coerceIn(0.08f, 0.96f)
-                    val fractionH = (sideKm / visibleHeightKm).toFloat().coerceIn(0.08f, 0.80f)
                     val areaBounds = if (center != null) {
                         clearAreaManager.boundsForSquare(
                             center.latitude, center.longitude, sideKm
@@ -1287,6 +1299,24 @@ private fun RoadTrackerApp(
                             areaBounds[0], areaBounds[1], areaBounds[2], areaBounds[3]
                         )
                     } else 0
+                    val density = LocalDensity.current
+                    // Reserve the panel height as map bottom padding so
+                    // the camera target (box centre) sits in the visible
+                    // area above the panel, not behind it.
+                    val wantedPaddingPx = selectionPanelHeightPx +
+                        with(density) { 8.dp.roundToPx() }
+                    SideEffect {
+                        if (map != null && wantedPaddingPx != selectionMapPaddingPx) {
+                            selectionMapPaddingPx = wantedPaddingPx
+                            map.setPadding(0, 0, 0, wantedPaddingPx)
+                        }
+                    }
+                    DisposableEffect(map) {
+                        onDispose {
+                            map?.setPadding(0, 0, 0, 0)
+                            selectionMapPaddingPx = -1
+                        }
+                    }
                     // One reserved column: the selection rectangle gets
                     // only the space left above the panel, so the panel
                     // (slider, sizes, download and close buttons) can
@@ -1300,20 +1330,73 @@ private fun RoadTrackerApp(
                         BoxWithConstraints(
                             Modifier.fillMaxWidth().weight(1f)
                         ) {
-                            val rectWidth = maxWidth * fractionW
-                            val rectHeight = minOf(maxHeight * fractionH, maxHeight)
-                            Box(
-                                Modifier.align(Alignment.Center)
-                                    .width(rectWidth).height(rectHeight)
-                                    .border(
-                                        3.dp, Color(0xFFD32F2F),
-                                        RoundedCornerShape(4.dp)
+                            val availableWidthPx = with(density) { maxWidth.toPx() }
+                            val availableHeightPx = with(density) { maxHeight.toPx() }
+                            val targetPixels = minOf(availableWidthPx, availableHeightPx) * 0.92
+                            val metersPerPixel = if (map != null && center != null) {
+                                map.projection.getMetersPerPixelAtLatitude(center.latitude)
+                            } else 0.0
+                            val boxPixels = selectionBoxPixelSize(sideKm, metersPerPixel)
+                            // Opening: fit the box once so its coverage is
+                            // readable. Afterwards the slider grows/shrinks
+                            // it at the current map scale; only when it
+                            // would exceed the visible area does the map
+                            // zoom out just enough to keep every edge seen.
+                            LaunchedEffect(
+                                showAreaSelection, selectionSideKm, tick,
+                                selectionPanelHeightPx
+                            ) {
+                                if (map != null && center != null && boxPixels > 0.0 &&
+                                    targetPixels > 0.0
+                                ) {
+                                    val currentZoom = map.cameraPosition.zoom
+                                    val fitZoom = when {
+                                        !selectionInitialFitDone ->
+                                            currentZoom -
+                                                kotlin.math.log2(boxPixels / (targetPixels * 0.82))
+                                        boxPixels > targetPixels ->
+                                            selectionFitZoom(currentZoom, boxPixels, targetPixels)
+                                        else -> currentZoom
+                                    }
+                                    if (!selectionInitialFitDone) {
+                                        selectionInitialFitDone = true
+                                    }
+                                    if (kotlin.math.abs(fitZoom - currentZoom) > 0.01) {
+                                        map.moveCamera(
+                                            org.maplibre.android.camera.CameraUpdateFactory
+                                                .newLatLngZoom(center, fitZoom.coerceIn(2.0, 20.0))
+                                        )
+                                    }
+                                }
+                            }
+                            if (map != null && areaBounds != null) {
+                                val originPx = with(density) { 12.dp.toPx() }
+                                val corners = listOf(
+                                    LatLng(areaBounds[3], areaBounds[0]),
+                                    LatLng(areaBounds[3], areaBounds[2]),
+                                    LatLng(areaBounds[1], areaBounds[2]),
+                                    LatLng(areaBounds[1], areaBounds[0])
+                                ).map { corner ->
+                                    val point = map.projection.toScreenLocation(corner)
+                                    Offset(point.x - originPx, point.y - originPx)
+                                }
+                                Canvas(Modifier.fillMaxSize()) {
+                                    val path = Path().apply {
+                                        moveTo(corners[0].x, corners[0].y)
+                                        corners.drop(1).forEach { lineTo(it.x, it.y) }
+                                        close()
+                                    }
+                                    drawPath(path, Color(0xFFD32F2F).copy(alpha = 0.08f))
+                                    drawPath(
+                                        path, Color(0xFFD32F2F),
+                                        style = Stroke(width = 3.dp.toPx())
                                     )
-                                    .background(Color(0xFFD32F2F).copy(alpha = 0.08f))
-                            )
+                                }
+                            }
                         }
                         Card(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth()
+                                .onSizeChanged { selectionPanelHeightPx = it.height },
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
                             )
@@ -1324,7 +1407,7 @@ private fun RoadTrackerApp(
                             ) {
                                 Text(
                                     "مربع التحديد: ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
-                                        " (الحد الأقصى 500 كم) • حرّك الخريطة تحت المربع",
+                                        " (الحد الأقصى 500 كم) • حرّك الخريطة تحت المربع؛ ما داخل حدوده الحمراء هو منطقة التنزيل",
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Slider(
@@ -1447,6 +1530,7 @@ private fun RoadTrackerApp(
                                                                     ).apply()
                                                                 }
                                                                 showAreaSelection = false
+                                                                selectionInitialFitDone = false
                                                                 clearAreaStatus =
                                                                     "اكتمل المربع الواضح وفُعّل • " +
                                                                         "${area.tileCount} بلاطة • " +
@@ -1476,6 +1560,7 @@ private fun RoadTrackerApp(
                                     }
                                     OutlinedButton(onClick = {
                                         showAreaSelection = false
+                                        selectionInitialFitDone = false
                                         selectionConfirmLarge = false
                                     }) { Text("إغلاق التحديد") }
                                 }
@@ -2807,7 +2892,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.36.0")
+                        Text("الإصدار 1.37.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

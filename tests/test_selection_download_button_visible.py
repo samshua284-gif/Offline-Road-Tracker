@@ -14,7 +14,8 @@ class SelectionButtonVisibleTest(unittest.TestCase):
     def test_reserved_column_layout(self):
         # Rectangle gets only leftover height above the panel.
         self.assertIn("Modifier.fillMaxWidth().weight(1f)", MAIN)
-        self.assertIn("minOf(maxHeight * fractionH, maxHeight)", MAIN)
+        self.assertIn("Canvas(Modifier.fillMaxSize())", MAIN)
+        self.assertIn(".onSizeChanged { selectionPanelHeightPx = it.height }", MAIN)
         # No bottom-anchored card overlaying the button any more.
         self.assertNotIn(".align(Alignment.BottomCenter).padding(12.dp)", MAIN)
         self.assertNotIn("Modifier.align(Alignment.Center)\n                                .width(boxMaxWidth * fractionW)", MAIN)
@@ -37,14 +38,14 @@ class SelectionButtonVisibleTest(unittest.TestCase):
             panel = 300  # generous panel allowance in dp
             rect_area = height - panel - 24
             self.assertGreater(rect_area, 100, height)
-            for fraction_h in (0.08, 0.5, 0.8):
-                rect = min(rect_area * fraction_h, rect_area)
-                self.assertLessEqual(rect + panel + 24, height)
+            # Geographic box is fitted to 92% of the reserved area.
+            rect = min(900, rect_area) * 0.92
+            self.assertLessEqual(rect + panel + 24, height)
 
     def test_version(self):
-        self.assertIn("versionCode = 37", GRADLE)
-        self.assertIn('versionName = "1.36.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.36.0")', MAIN)
+        self.assertIn("versionCode = 38", GRADLE)
+        self.assertIn('versionName = "1.37.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.37.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()
