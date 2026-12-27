@@ -1556,12 +1556,17 @@ private fun RoadTrackerApp(
                                         // MapLibre zoomTo takes zoom only;
                                         // zoomBy(delta, focus) zooms around
                                         // the anchor point to the same fit.
+                                        // Its focus is an integer Point,
+                                        // unlike projection's PointF.
                                         map.moveCamera(
                                             org.maplibre.android.camera.CameraUpdateFactory
                                                 .zoomBy(
                                                     fitZoom.coerceIn(2.0, 20.0) -
                                                         currentZoom,
-                                                    anchorPoint
+                                                    android.graphics.Point(
+                                                        anchorPoint.x.toInt(),
+                                                        anchorPoint.y.toInt()
+                                                    )
                                                 )
                                         )
                                         // Pinned download reopening only:
