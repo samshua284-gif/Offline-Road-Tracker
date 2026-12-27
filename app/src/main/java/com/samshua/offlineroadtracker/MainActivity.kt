@@ -509,7 +509,16 @@ private fun RoadTrackerApp(
                 cameraTick++
             }
             map.addOnCameraMoveListener(listener)
-            onDispose { map.removeOnCameraMoveListener(listener) }
+            val gestureListener = MapLibreMap.OnCameraMoveStartedListener { reason ->
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                    locationUserMovedMap = true
+                }
+            }
+            map.addOnCameraMoveStartedListener(gestureListener)
+            onDispose {
+                map.removeOnCameraMoveListener(listener)
+                map.removeOnCameraMoveStartedListener(gestureListener)
+            }
         }
     }
     var selectedMapCoordinate by remember { mutableStateOf<LatLng?>(null) }
@@ -547,6 +556,10 @@ private fun RoadTrackerApp(
     var searchMarkerRemoval by remember { mutableStateOf<Runnable?>(null) }
     var locationSearchListener by remember { mutableStateOf<android.location.LocationListener?>(null) }
     var locationSearchTimeout by remember { mutableStateOf<Runnable?>(null) }
+    // Hilal: pinch-zooming must stay where he chose. Once his finger
+    // moves the map during a location search, later fixes update the
+    // blue dot only and never pull the camera back to the location.
+    var locationUserMovedMap by remember { mutableStateOf(false) }
     val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
     // Older downloaded areas carry only the generic box name:
     // backfill the nearest named place once and persist it, so the
@@ -1295,6 +1308,7 @@ private fun RoadTrackerApp(
                 notifyLocation("جارٍ تحديد موقعك الآن…")
                 return
             }
+            locationUserMovedMap = false
             // Field report: location did not show on the first try and
             // services delayed more. The old code only read the last
             // known fix and told the user to retry when none existed.
@@ -1320,11 +1334,21 @@ private fun RoadTrackerApp(
                     // small white ring around it, like Guardian, centred
                     // exactly on the point and above every layer.
                     map.style?.let { style -> addCurrentLocationDot(style, point) }
-                    map.animateCamera(
-                        org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(
-                            point, 15.0
+                    // Hilal: the location button centres on the point
+                    // WITHOUT changing zoom (a forced zoom 15 enlarged
+                    // the selection square), and if his finger already
+                    // moved/zoomed the map, fixes never pull it back.
+                    if (!locationUserMovedMap) {
+                        map.animateCamera(
+                            org.maplibre.android.camera.CameraUpdateFactory
+                                .newCameraPosition(
+                                    org.maplibre.android.camera.CameraPosition
+                                        .Builder(map.cameraPosition)
+                                        .target(point)
+                                        .build()
+                                )
                         )
-                    )
+                    }
                 }
             }
             val lastKnown = enabledProviders.mapNotNull { provider ->
@@ -3457,7 +3481,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.56.0")
+                        Text("الإصدار 1.57.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

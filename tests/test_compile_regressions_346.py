@@ -17,8 +17,8 @@ class CompileRegressions346Test(unittest.TestCase):
         self.assertNotIn("anchorPoint\n", zoom_by)
 
     def test_version_unchanged(self):
-        self.assertIn("versionCode = 57", GRADLE)
-        self.assertIn('versionName = "1.56.0"', GRADLE)
+        self.assertIn("versionCode = 58", GRADLE)
+        self.assertIn('versionName = "1.57.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()
