@@ -1825,8 +1825,12 @@ private fun RoadTrackerApp(
                     }
                     goToRouteTurns = route.turns
                     goToNearestIndex = 0
-                    goToRouteKind = if (route.dirtShortcut)
-                        "نوع الطريق: ترابي/مختصر" else "نوع الطريق: شارع"
+                    goToRouteKind = when {
+                        !route.dirtShortcut -> "نوع الطريق: شارع"
+                        route.dirtMeters < route.distanceMeters * 0.9 ->
+                            "نوع الطريق: شارع وترابي/مختصر"
+                        else -> "نوع الطريق: ترابي/مختصر"
+                    }
                     goToDistanceMeters = route.distanceMeters.toFloat()
                     goToStatus = "إلى " + targetName + ": " +
                         goToDistanceText(route.distanceMeters) + " • " + goToRouteKind
@@ -6321,7 +6325,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.106.0")
+                        Text("الإصدار 1.107.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

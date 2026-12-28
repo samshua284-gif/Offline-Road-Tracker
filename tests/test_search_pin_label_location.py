@@ -14,9 +14,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class SearchPinLabelLocation(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 107", GRADLE)
-        self.assertIn('versionName = "1.106.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.106.0")', MAIN)
+        self.assertIn("versionCode = 108", GRADLE)
+        self.assertIn('versionName = "1.107.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.107.0")', MAIN)
 
     def test_search_pin_twenty_seconds(self):
         self.assertIn("fun showSearchMarker", MAIN)

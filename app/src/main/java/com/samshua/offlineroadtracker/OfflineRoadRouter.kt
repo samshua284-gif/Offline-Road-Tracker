@@ -47,7 +47,9 @@ internal data class RoadRoute(
     // exists may a mapped dirt/track/path shortcut be used, and
     // it is labelled plainly as نوع الطريق ترابي/مختصر.
     val dirtShortcut: Boolean = false,
-    val dirtMeters: Double = 0.0
+    val dirtMeters: Double = 0.0,
+    val startConnectorMeters: Double = 0.0,
+    val goalConnectorMeters: Double = 0.0
 )
 
 internal object OfflineRoadRouter {
@@ -159,8 +161,32 @@ internal object OfflineRoadRouter {
         }
         if (tilesRead == 0 || graph.nodeCount == 0) return null
         graph.buildEdges()
-        return graph.shortestPath(from, to, allowDirt = false)
-            ?: graph.shortestPath(from, to, allowDirt = true)
+        val street = graph.shortestPath(from, to, allowDirt = false)
+        val withDirt = graph.shortestPath(from, to, allowDirt = true)
+        return chooseHonestRoute(street, withDirt)
+    }
+
+    // A long straight snap connector to a street is not a
+    // street: when the place is off-street and a mapped dirt
+    // track joins it much closer, choose and label that dirt
+    // route instead of inventing a street connector (Hilal).
+    internal fun chooseHonestRoute(
+        street: RoadRoute?, withDirt: RoadRoute?
+    ): RoadRoute? {
+        if (street == null) return withDirt
+        if (withDirt == null) return street
+        val streetConnector = max(
+            street.startConnectorMeters, street.goalConnectorMeters)
+        val dirtConnector = max(
+            withDirt.startConnectorMeters, withDirt.goalConnectorMeters)
+        if (streetConnector > 150.0 &&
+            dirtConnector + 75.0 < streetConnector) return withDirt
+        if (street.goalConnectorMeters > 150.0 &&
+            withDirt.goalConnectorMeters + 75.0 <
+            street.goalConnectorMeters) return withDirt
+        if (street.dirtShortcut && withDirt.distanceMeters <
+            street.distanceMeters) return withDirt
+        return street
     }
 
     // ---- geometry helpers (shared truth with the map) ----
@@ -312,8 +338,11 @@ internal object OfflineRoadRouter {
             "track", "path", "footway", "cycleway", "bridleway", "steps"
         ) || surface in setOf(
             "unpaved", "dirt", "gravel", "sand", "ground", "earth",
-            "compacted", "fine_gravel", "pebblestone"
-        ) || props.containsKey("tracktype")
+            "compacted", "fine_gravel", "pebblestone", "mud",
+            "rock", "stone", "grass", "woodchips"
+        ) || props.containsKey("tracktype") ||
+            props["smoothness"] in setOf("bad", "very_bad", "horrible",
+                "very_horrible", "impassable")
         // A bridge, tunnel or raised layer crosses other roads
         // without joining them; its crossings must not connect.
         val crossingBlocked = props["bridge"]?.let { it.isNotBlank() && it != "no" } == true ||
@@ -587,7 +616,8 @@ internal object OfflineRoadRouter {
                 return roadRoute(
                     points,
                     listOf(segment.roadName, segment.roadName),
-                    if (segment.dirt) along else 0.0
+                    if (segment.dirt) along else 0.0,
+                    start.connectorMeters, goal.connectorMeters
                 )
             }
 
@@ -601,6 +631,7 @@ internal object OfflineRoadRouter {
             val prevDirt = BooleanArray(nodes.size)
             val startProjection = arrayOfNulls<RoutePoint>(nodes.size)
             val startDirtMeters = DoubleArray(nodes.size)
+            val startConnector = DoubleArray(nodes.size)
             val open = PriorityQueue<Pair<Double, Int>>(compareBy { it.first })
             fun seed(nodeId: Int, cost: Double, candidate: SnapCandidate) {
                 if (cost < dist[nodeId]) {
@@ -610,6 +641,7 @@ internal object OfflineRoadRouter {
                     prevName[nodeId] = segment.roadName
                     prevDirt[nodeId] = segment.dirt
                     startProjection[nodeId] = candidate.projection
+                    startConnector[nodeId] = candidate.connectorMeters
                     startDirtMeters[nodeId] =
                         if (segment.dirt) cost - candidate.connectorMeters else 0.0
                     open.add(cost to nodeId)
@@ -632,7 +664,8 @@ internal object OfflineRoadRouter {
             }
             data class GoalEntry(
                 val cost: Double, val projection: RoutePoint,
-                val roadName: String, val dirtMeters: Double
+                val roadName: String, val dirtMeters: Double,
+                val connectorMeters: Double
             )
             val goalEntries = HashMap<Int, GoalEntry>()
             for (candidate in goalCandidates) {
@@ -648,7 +681,8 @@ internal object OfflineRoadRouter {
                     if (existing == null || cost < existing.cost) {
                         goalEntries[nodeId] = GoalEntry(
                             cost, candidate.projection, segment.roadName,
-                            if (segment.dirt) segmentMeters * alongFraction else 0.0
+                            if (segment.dirt) segmentMeters * alongFraction else 0.0,
+                            candidate.connectorMeters
                         )
                     }
                 }
@@ -706,13 +740,16 @@ internal object OfflineRoadRouter {
                     dirtMeters += distanceMeters(nodes[prevNode[id]], nodes[id])
                 }
             }
-            return roadRoute(points, names, dirtMeters)
+            return roadRoute(points, names, dirtMeters,
+                startConnector[startId], goal.connectorMeters)
         }
 
         private fun roadRoute(
             rawPoints: List<RoutePoint>,
             names: List<String>,
-            dirtMeters: Double
+            dirtMeters: Double,
+            startConnectorMeters: Double = 0.0,
+            goalConnectorMeters: Double = 0.0
         ): RoadRoute {
             val points = mutableListOf<RoutePoint>()
             rawPoints.forEach { point ->
@@ -737,13 +774,21 @@ internal object OfflineRoadRouter {
                     turns.add(RoadRouteTurn(i, angle, nameHere))
                 }
             }
+            // Straight connectors from a point to the nearest
+            // mapped way cross open ground. Beyond GPS tolerance
+            // they are dirt/off-road metres, never street metres.
+            val connectorDirt = max(0.0, startConnectorMeters - 30.0) +
+                max(0.0, goalConnectorMeters - 30.0)
+            val honestDirt = dirtMeters + connectorDirt
             return RoadRoute(
                 points = points,
                 distanceMeters = total,
                 turns = turns,
                 startRoadName = names.firstOrNull { it.isNotBlank() }.orEmpty(),
-                dirtShortcut = dirtMeters > 0.0,
-                dirtMeters = dirtMeters
+                dirtShortcut = honestDirt > 30.0,
+                dirtMeters = honestDirt,
+                startConnectorMeters = startConnectorMeters,
+                goalConnectorMeters = goalConnectorMeters
             )
         }
     }
