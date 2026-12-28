@@ -599,6 +599,10 @@ private fun RoadTrackerApp(
     // and the last applied offline style is kept on disk so the
     // first frame after reopening is already that layer. A missing
     // or corrupt record falls back safely to the Oman view.
+    // Hilal: screen off while the app runs showed "isn't responding".
+    // UI polling must sleep while paused/stopped; recording and
+    // downloads keep running in their foreground services.
+    var appResumed by remember { mutableStateOf(true) }
     var lastAppliedStyleJson by remember { mutableStateOf<String?>(null) }
     var lastCameraSaveAt by remember { mutableLongStateOf(0L) }
     fun persistLastMapView(map: MapLibreMap, commitNow: Boolean = false) {
@@ -610,13 +614,21 @@ private fun RoadTrackerApp(
             !camera.zoom.isFinite() || !camera.bearing.isFinite() ||
             !camera.tilt.isFinite()
         ) return
-        val editor = appPreferences.edit()
-            .putLong("last_map_latitude_bits", target.latitude.toBits())
-            .putLong("last_map_longitude_bits", target.longitude.toBits())
-            .putLong("last_map_zoom_bits", camera.zoom.coerceIn(0.0, 20.0).toBits())
-            .putLong("last_map_bearing_bits", camera.bearing.toBits())
-            .putLong("last_map_tilt_bits", camera.tilt.coerceIn(0.0, 60.0).toBits())
-        if (commitNow) editor.commit() else editor.apply()
+        val latBits = target.latitude.toBits()
+        val lonBits = target.longitude.toBits()
+        val zoomBits = camera.zoom.coerceIn(0.0, 20.0).toBits()
+        val bearingBits = camera.bearing.toBits()
+        val tiltBits = camera.tilt.coerceIn(0.0, 60.0).toBits()
+        fun editor() = appPreferences.edit()
+            .putLong("last_map_latitude_bits", latBits)
+            .putLong("last_map_longitude_bits", lonBits)
+            .putLong("last_map_zoom_bits", zoomBits)
+            .putLong("last_map_bearing_bits", bearingBits)
+            .putLong("last_map_tilt_bits", tiltBits)
+        // commit() blocks on disk; never on the main thread, least
+        // of all in onPause/onStop when the screen goes off.
+        if (commitNow) Thread { runCatching { editor().commit() } }.start()
+        else editor().apply()
     }
     fun restoredLastCamera(): CameraPosition {
         val latitude = Double.fromBits(
@@ -696,6 +708,7 @@ private fun RoadTrackerApp(
     // resync the UI here. Only the explicit cancel button stops it.
     LaunchedEffect(Unit) {
         while (true) {
+            if (!appResumed) { delay(5000); continue }
             if (ClearAreaImageryManager.downloadRunning) {
                 clearAreaRunning = true
                 clearAreaProgress = ClearAreaImageryManager.downloadProgress
@@ -787,6 +800,7 @@ private fun RoadTrackerApp(
     var displayedSavedTrip by remember { mutableStateOf<TripSummary?>(null) }
     var returnGuidanceTrip by remember { mutableStateOf<TripSummary?>(null) }
     var returnFullRoutePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+    var returnCumulativeMeters by remember { mutableStateOf<List<Double>>(emptyList()) }
     var returnWaypoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var returnWaypointIndex by remember { mutableIntStateOf(0) }
     var returnNearestIndex by remember { mutableIntStateOf(0) }
@@ -809,6 +823,7 @@ private fun RoadTrackerApp(
     var goToLocationPoint by remember { mutableStateOf<LatLng?>(null) }
     var goToPreviousPoint by remember { mutableStateOf<LatLng?>(null) }
     var goToRoutePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+    var goToCumulativeMeters by remember { mutableStateOf<List<Double>>(emptyList()) }
     var goToRouteTurns by remember { mutableStateOf<List<RoadRouteTurn>>(emptyList()) }
     var goToRouteKind by remember { mutableStateOf("") }
     var goToTravelMode by remember {
@@ -935,9 +950,11 @@ private fun RoadTrackerApp(
         if (map == null) { onDispose { } } else {
             mapBearing = map.cameraPosition.bearing
             val listener = MapLibreMap.OnCameraMoveListener {
-                mapBearing = map.cameraPosition.bearing
-                cameraTick++
                 val now = System.currentTimeMillis()
+                if (now - lastCameraSaveAt >= 100L) {
+                    mapBearing = map.cameraPosition.bearing
+                    cameraTick++
+                }
                 if (now - lastCameraSaveAt >= 250L) {
                     lastCameraSaveAt = now
                     persistLastMapView(map)
@@ -1353,6 +1370,10 @@ private fun RoadTrackerApp(
     }.getOrDefault(emptyList())
     var tripHistory by remember { mutableStateOf(loadTripHistory()) }
     fun persistTripHistory(items: List<TripSummary>) {
+        tripHistory = items
+        // Serialising every saved route point and commit()ing it
+        // blocked the main thread; do it on a background thread.
+        Thread { runCatching {
         val array = JSONArray()
         items.forEach { item ->
             val points = JSONArray()
@@ -1370,7 +1391,7 @@ private fun RoadTrackerApp(
         }
         context.getSharedPreferences("trip_history", android.content.Context.MODE_PRIVATE)
             .edit().putString("items", array.toString()).commit()
-        tripHistory = items
+        } }.start()
     }
     // Hilal: tapping a saved route did nothing visible because its
     // details dialog is composed before the settings dialog, so
@@ -1483,6 +1504,25 @@ private fun RoadTrackerApp(
         handler.postDelayed(removal, 20_000L)
     }
 
+    // Cumulative route lengths, computed once per route instead of
+    // re-summing every segment on the main thread at every fix.
+    fun cumulativeRouteMeters(points: List<LatLng>): List<Double> {
+        val out = ArrayList<Double>(points.size)
+        var total = 0.0
+        points.forEachIndexed { index, point ->
+            if (index > 0) total += routeDistanceMeters(points[index - 1], point)
+            out.add(total)
+        }
+        return out
+    }
+    fun remainingRouteMeters(
+        points: List<LatLng>, cumulative: List<Double>,
+        nearestIndex: Int, nearestDistance: Double
+    ): Double =
+        if (cumulative.size == points.size && points.isNotEmpty())
+            nearestDistance + (cumulative.last() - cumulative[nearestIndex])
+        else nearestDistance + (nearestIndex until points.lastIndex)
+            .sumOf { routeDistanceMeters(points[it], points[it + 1]) }
     fun speakReturnGuidance(key: String, message: String) {
         val now = System.currentTimeMillis()
         if (key == returnLastSpokenKey && now - returnLastSpokenAt < 30_000L) return
@@ -1492,6 +1532,7 @@ private fun RoadTrackerApp(
     fun stopReturnGuidance(speak: Boolean = true) {
         if (returnGuidanceTrip == null) return
         returnGuidanceTrip = null; returnFullRoutePoints = emptyList()
+        returnCumulativeMeters = emptyList()
         returnWaypoints = emptyList(); returnWaypointIndex = 0
         returnNearestIndex = 0; returnStatus = ""; returnRemainingMeters = 0f
         returnLocationPoint = null; locationMessage = "أُوقف الرجوع بالمسار"
@@ -1516,6 +1557,7 @@ private fun RoadTrackerApp(
         displayedSavedTrip = trip; routePoints = points; routeVisible = true
         appPreferences.edit().putBoolean("route_visible", true).apply()
         returnGuidanceTrip = trip; returnFullRoutePoints = points.asReversed()
+        returnCumulativeMeters = cumulativeRouteMeters(returnFullRoutePoints)
         returnWaypoints = returnRouteWaypoints(points)
         returnWaypointIndex = if (returnWaypoints.size > 1) 1 else 0
         returnNearestIndex = 0; returnLastSpokenKey = ""; returnLastSpokenAt = 0L
@@ -1546,9 +1588,8 @@ private fun RoadTrackerApp(
             }
         }
         returnNearestIndex = nearestIndex
-        var remaining = nearestDistance
-        for (index in nearestIndex until full.lastIndex)
-            remaining += routeDistanceMeters(full[index], full[index + 1])
+        val remaining = remainingRouteMeters(
+            full, returnCumulativeMeters, nearestIndex, nearestDistance)
         returnRemainingMeters = remaining.toFloat()
         if (routeDistanceMeters(point, full.last()) <= 25.0 || remaining <= 25.0) {
             navigationVoice("وصلت إلى بداية المسار المحفوظ")
@@ -1750,10 +1791,8 @@ private fun RoadTrackerApp(
             }
         }
         goToNearestIndex = nearestIndex
-        var remaining = nearestDistance
-        for (index in nearestIndex until route.lastIndex) {
-            remaining += routeDistanceMeters(route[index], route[index + 1])
-        }
+        val remaining = remainingRouteMeters(
+            route, goToCumulativeMeters, nearestIndex, nearestDistance)
         goToDistanceMeters = remaining.toFloat()
         if (remaining <= 30.0) {
             val name = goToTargetName
@@ -1885,6 +1924,7 @@ private fun RoadTrackerApp(
                     goToRoutePoints = route.points.map {
                         LatLng(it.latitude, it.longitude)
                     }
+                    goToCumulativeMeters = cumulativeRouteMeters(goToRoutePoints)
                     goToRouteTurns = route.turns
                     goToNearestIndex = 0
                     goToRouteKind = when {
@@ -1951,7 +1991,7 @@ private fun RoadTrackerApp(
         // Clear the live copy too, or the one-second poll would
         // redraw the deleted line immediately.
         context.getSharedPreferences("trip_live", android.content.Context.MODE_PRIVATE)
-            .edit().putString("route_points", "[]").commit()
+            .edit().putString("route_points", "[]").apply()
         routePoints = emptyList()
         displayedSavedTrip = null
         tripPendingDelete = null
@@ -3388,7 +3428,7 @@ private fun RoadTrackerApp(
             locationSearchListener = listener
             enabledProviders.forEach { provider ->
                 runCatching {
-                    manager.requestLocationUpdates(provider, 0L, 0f, listener, android.os.Looper.getMainLooper())
+                    manager.requestLocationUpdates(provider, 500L, 0f, listener, android.os.Looper.getMainLooper())
                 }
             }
             if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -3473,7 +3513,13 @@ private fun RoadTrackerApp(
 
     LaunchedEffect(Unit) {
         val live = context.getSharedPreferences("trip_live", android.content.Context.MODE_PRIVATE)
+        var lastHistoryRaw: String? = null
+        var lastRouteRaw: String? = null
         while (true) {
+            // Screen off / background: the recording service keeps
+            // recording; this UI poll sleeps instead of parsing
+            // route JSON on the main thread every second.
+            if (!appResumed) { delay(5000L); continue }
             val active = live.getBoolean("active", false)
             if (active && !routeVisible) {
                 routeVisible = true
@@ -3491,11 +3537,17 @@ private fun RoadTrackerApp(
             // Refresh saved routes so the count rises as soon as the
             // service finishes saving after stop (reading once in the
             // click raced the service and left the count at zero).
-            val freshHistory = loadTripHistory()
-            if (freshHistory.size != tripHistory.size ||
-                freshHistory.firstOrNull()?.savedAt != tripHistory.firstOrNull()?.savedAt
-            ) {
-                tripHistory = freshHistory
+            val historyRaw = context
+                .getSharedPreferences("trip_history", android.content.Context.MODE_PRIVATE)
+                .getString("items", "[]") ?: "[]"
+            if (historyRaw != lastHistoryRaw) {
+                lastHistoryRaw = historyRaw
+                val freshHistory = withContext(Dispatchers.Default) { loadTripHistory() }
+                if (freshHistory.size != tripHistory.size ||
+                    freshHistory.firstOrNull()?.savedAt != tripHistory.firstOrNull()?.savedAt
+                ) {
+                    tripHistory = freshHistory
+                }
             }
             tripPaused = active && live.getBoolean("paused", false)
             tripDistanceMeters = live.getFloat("distance_meters", tripDistanceMeters)
@@ -3504,14 +3556,19 @@ private fun RoadTrackerApp(
                 liveAccuracyMeters = live.getFloat("accuracy_meters", liveAccuracyMeters)
                 liveAccuracyAt = live.getLong("accuracy_at", liveAccuracyAt)
             }
-            val savedPoints = runCatching { JSONArray(live.getString("route_points", "[]") ?: "[]") }
-                .getOrDefault(JSONArray())
-            if (active || displayedSavedTrip == null) {
-                routePoints = (0 until savedPoints.length()).mapNotNull { index ->
-                val point = savedPoints.optJSONObject(index) ?: return@mapNotNull null
-                val lat = point.optDouble("lat", Double.NaN)
-                val lon = point.optDouble("lon", Double.NaN)
-                if (lat.isFinite() && lon.isFinite()) LatLng(lat, lon) else null
+            val routeRaw = live.getString("route_points", "[]") ?: "[]"
+            if ((active || displayedSavedTrip == null) && routeRaw != lastRouteRaw) {
+                lastRouteRaw = routeRaw
+                routePoints = withContext(Dispatchers.Default) {
+                    val savedPoints = runCatching { JSONArray(routeRaw) }
+                        .getOrDefault(JSONArray())
+                    (0 until savedPoints.length()).mapNotNull { index ->
+                        val point = savedPoints.optJSONObject(index)
+                            ?: return@mapNotNull null
+                        val lat = point.optDouble("lat", Double.NaN)
+                        val lon = point.optDouble("lon", Double.NaN)
+                        if (lat.isFinite() && lon.isFinite()) LatLng(lat, lon) else null
+                    }
                 }
             }
             val startedAt = live.getLong("started_at", 0L)
@@ -3614,12 +3671,14 @@ private fun RoadTrackerApp(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_RESUME -> { appResumed = true; mapView.onResume() }
                 Lifecycle.Event.ON_PAUSE -> {
+                    appResumed = false
                     mapInstance?.let { persistLastMapView(it, commitNow = true) }
                     mapView.onPause()
                 }
                 Lifecycle.Event.ON_STOP -> {
+                    appResumed = false
                     mapInstance?.let { persistLastMapView(it, commitNow = true) }
                     mapView.onStop()
                 }
@@ -6529,7 +6588,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.111.0")
+                        Text("الإصدار 1.112.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

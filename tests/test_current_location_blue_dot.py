@@ -11,9 +11,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class CurrentLocationBlueDot(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 112", GRADLE)
-        self.assertIn('versionName = "1.111.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.111.0")', MAIN)
+        self.assertIn("versionCode = 113", GRADLE)
+        self.assertIn('versionName = "1.112.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.112.0")', MAIN)
 
     def test_smaller_luminous_dot_white_ring_drawn(self):
         self.assertIn("fun addCurrentLocationDot(style: Style, point: LatLng)", MAIN)
@@ -54,7 +54,7 @@ class CurrentLocationBlueDot(unittest.TestCase):
     def test_prior_behaviour_preserved(self):
         # Location first try, red search pin 20s, complete-pack notice,
         # selection download button fix from 1.34.0.
-        self.assertIn("manager.requestLocationUpdates(provider, 0L, 0f, listener", MAIN)
+        self.assertIn("manager.requestLocationUpdates(provider, 500L, 0f, listener", MAIN)
         self.assertIn("handler.postDelayed(removal, 20_000L)", MAIN)
         self.assertIn("نزّل الحزمة كاملة أولًا", MAIN)
         self.assertNotIn("تنزيل المنطقة الظاهرة", MAIN)

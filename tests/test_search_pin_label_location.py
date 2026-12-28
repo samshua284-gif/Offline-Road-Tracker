@@ -14,9 +14,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class SearchPinLabelLocation(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 112", GRADLE)
-        self.assertIn('versionName = "1.111.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.111.0")', MAIN)
+        self.assertIn("versionCode = 113", GRADLE)
+        self.assertIn('versionName = "1.112.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.112.0")', MAIN)
 
     def test_search_pin_twenty_seconds(self):
         self.assertIn("fun showSearchMarker", MAIN)
@@ -38,7 +38,7 @@ class SearchPinLabelLocation(unittest.TestCase):
         self.assertIn("keptByName", DB)
 
     def test_location_first_try_active_request(self):
-        self.assertIn("manager.requestLocationUpdates(provider, 0L, 0f, listener", MAIN)
+        self.assertIn("manager.requestLocationUpdates(provider, 500L, 0f, listener", MAIN)
         self.assertIn("manager.getCurrentLocation(", MAIN)
         self.assertIn("LocationManager.FUSED_PROVIDER", MAIN)
         self.assertIn("showLocation(lastKnown)", MAIN)

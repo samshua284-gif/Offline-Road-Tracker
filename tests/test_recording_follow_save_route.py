@@ -38,7 +38,7 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn('put("routePoints", points)', SERVICE)
         # Synchronous commit + UI refresh: count cannot stay at zero.
         self.assertIn('history.edit().putString("items", updated.toString()).commit()', SERVICE)
-        self.assertIn("val freshHistory = loadTripHistory()", MAIN)
+        self.assertIn("val freshHistory = withContext(Dispatchers.Default) { loadTripHistory() }", MAIN)
         self.assertIn("fun loadTripHistory(): List<TripSummary>", MAIN)
         # Final fix appended; short routes still save.
         self.assertIn("previousLocation?.let { last ->", SERVICE)
@@ -52,9 +52,9 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 112", GRADLE)
-        self.assertIn('versionName = "1.111.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.111.0")', MAIN)
+        self.assertIn("versionCode = 113", GRADLE)
+        self.assertIn('versionName = "1.112.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.112.0")', MAIN)
 
 
 if __name__ == "__main__":
@@ -70,9 +70,9 @@ class DeleteRouteTest(unittest.TestCase):
 
     def test_delete_removes_line_and_saved_route(self):
         self.assertIn("fun deleteDisplayedRoute()", MAIN)
-        self.assertIn('putString("route_points", "[]").commit()', MAIN)
+        self.assertIn('putString("route_points", "[]").apply()', MAIN)
         self.assertIn("routePoints = emptyList()", MAIN)
         self.assertIn("persistTripHistory(tripHistory.filterNot", MAIN)
         self.assertIn("displayedSavedTrip = trip", MAIN)
         # Poll must not overwrite a displayed saved route.
-        self.assertIn("if (active || displayedSavedTrip == null)", MAIN)
+        self.assertIn("if ((active || displayedSavedTrip == null) && routeRaw != lastRouteRaw)", MAIN)
