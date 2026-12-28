@@ -25,8 +25,8 @@ class ArabicLandmarkLabelsTest(unittest.TestCase):
         self.assertIn('.put("text-allow-overlap", false)', KT)
         self.assertIn('.put("text-ignore-placement", false)', KT)
     def test_version(self):
-        self.assertIn("versionCode = 100", GRADLE)
-        self.assertIn('versionName = "1.99.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.99.0")', MAIN)
+        self.assertIn("versionCode = 101", GRADLE)
+        self.assertIn('versionName = "1.100.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.100.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

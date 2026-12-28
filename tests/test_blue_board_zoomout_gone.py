@@ -1,4 +1,4 @@
-"""1.99.0 field screenshot: zooming out, a blue board appears then
+"""1.100.0 field screenshot: zooming out, a blue board appears then
 vanishes in all layers.
 
 Cause: the land fill came from the full-resolution GeoJSON world
@@ -25,9 +25,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class BlueBoardZoomOutTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 100", GRADLE)
-        self.assertIn('versionName = "1.99.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.99.0")', MAIN)
+        self.assertIn("versionCode = 101", GRADLE)
+        self.assertIn('versionName = "1.100.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.100.0")', MAIN)
 
     def test_land_fill_low_zoom_source_scales(self):
         self.assertIn('sources.put("world-land-base"', MGR)

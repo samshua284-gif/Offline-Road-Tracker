@@ -958,6 +958,7 @@ private fun RoadTrackerApp(
     var savedPlaceFilter by remember { mutableStateOf("") }
     var savedPlacePendingDelete by remember { mutableStateOf<SavedPlace?>(null) }
     var lastDeletedSavedPlace by remember { mutableStateOf<SavedPlace?>(null) }
+    var lastDeletedGeneration by remember { mutableStateOf(0) }
     var overridePendingDelete by remember { mutableStateOf<UserNameOverride?>(null) }
     var overrideBeingEdited by remember { mutableStateOf<UserNameOverride?>(null) }
     var placeNameDraft by remember { mutableStateOf("") }
@@ -994,6 +995,27 @@ private fun RoadTrackerApp(
         if (searchStatus.isNotBlank()) {
             delay(3500)
             searchStatus = ""
+        }
+    }
+    // Hilal's order: the delete notice and its undo button disappear
+    // after exactly 5 seconds; undo works only inside that window.
+    // The generation guard stops an older timer clearing a newer
+    // delete notice.
+    LaunchedEffect(lastDeletedSavedPlace, lastDeletedGeneration) {
+        val deleted = lastDeletedSavedPlace ?: return@LaunchedEffect
+        val generation = lastDeletedGeneration
+        delay(5000)
+        if (lastDeletedGeneration == generation && lastDeletedSavedPlace == deleted) {
+            lastDeletedSavedPlace = null
+            if (searchStatus.startsWith("حُذف")) searchStatus = ""
+        }
+    }
+    // A new search (map search or name-manager filter) clears the
+    // delete notice at once instead of leaving it over the results.
+    LaunchedEffect(searchText, savedPlaceFilter) {
+        if (lastDeletedSavedPlace != null) {
+            lastDeletedSavedPlace = null
+            if (searchStatus.startsWith("حُذف")) searchStatus = ""
         }
     }
     var offlineSearchResults by remember { mutableStateOf<List<OfflinePlaceResult>>(emptyList()) }
@@ -2744,6 +2766,7 @@ private fun RoadTrackerApp(
 
     fun persistSavedPlaces(items: List<SavedPlace>) {
         clearSearchPin()
+        lastDeletedSavedPlace = null
         val array = JSONArray()
         items.forEach { place ->
             array.put(JSONObject().apply {
@@ -2761,6 +2784,7 @@ private fun RoadTrackerApp(
         // Hide, restore, edit and delete all pass through here, so a
         // red pin left by search can never outlive the name action.
         clearSearchPin()
+        lastDeletedSavedPlace = null
         val array = JSONArray()
         items.forEach { o ->
             array.put(JSONObject().apply {
@@ -4798,6 +4822,7 @@ private fun RoadTrackerApp(
                 confirmButton = {
                     TextButton(onClick = {
                         persistSavedPlaces(removeExactlyOne(savedPlaces, place))
+                        lastDeletedGeneration++
                         lastDeletedSavedPlace = place
                         savedPlacePendingDelete = null
                         searchStatus = "حُذف «" + place.name + "» وحده"
@@ -6018,7 +6043,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.99.0")
+                        Text("الإصدار 1.100.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
