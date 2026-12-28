@@ -20,8 +20,7 @@ class SearchClearWritingTest(unittest.TestCase):
         for text in ('searchText = ""',
                      "offlineSearchResults = emptyList()",
                      'searchStatus = ""',
-                     "handler.removeCallbacks(it)",
-                     "map.removeMarker(marker)"):
+                     "clearSearchPin()"):
             self.assertIn(text, body)
     def test_focus_kept_for_new_writing(self):
         self.assertIn(".focusRequester(searchFocusRequester)", MAIN)
@@ -34,8 +33,8 @@ class SearchClearWritingTest(unittest.TestCase):
                      "حذف اسمي", "إخفاء الأصلي فقط"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 95", GRADLE)
-        self.assertIn('versionName = "1.94.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.94.0")', MAIN)
+        self.assertIn("versionCode = 96", GRADLE)
+        self.assertIn('versionName = "1.95.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.95.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

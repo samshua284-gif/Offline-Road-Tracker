@@ -1004,6 +1004,7 @@ private fun RoadTrackerApp(
     var searchMarker by remember { mutableStateOf<Marker?>(null) }
     var currentLocationPoint by remember { mutableStateOf<LatLng?>(null) }
     var searchMarkerRemoval by remember { mutableStateOf<Runnable?>(null) }
+    var searchMarkerGeneration by remember { mutableStateOf(0) }
     var locationSearchListener by remember { mutableStateOf<android.location.LocationListener?>(null) }
     var locationSearchTimeout by remember { mutableStateOf<Runnable?>(null) }
     val offlinePlaceDatabase = remember(context) { OfflinePlaceSearchDatabase(context) }
@@ -2536,18 +2537,38 @@ private fun RoadTrackerApp(
         }
     }
 
+    // One owner for the red pin: every path that shows it starts the
+    // same 20-second removal, and every name action clears it at once.
+    // The generation guard stops an older timer removing a newer pin,
+    // while clearing also invalidates any timer already queued.
+    fun clearSearchPin() {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        searchMarkerRemoval?.let { handler.removeCallbacks(it) }
+        searchMarkerRemoval = null
+        searchMarkerGeneration++
+        val marker = searchMarker ?: return
+        searchMarker = null
+        val currentMap = mapInstance
+        if (currentMap != null) {
+            runCatching { currentMap.removeMarker(marker) }
+        } else {
+            mapView.getMapAsync { map -> runCatching { map.removeMarker(marker) } }
+        }
+    }
+
     // Ordered: the red search pin shows for 20 seconds, then disappears.
     // A newer search replaces the pin and restarts its 20 seconds.
     fun showSearchMarker(map: MapLibreMap, point: LatLng, title: String) {
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        searchMarkerRemoval?.let { handler.removeCallbacks(it) }
-        searchMarker?.let { map.removeMarker(it) }
+        clearSearchPin()
+        val generation = searchMarkerGeneration
         val marker = map.addMarker(MarkerOptions().position(point).title(title))
         searchMarker = marker
         val removal = Runnable {
-            if (searchMarker == marker) {
-                map.removeMarker(marker)
+            if (searchMarkerGeneration == generation && searchMarker == marker) {
+                runCatching { map.removeMarker(marker) }
                 searchMarker = null
+                searchMarkerRemoval = null
             }
         }
         searchMarkerRemoval = removal
@@ -2769,6 +2790,7 @@ private fun RoadTrackerApp(
     }
 
     fun persistSavedPlaces(items: List<SavedPlace>) {
+        clearSearchPin()
         val array = JSONArray()
         items.forEach { place ->
             array.put(JSONObject().apply {
@@ -2783,6 +2805,9 @@ private fun RoadTrackerApp(
         userNamesTick++
     }
     fun persistNameOverrides(items: List<UserNameOverride>) {
+        // Hide, restore, edit and delete all pass through here, so a
+        // red pin left by search can never outlive the name action.
+        clearSearchPin()
         val array = JSONArray()
         items.forEach { o ->
             array.put(JSONObject().apply {
@@ -2844,8 +2869,7 @@ private fun RoadTrackerApp(
         val point = LatLng(place.latitude, place.longitude)
         mapView.getMapAsync { map ->
             map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
-            searchMarker?.let { map.removeMarker(it) }
-            searchMarker = map.addMarker(MarkerOptions().position(point).title(place.name))
+            showSearchMarker(map, point, place.name)
             selectedMapCoordinate = null
             searchStatus = ""
         }
@@ -3251,14 +3275,7 @@ private fun RoadTrackerApp(
         searchText = ""
         offlineSearchResults = emptyList()
         searchStatus = ""
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        searchMarkerRemoval?.let { handler.removeCallbacks(it) }
-        searchMarkerRemoval = null
-        val marker = searchMarker
-        searchMarker = null
-        if (marker != null) {
-            mapView.getMapAsync { map -> map.removeMarker(marker) }
-        }
+        clearSearchPin()
         runCatching { searchFocusRequester.requestFocus() }
     }
     // Back closes the open panel/search first; it exits the app only at
@@ -6036,7 +6053,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.94.0")
+                        Text("الإصدار 1.95.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
