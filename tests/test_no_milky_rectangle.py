@@ -20,8 +20,8 @@ ASSET = ROOT / "app/src/main/assets/world-base.geojson"
 
 class NoMilkyRectangleTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 127", GRADLE)
-        self.assertIn('versionName = "1.126.0"', GRADLE)
+        self.assertIn("versionCode = 128", GRADLE)
+        self.assertIn('versionName = "1.127.0"', GRADLE)
 
     def test_raster_clipped_to_pack_bounds(self):
         self.assertIn('if (role == "raster" || role == "raster-dem")', MGR)

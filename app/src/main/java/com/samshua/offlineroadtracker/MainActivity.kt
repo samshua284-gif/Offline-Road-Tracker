@@ -410,7 +410,9 @@ internal fun arabicCardinalDirection(bearing: Double): String = when {
 // chosen in the name manager. Defaults are exactly the previous
 // look (14, deep purple), so existing names do not change until
 // he chooses otherwise.
-private val WRITTEN_NAME_SIZES = listOf(14f, 18f, 22f, 28f)
+// Hilal's sizes: 14, then 16, then 18, then 22. A name saved
+// with the former 28 is migrated to 22 by nearest-size validation.
+private val WRITTEN_NAME_SIZES = listOf(14f, 16f, 18f, 22f)
 private val WRITTEN_NAME_COLORS = listOf(
     "#4A148C" to "بنفسجي", "#B71C1C" to "أحمر", "#0D47A1" to "أزرق",
     "#1B5E20" to "أخضر", "#E65100" to "برتقالي", "#1F2A33" to "أسود")
@@ -1212,6 +1214,7 @@ private fun RoadTrackerApp(
         unique
     }.getOrDefault(emptyList())
     var showSavedPlaces by remember { mutableStateOf(false) }
+    var showAllSavedNames by remember { mutableStateOf(false) }
     var savedPlaceFilter by remember { mutableStateOf("") }
     var savedPlacePendingDelete by remember { mutableStateOf<SavedPlace?>(null) }
     var lastDeletedSavedPlace by remember { mutableStateOf<SavedPlace?>(null) }
@@ -2436,11 +2439,13 @@ val installed = stream.use {
             textFont(arrayOf("Noto Sans Regular")),
             textSize(Expression.get("textSize")),
             textColor(Expression.get("color")),
-            // Hilal: written name without the white shadow/halo,
-            // in all four layers. Zero width and zero blur, set
-            // on every apply so a saved style cannot restore it.
-            textHaloWidth(0f),
-            textHaloBlur(0f),
+            // Hilal's later order: a light white shadow/halo
+            // around the written name, subtle and readable in
+            // all four layers and every chosen colour/size. Set
+            // on every apply so a saved style cannot change it.
+            textHaloColor("rgba(255,255,255,0.78)"),
+            textHaloWidth(1.0f),
+            textHaloBlur(0.5f),
             textAnchor("bottom"),
             textOffset(arrayOf(0f, -0.7f)),
             textMaxWidth(12f),
@@ -6371,19 +6376,63 @@ val installed = stream.use {
                                 label = { Text("بحث في الأماكن المحفوظة") }
                             )
                             val filterText = savedPlaceFilter.trim()
-                            val visiblePlaces = savedPlaces
-                                .filter { filterText.isEmpty() ||
+                            val searchingSavedNames = filterText.isNotEmpty()
+                            val matchingPlaces = savedPlaces
+                                .filter { !searchingSavedNames ||
                                     it.name.contains(filterText, ignoreCase = true) }
                                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-                            val visibleOverrides = nameOverrides.filter { o ->
-                                filterText.isEmpty() ||
+                            val matchingOverrides = nameOverrides.filter { o ->
+                                !searchingSavedNames ||
                                     o.customName.contains(filterText, ignoreCase = true) ||
                                     o.originalName.contains(filterText, ignoreCase = true)
                             }
+                            // Hilal's order: the manager list is folded by
+                            // default and only the last two added names stay
+                            // visible. New written names are appended, so
+                            // takeLast(2) is added order (existing order is
+                            // the fallback for names saved before this).
+                            // Search reveals every match, and the button
+                            // below shows or folds the whole list again.
+                            val visiblePlaces = when {
+                                searchingSavedNames || showAllSavedNames -> matchingPlaces
+                                else -> savedPlaces.takeLast(2)
+                            }
+                            val visibleOverrides = when {
+                                searchingSavedNames || showAllSavedNames -> matchingOverrides
+                                savedPlaces.isEmpty() -> nameOverrides.takeLast(2)
+                                else -> emptyList()
+                            }
+                            val hiddenFromNameList =
+                                (savedPlaces.size + nameOverrides.size) -
+                                    (visiblePlaces.size + visibleOverrides.size)
                             Text("كل أسمائك: ${savedPlaces.size} أضفتها، " +
                                 "${nameOverrides.size} عدّلتها أو أخفيتها",
                                 style = MaterialTheme.typography.bodySmall)
-                            if (visiblePlaces.isEmpty() && visibleOverrides.isEmpty()) {
+                            if (!searchingSavedNames &&
+                                savedPlaces.size + nameOverrides.size > 2) {
+                                Text(
+                                    if (showAllSavedNames) "كل الأسماء ظاهرة في القائمة"
+                                    else "يظهر آخر اسمين أضفتهما فقط، و" +
+                                        "$hiddenFromNameList مخفية من القائمة",
+                                    style = MaterialTheme.typography.bodySmall)
+                                TextButton(
+                                    modifier = Modifier.heightIn(min = 30.dp),
+                                    contentPadding = PaddingValues(
+                                        horizontal = 4.dp, vertical = 1.dp),
+                                    onClick = {
+                                        showAllSavedNames = !showAllSavedNames
+                                    }
+                                ) {
+                                    Text(
+                                        if (showAllSavedNames)
+                                            "إخفاء الأسماء والاكتفاء بآخر اسمين"
+                                        else "إظهار كل الأسماء",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1)
+                                }
+                            }
+                            if (searchingSavedNames &&
+                                matchingPlaces.isEmpty() && matchingOverrides.isEmpty()) {
                                 Text("لا توجد أماكن تطابق البحث")
                             }
                             if (visibleOverrides.isNotEmpty()) {
@@ -7168,7 +7217,7 @@ val installed = stream.use {
                             Text(placeImportStatus, style = MaterialTheme.typography.bodySmall)
                         }
                         OutlinedButton(
-                            onClick = { savedPlaceFilter = ""; showSettings = false; showSavedPlaces = true },
+                            onClick = { savedPlaceFilter = ""; showAllSavedNames = false; showSettings = false; showSavedPlaces = true },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("إدارة أسماء الخريطة (${savedPlaces.size + nameOverrides.size})") }
                         Divider()
@@ -8030,7 +8079,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.126.0")
+                        Text("الإصدار 1.127.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

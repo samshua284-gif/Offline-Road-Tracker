@@ -1,13 +1,13 @@
-"""1.126.0: written name visible all layers unless Hilal hides it."""
+"""1.127.0: written name visible all layers unless Hilal hides it."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text(encoding='utf-8')
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class WrittenNameHideShowTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 127',GRADLE)
-        self.assertIn('versionName = "1.126.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.126.0")',MAIN)
+        self.assertIn('versionCode = 128',GRADLE)
+        self.assertIn('versionName = "1.127.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.127.0")',MAIN)
     def test_default_visible_persisted_choice(self):
         for text in ('val hidden: Boolean = false','optBoolean("hidden", false)',
                      'put("hidden", place.hidden)','fun setSavedPlaceHidden',

@@ -14,7 +14,7 @@ class NameManagerAllNamesTest(unittest.TestCase):
         self.assertIn("o.customName.contains(filterText", MGR)
         self.assertIn("o.originalName.contains(filterText", MGR)
         self.assertIn("كل أسمائك:", MGR)
-        self.assertIn("visiblePlaces.isEmpty() && visibleOverrides.isEmpty()", MGR)
+        self.assertIn("matchingPlaces.isEmpty() && matchingOverrides.isEmpty()", MGR)
     def test_no_dedupe_loss_same_name_allowed(self):
         self.assertNotIn("يوجد مكان محفوظ بهذا الاسم", MAIN)
         self.assertIn("never drop one", MAIN)
@@ -29,8 +29,8 @@ class NameManagerAllNamesTest(unittest.TestCase):
         self.assertIn("it.copy(customName = name, hidden = false)", MAIN)
         self.assertIn("overridePendingDelete = o", MGR)
     def test_version(self):
-        self.assertIn("versionCode = 127", GRADLE)
-        self.assertIn('versionName = "1.126.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.126.0")', MAIN)
+        self.assertIn("versionCode = 128", GRADLE)
+        self.assertIn('versionName = "1.127.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.127.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

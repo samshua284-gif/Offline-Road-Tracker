@@ -288,7 +288,8 @@ internal class BackupManager(context: Context) {
 
     private fun writtenNameSize(item: JSONObject): Double {
         val value = doubleValue(item, "textSizeSp", 14.0)
-        return listOf(14.0, 18.0, 22.0, 28.0)
+        // Supported sizes; a former 28 in an old backup restores as 22.
+        return listOf(14.0, 16.0, 18.0, 22.0)
             .minByOrNull { kotlin.math.abs(it - value) } ?: 14.0
     }
 

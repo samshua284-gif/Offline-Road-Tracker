@@ -29,8 +29,8 @@ def canonical(value):
 
 class BackupBothMethodsTest(unittest.TestCase):
     def test_version_bumped(self):
-        self.assertIn('versionName = "1.126.0"', GRADLE)
-        self.assertIn("versionCode = 127", GRADLE)
+        self.assertIn('versionName = "1.127.0"', GRADLE)
+        self.assertIn("versionCode = 128", GRADLE)
 
     def test_file_backup_is_versioned_validated_and_checksummed(self):
         for token in [
@@ -137,10 +137,10 @@ class BackupBothMethodsTest(unittest.TestCase):
         self.assertGreaterEqual(MAIN.count("applyLiveNames(style, force = true)"), 5)
         self.assertIn("تظهر الأسماء تلقائيًا", MAIN)
         self.assertIn("في الطبقات الأربع", MAIN)
-        # Written names keep the local font and no halo in every layer.
+        # Written names keep the local font and light white halo in every layer.
         self.assertIn('textFont(arrayOf("Noto Sans Regular"))', MAIN)
-        self.assertIn("textHaloWidth(0f)", MAIN)
-        self.assertIn("textHaloBlur(0f)", MAIN)
+        self.assertIn("textHaloWidth(1.0f)", MAIN)
+        self.assertIn("textHaloBlur(0.5f)", MAIN)
 
     def test_restore_before_pack_download_activates_automatically(self):
         self.assertIn("backup_pending_layer_type", MAIN)
