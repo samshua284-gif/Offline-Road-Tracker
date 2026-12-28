@@ -6,9 +6,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class GoToRoadRouteVoiceTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.97.0"', GRADLE)
-        self.assertIn("versionCode = 98", GRADLE)
-        self.assertIn('Text("الإصدار 1.97.0")', MAIN)
+        self.assertIn('versionName = "1.98.0"', GRADLE)
+        self.assertIn("versionCode = 99", GRADLE)
+        self.assertIn('Text("الإصدار 1.98.0")', MAIN)
     def test_entry_points(self):
         self.assertGreaterEqual(MAIN.count("الاتجاه إلى هنا"), 4)
         self.assertIn("startGoTo(place.displayName", MAIN)
@@ -22,7 +22,7 @@ class GoToRoadRouteVoiceTest(unittest.TestCase):
         self.assertIn('GeoJsonSource("go-to-direction"', MAIN)
         self.assertIn('CircleLayer("go-to-target-ring", "go-to-target")', MAIN)
     def test_router_reads_downloaded_road_pack(self):
-        self.assertIn("oman-roads.pmtiles", ROUTER)
+        self.assertIn('asset.optString("sourceLayer") != "roads"', ROUTER)
         self.assertIn('name != "roads"', ROUTER)
         self.assertIn("class PmtilesReader", ROUTER)
         self.assertIn("shortestPath", ROUTER)
@@ -36,8 +36,11 @@ class GoToRoadRouteVoiceTest(unittest.TestCase):
     def test_honest_no_route(self):
         self.assertIn("لا يوجد طريق شارع ولا طريق ترابي/مختصر مرسوم إلى ", MAIN)
         self.assertIn("لن أرسم خطًا مخترعًا عبر الصحراء", MAIN)
-    def test_voice_turns_remaining_arrival(self):
-        self.assertIn("بدأ الطريق إلى ", MAIN)
+    def test_written_turns_remaining_arrival_no_voice(self):
+        # Hilal stopped route voice at this stage: written only.
+        self.assertNotIn("speakGoTo", MAIN)
+        self.assertIn("الإرشاد مكتوب دون صوت في هذه المرحلة", MAIN)
+        self.assertIn("جارٍ حساب الطريق إلى ", MAIN)
         self.assertIn("انعطف ", MAIN)
         self.assertIn("أنت بعيد عن الطريق", MAIN)
         self.assertIn("وصلت إلى ", MAIN)

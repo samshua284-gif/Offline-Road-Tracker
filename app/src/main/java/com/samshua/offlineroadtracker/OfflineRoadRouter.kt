@@ -57,21 +57,28 @@ internal object OfflineRoadRouter {
         val root = File(filesDir, "offline-map-packages")
         val dirs = root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
             ?: return null
+        // The road pack first, then any pack carrying a roads
+        // source layer (the hybrid pack carries the same file).
+        // The manifest asset list is the truth: file names alone
+        // once hid which asset really holds street geometry.
+        var fallback: File? = null
         for (dir in dirs) {
             val manifest = File(dir, "manifest.json")
             if (!manifest.isFile) continue
-            val text = runCatching { manifest.readText(Charsets.UTF_8) }.getOrNull()
-                ?: continue
-            if (!text.contains("\"layerType\"") || !text.contains("road")) continue
-            // The roads asset is the one whose source layer is roads.
-            val direct = File(dir, "oman-roads.pmtiles")
-            if (direct.isFile && text.contains("\"roads\"")) return direct
-            dir.listFiles()?.filter { it.isFile && it.name.endsWith(".pmtiles") }
-                ?.forEach { file ->
-                    if (file.name.contains("road", ignoreCase = true)) return file
-                }
+            val json = runCatching {
+                org.json.JSONObject(manifest.readText(Charsets.UTF_8))
+            }.getOrNull() ?: continue
+            val assets = json.optJSONArray("assets") ?: continue
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                if (asset.optString("sourceLayer") != "roads") continue
+                val file = File(dir, asset.optString("file"))
+                if (!file.isFile) continue
+                if (json.optString("layerType") == "road") return file
+                if (fallback == null) fallback = file
+            }
         }
-        return null
+        return fallback
     }
 
     fun route(
@@ -90,28 +97,57 @@ internal object OfflineRoadRouter {
     ): RoadRoute? {
         val pmtiles = PmtilesReader(file)
         val straight = distanceMeters(from, to)
-        // Corridor zoom: deep enough for street geometry, shallow
-        // enough that a long route does not decode half of Oman.
+        // Corridor zoom: the road pack's deepest tiles carry the
+        // least-dropped street geometry, so stay at its maximum
+        // unless the corridor would decode too many tiles.
         val wantedZoom = when {
-            straight <= 4_000.0 -> 15
-            straight <= 15_000.0 -> 14
-            straight <= 40_000.0 -> 13
             straight <= 120_000.0 -> 12
             straight <= 300_000.0 -> 11
             else -> 10
         }
         val zoom = wantedZoom.coerceIn(pmtiles.minZoom, pmtiles.maxZoom)
-        val padDegrees = max(0.02, straight / 111_000.0 * 0.35)
+        // Field failure (Hilal): roads with a street and a dirt
+        // track all failed to route. One corridor is not enough:
+        // if the first corridor finds no connected route, widen
+        // it, and deepen the zoom when the first pass was shallow.
+        val attempts = mutableListOf(zoom to 0.35, zoom to 0.9)
+        if (zoom < pmtiles.maxZoom) {
+            attempts.add(pmtiles.maxZoom to 0.35)
+            attempts.add(pmtiles.maxZoom to 0.9)
+        }
+        for ((attemptZoom, padFactor) in attempts.distinct()) {
+            val route = routeInCorridor(pmtiles, from, to, attemptZoom, padFactor)
+            if (route != null) return route
+        }
+        return null
+    }
+
+    private fun routeInCorridor(
+        pmtiles: PmtilesReader,
+        from: RoutePoint,
+        to: RoutePoint,
+        startZoom: Int,
+        padFactor: Double
+    ): RoadRoute? {
+        val straight = distanceMeters(from, to)
+        var zoom = startZoom
+        val padDegrees = max(0.02, straight / 111_000.0 * padFactor)
         val minLat = min(from.latitude, to.latitude) - padDegrees
         val maxLat = max(from.latitude, to.latitude) + padDegrees
         val minLon = min(from.longitude, to.longitude) - padDegrees
         val maxLon = max(from.longitude, to.longitude) + padDegrees
-        val x0 = lonToTileX(minLon, zoom)
-        val x1 = lonToTileX(maxLon, zoom)
-        val y0 = latToTileY(maxLat, zoom)
-        val y1 = latToTileY(minLat, zoom)
+        var x0 = lonToTileX(minLon, zoom)
+        var x1 = lonToTileX(maxLon, zoom)
+        var y0 = latToTileY(maxLat, zoom)
+        var y1 = latToTileY(minLat, zoom)
+        while ((x1 - x0 + 1).toLong() * (y1 - y0 + 1).toLong() > 6_000L &&
+            zoom > pmtiles.minZoom
+        ) {
+            zoom--
+            x0 = lonToTileX(minLon, zoom); x1 = lonToTileX(maxLon, zoom)
+            y0 = latToTileY(maxLat, zoom); y1 = latToTileY(minLat, zoom)
+        }
         if ((x1 - x0 + 1).toLong() * (y1 - y0 + 1).toLong() > 6_000L) return null
-
         val graph = RoadGraph()
         var tilesRead = 0
         for (x in x0..x1) {
@@ -122,6 +158,7 @@ internal object OfflineRoadRouter {
             }
         }
         if (tilesRead == 0 || graph.nodeCount == 0) return null
+        graph.buildEdges()
         return graph.shortestPath(from, to, allowDirt = false)
             ?: graph.shortestPath(from, to, allowDirt = true)
     }
@@ -277,6 +314,11 @@ internal object OfflineRoadRouter {
             "unpaved", "dirt", "gravel", "sand", "ground", "earth",
             "compacted", "fine_gravel", "pebblestone"
         ) || props.containsKey("tracktype")
+        // A bridge, tunnel or raised layer crosses other roads
+        // without joining them; its crossings must not connect.
+        val crossingBlocked = props["bridge"]?.let { it.isNotBlank() && it != "no" } == true ||
+            props["tunnel"]?.let { it.isNotBlank() && it != "no" } == true ||
+            props["layer"]?.let { it.isNotBlank() && it != "0" } == true
         val roadName = props["name_ar"]?.takeIf { it.isNotBlank() }
             ?: props["name"]?.takeIf { it.isNotBlank() }
             ?: props["name_en"].orEmpty()
@@ -286,7 +328,7 @@ internal object OfflineRoadRouter {
         var index = 0
         var current = mutableListOf<RoutePoint>()
         fun flush() {
-            if (current.size >= 2) graph.addPath(current, roadName, dirt)
+            if (current.size >= 2) graph.addPath(current, roadName, dirt, crossingBlocked)
             current = mutableListOf()
         }
         while (index < geometry.size) {
@@ -333,60 +375,298 @@ internal object OfflineRoadRouter {
     // ---- graph + A* ----
 
     internal class RoadGraph {
-        private data class Edge(val to: Int, val meters: Double, val roadName: String, val dirt: Boolean)
+        private data class Edge(
+            val to: Int, val meters: Double,
+            val roadName: String, val dirt: Boolean
+        )
+
+        private data class Segment(
+            val a: Int, val b: Int, val roadName: String,
+            val dirt: Boolean, val crossingBlocked: Boolean
+        )
 
         private val nodes = mutableListOf<RoutePoint>()
-        private val nodeIds = HashMap<Long, Int>()
-        private val edges = mutableListOf<MutableList<Edge>>()
+        private val nodeGrid = HashMap<Long, MutableList<Int>>()
+        private val segments = mutableListOf<Segment>()
+        private var edges: List<MutableList<Edge>> = emptyList()
         val nodeCount: Int get() = nodes.size
 
-        // Snap to about 20 m so clipped tile-edge endpoints and
-        // near-identical junctions join into one node.
+        // Merge vertices within 30 m, searching neighbouring
+        // cells too. The old single-cell rounding split junctions
+        // whose two sides fell across a cell boundary, and the
+        // graph fell into disconnected pieces (Hilal: every road
+        // he tried failed to route).
         private fun nodeFor(point: RoutePoint): Int {
-            val latCell = Math.round(point.latitude / 0.00018)
-            val lonCell = Math.round(point.longitude / 0.00018)
-            val key = (latCell shl 32) or (lonCell and 0xffffffffL)
-            return nodeIds.getOrPut(key) {
-                nodes.add(point)
-                edges.add(mutableListOf())
-                nodes.lastIndex
-            }
-        }
-
-        fun addPath(points: List<RoutePoint>, roadName: String, dirt: Boolean = false) {
-            var previousId = -1
-            var previousPoint: RoutePoint? = null
-            for (point in points) {
-                val id = nodeFor(point)
-                if (previousId >= 0 && previousPoint != null && id != previousId) {
-                    val meters = distanceMeters(previousPoint, point)
-                    if (meters > 0.5) {
-                        edges[previousId].add(Edge(id, meters, roadName, dirt))
-                        edges[id].add(Edge(previousId, meters, roadName, dirt))
+            val cell = 0.0003
+            val cx = floor(point.latitude / cell).toLong()
+            val cy = floor(point.longitude / cell).toLong()
+            for (dx in -1L..1L) {
+                for (dy in -1L..1L) {
+                    val key = ((cx + dx) shl 32) or ((cy + dy) and 0xffffffffL)
+                    nodeGrid[key]?.forEach { id ->
+                        if (distanceMeters(nodes[id], point) <= 30.0) return id
                     }
                 }
+            }
+            val id = nodes.size
+            nodes.add(point)
+            val key = (cx shl 32) or (cy and 0xffffffffL)
+            nodeGrid.getOrPut(key) { mutableListOf() }.add(id)
+            return id
+        }
+
+        fun addPath(
+            points: List<RoutePoint>, roadName: String,
+            dirt: Boolean = false, crossingBlocked: Boolean = false
+        ) {
+            var previousId = -1
+            for (point in points) {
+                val id = nodeFor(point)
+                if (previousId >= 0 && id != previousId) {
+                    segments.add(
+                        Segment(previousId, id, roadName, dirt, crossingBlocked)
+                    )
+                }
                 previousId = id
-                previousPoint = point
             }
         }
 
-        fun shortestPath(from: RoutePoint, to: RoutePoint, allowDirt: Boolean = true): RoadRoute? {
-            val start = nearestNode(from, 2_500.0) ?: return null
-            val goal = nearestNode(to, 2_500.0) ?: return null
-            if (start == goal) return null
+        /**
+         * Build adjacency, splitting segments where they cross.
+         * At the pack's deepest zoom the geometry is simplified,
+         * so crossing streets often share no vertex; without
+         * splitting, the junction does not exist in the graph.
+         * Bridges, tunnels and raised layers never connect.
+         */
+        fun buildEdges() {
+            val splits = HashMap<Int, MutableList<Int>>()
+            val cell = 0.01
+            val grid = HashMap<Long, MutableList<Int>>()
+            segments.forEachIndexed { index, segment ->
+                val a = nodes[segment.a]
+                val b = nodes[segment.b]
+                val x0 = floor(min(a.latitude, b.latitude) / cell).toLong()
+                val x1 = floor(max(a.latitude, b.latitude) / cell).toLong()
+                val y0 = floor(min(a.longitude, b.longitude) / cell).toLong()
+                val y1 = floor(max(a.longitude, b.longitude) / cell).toLong()
+                for (cx in x0..x1) {
+                    for (cy in y0..y1) {
+                        val key = (cx shl 32) or (cy and 0xffffffffL)
+                        grid.getOrPut(key) { mutableListOf() }.add(index)
+                    }
+                }
+            }
+            val seenPairs = HashSet<Long>()
+            for (list in grid.values) {
+                for (i in list.indices) {
+                    for (j in i + 1 until list.size) {
+                        val first = list[i]
+                        val second = list[j]
+                        val pairKey = (min(first, second).toLong() shl 32) or
+                            max(first, second).toLong()
+                        if (!seenPairs.add(pairKey)) continue
+                        val s1 = segments[first]
+                        val s2 = segments[second]
+                        if (s1.crossingBlocked || s2.crossingBlocked) continue
+                        if (s1.a == s2.a || s1.a == s2.b ||
+                            s1.b == s2.a || s1.b == s2.b
+                        ) continue
+                        val crossing = segmentCrossing(
+                            nodes[s1.a], nodes[s1.b], nodes[s2.a], nodes[s2.b]
+                        ) ?: continue
+                        val nodeId = nodeFor(crossing)
+                        splits.getOrPut(first) { mutableListOf() }.add(nodeId)
+                        splits.getOrPut(second) { mutableListOf() }.add(nodeId)
+                    }
+                }
+            }
+            val adjacency = MutableList(nodes.size) { mutableListOf<Edge>() }
+            segments.forEachIndexed { index, segment ->
+                val chain = mutableListOf(segment.a)
+                splits[index]?.distinct()
+                    ?.sortedBy { distanceMeters(nodes[segment.a], nodes[it]) }
+                    ?.forEach { if (it != segment.a && it != segment.b) chain.add(it) }
+                chain.add(segment.b)
+                for (k in 1 until chain.size) {
+                    val from = chain[k - 1]
+                    val to = chain[k]
+                    if (from == to) continue
+                    val meters = distanceMeters(nodes[from], nodes[to])
+                    if (meters <= 0.5) continue
+                    adjacency[from].add(
+                        Edge(to, meters, segment.roadName, segment.dirt)
+                    )
+                    adjacency[to].add(
+                        Edge(from, meters, segment.roadName, segment.dirt)
+                    )
+                }
+            }
+            edges = adjacency
+        }
+
+        private fun segmentCrossing(
+            p1: RoutePoint, p2: RoutePoint,
+            p3: RoutePoint, p4: RoutePoint
+        ): RoutePoint? {
+            val d = (p2.latitude - p1.latitude) * (p4.longitude - p3.longitude) -
+                (p2.longitude - p1.longitude) * (p4.latitude - p3.latitude)
+            if (abs(d) < 1e-12) return null
+            val t = ((p3.latitude - p1.latitude) * (p4.longitude - p3.longitude) -
+                (p3.longitude - p1.longitude) * (p4.latitude - p3.latitude)) / d
+            val u = ((p3.latitude - p1.latitude) * (p2.longitude - p1.longitude) -
+                (p3.longitude - p1.longitude) * (p2.latitude - p1.latitude)) / d
+            if (t <= 0.001 || t >= 0.999 || u <= 0.001 || u >= 0.999) return null
+            return RoutePoint(
+                p1.latitude + t * (p2.latitude - p1.latitude),
+                p1.longitude + t * (p2.longitude - p1.longitude)
+            )
+        }
+
+        private data class SnapCandidate(
+            val connectorMeters: Double,
+            val segmentIndex: Int,
+            val fraction: Double,
+            val projection: RoutePoint
+        )
+
+        // Snap to the nearest road segments, not only vertices:
+        // a point beside a long rural road, or a road-name point
+        // between vertices, must still join the graph. Many
+        // candidates are kept because the single nearest segment
+        // is often an isolated stub that connects to nothing.
+        private fun snapCandidates(
+            point: RoutePoint, allowDirt: Boolean
+        ): List<SnapCandidate> {
+            val found = mutableListOf<SnapCandidate>()
+            segments.forEachIndexed { index, segment ->
+                if (segment.dirt && !allowDirt) return@forEachIndexed
+                val a = nodes[segment.a]
+                val b = nodes[segment.b]
+                if (point.latitude < min(a.latitude, b.latitude) - 0.11 ||
+                    point.latitude > max(a.latitude, b.latitude) + 0.11 ||
+                    point.longitude < min(a.longitude, b.longitude) - 0.11 ||
+                    point.longitude > max(a.longitude, b.longitude) + 0.11
+                ) return@forEachIndexed
+                val vx = b.latitude - a.latitude
+                val vy = b.longitude - a.longitude
+                val length2 = vx * vx + vy * vy
+                val fraction = if (length2 == 0.0) 0.0 else
+                    (((point.latitude - a.latitude) * vx +
+                        (point.longitude - a.longitude) * vy) / length2)
+                        .coerceIn(0.0, 1.0)
+                val projection = RoutePoint(
+                    a.latitude + fraction * vx,
+                    a.longitude + fraction * vy
+                )
+                val connector = distanceMeters(point, projection)
+                if (connector <= 12_000.0) {
+                    found.add(SnapCandidate(connector, index, fraction, projection))
+                }
+            }
+            return found.sortedBy { it.connectorMeters }.take(40)
+        }
+
+        fun shortestPath(
+            from: RoutePoint, to: RoutePoint, allowDirt: Boolean = true
+        ): RoadRoute? {
+            if (edges.isEmpty()) buildEdges()
+            val startCandidates = snapCandidates(from, allowDirt)
+            val goalCandidates = snapCandidates(to, allowDirt)
+            if (startCandidates.isEmpty() || goalCandidates.isEmpty()) return null
+
+            // Both points on one segment: drive along it directly.
+            for (start in startCandidates) {
+                val goal = goalCandidates.firstOrNull {
+                    it.segmentIndex == start.segmentIndex
+                } ?: continue
+                val segment = segments[start.segmentIndex]
+                val along = abs(start.fraction - goal.fraction) *
+                    distanceMeters(nodes[segment.a], nodes[segment.b])
+                val points = listOf(from, start.projection, goal.projection, to)
+                return roadRoute(
+                    points,
+                    listOf(segment.roadName, segment.roadName),
+                    if (segment.dirt) along else 0.0
+                )
+            }
+
+            // Multi-source Dijkstra: every candidate segment end
+            // is a possible entry, priced by connector plus the
+            // along-segment distance, so an isolated nearest stub
+            // cannot block a connected road a little farther away.
             val dist = DoubleArray(nodes.size) { Double.POSITIVE_INFINITY }
             val prevNode = IntArray(nodes.size) { -1 }
             val prevName = arrayOfNulls<String>(nodes.size)
             val prevDirt = BooleanArray(nodes.size)
-            val closed = BooleanArray(nodes.size)
+            val startProjection = arrayOfNulls<RoutePoint>(nodes.size)
+            val startDirtMeters = DoubleArray(nodes.size)
             val open = PriorityQueue<Pair<Double, Int>>(compareBy { it.first })
-            dist[start] = 0.0
-            open.add(distanceMeters(nodes[start], nodes[goal]) to start)
+            fun seed(nodeId: Int, cost: Double, candidate: SnapCandidate) {
+                if (cost < dist[nodeId]) {
+                    dist[nodeId] = cost
+                    prevNode[nodeId] = -1
+                    val segment = segments[candidate.segmentIndex]
+                    prevName[nodeId] = segment.roadName
+                    prevDirt[nodeId] = segment.dirt
+                    startProjection[nodeId] = candidate.projection
+                    startDirtMeters[nodeId] =
+                        if (segment.dirt) cost - candidate.connectorMeters else 0.0
+                    open.add(cost to nodeId)
+                }
+            }
+            for (candidate in startCandidates) {
+                val segment = segments[candidate.segmentIndex]
+                val segmentMeters = distanceMeters(nodes[segment.a], nodes[segment.b])
+                seed(
+                    segment.a,
+                    candidate.connectorMeters + segmentMeters * candidate.fraction,
+                    candidate
+                )
+                seed(
+                    segment.b,
+                    candidate.connectorMeters +
+                        segmentMeters * (1.0 - candidate.fraction),
+                    candidate
+                )
+            }
+            data class GoalEntry(
+                val cost: Double, val projection: RoutePoint,
+                val roadName: String, val dirtMeters: Double
+            )
+            val goalEntries = HashMap<Int, GoalEntry>()
+            for (candidate in goalCandidates) {
+                val segment = segments[candidate.segmentIndex]
+                val segmentMeters = distanceMeters(nodes[segment.a], nodes[segment.b])
+                val entries = listOf(
+                    segment.a to candidate.fraction,
+                    segment.b to (1.0 - candidate.fraction)
+                )
+                for ((nodeId, alongFraction) in entries) {
+                    val cost = candidate.connectorMeters + segmentMeters * alongFraction
+                    val existing = goalEntries[nodeId]
+                    if (existing == null || cost < existing.cost) {
+                        goalEntries[nodeId] = GoalEntry(
+                            cost, candidate.projection, segment.roadName,
+                            if (segment.dirt) segmentMeters * alongFraction else 0.0
+                        )
+                    }
+                }
+            }
+            val closed = BooleanArray(nodes.size)
+            var bestGoal = -1
+            var bestTotal = Double.POSITIVE_INFINITY
             while (open.isNotEmpty()) {
-                val (_, current) = open.poll() ?: break
+                val (cost, current) = open.poll() ?: break
+                if (cost >= bestTotal) break
                 if (closed[current]) continue
                 closed[current] = true
-                if (current == goal) break
+                goalEntries[current]?.let { goal ->
+                    val total = dist[current] + goal.cost
+                    if (total < bestTotal) {
+                        bestTotal = total
+                        bestGoal = current
+                    }
+                }
                 for (edge in edges[current]) {
                     if (edge.dirt && !allowDirt) continue
                     val candidate = dist[current] + edge.meters
@@ -395,28 +675,50 @@ internal object OfflineRoadRouter {
                         prevNode[edge.to] = current
                         prevName[edge.to] = edge.roadName
                         prevDirt[edge.to] = edge.dirt
-                        open.add(
-                            candidate + distanceMeters(nodes[edge.to], nodes[goal])
-                                to edge.to
-                        )
+                        startProjection[edge.to] = null
+                        open.add(candidate to edge.to)
                     }
                 }
             }
-            if (!dist[goal].isFinite()) return null
+            if (bestGoal < 0 || !bestTotal.isFinite()) return null
             val ids = mutableListOf<Int>()
-            var cursor = goal
+            var cursor = bestGoal
             while (cursor != -1) {
                 ids.add(cursor)
-                if (cursor == start) break
+                if (prevNode[cursor] == -1) break
                 cursor = prevNode[cursor]
             }
-            if (ids.last() != start) return null
+            val startId = ids.last()
+            val entryProjection = startProjection[startId] ?: return null
             ids.reverse()
+            val goal = goalEntries.getValue(bestGoal)
             val points = mutableListOf<RoutePoint>()
             points.add(from)
+            points.add(entryProjection)
             ids.forEach { points.add(nodes[it]) }
+            points.add(goal.projection)
             points.add(to)
-            val names = ids.drop(1).map { prevName[it].orEmpty() }
+            val names = ids.map { prevName[it].orEmpty() } + goal.roadName
+            var dirtMeters = startDirtMeters[startId] + goal.dirtMeters
+            ids.drop(1).forEach { id ->
+                if (prevDirt[id] && prevNode[id] >= 0) {
+                    dirtMeters += distanceMeters(nodes[prevNode[id]], nodes[id])
+                }
+            }
+            return roadRoute(points, names, dirtMeters)
+        }
+
+        private fun roadRoute(
+            rawPoints: List<RoutePoint>,
+            names: List<String>,
+            dirtMeters: Double
+        ): RoadRoute {
+            val points = mutableListOf<RoutePoint>()
+            rawPoints.forEach { point ->
+                if (points.isEmpty() ||
+                    distanceMeters(points.last(), point) > 0.5
+                ) points.add(point)
+            }
             var total = 0.0
             for (i in 1 until points.size) {
                 total += distanceMeters(points[i - 1], points[i])
@@ -428,17 +730,10 @@ internal object OfflineRoadRouter {
                 val angle = ((after - before + 540.0) % 360.0) - 180.0
                 val nameHere = names.getOrNull(i - 1).orEmpty()
                 val nameBefore = names.getOrNull(i - 2).orEmpty()
-                if (abs(angle) >= 30.0 || (nameHere.isNotBlank() && nameHere != nameBefore)) {
+                if (abs(angle) >= 30.0 ||
+                    (nameHere.isNotBlank() && nameHere != nameBefore)
+                ) {
                     turns.add(RoadRouteTurn(i, angle, nameHere))
-                }
-            }
-            var dirtMeters = 0.0
-            ids.drop(1).forEach { id ->
-                if (prevDirt[id]) {
-                    val before = prevNode[id]
-                    if (before >= 0) {
-                        dirtMeters += distanceMeters(nodes[before], nodes[id])
-                    }
                 }
             }
             return RoadRoute(
@@ -449,21 +744,6 @@ internal object OfflineRoadRouter {
                 dirtShortcut = dirtMeters > 0.0,
                 dirtMeters = dirtMeters
             )
-        }
-
-        private fun nearestNode(point: RoutePoint, maxMeters: Double): Int? {
-            var best: Int? = null
-            var bestDistance = maxMeters
-            nodes.forEachIndexed { index, node ->
-                if (abs(node.latitude - point.latitude) > 0.03) return@forEachIndexed
-                if (abs(node.longitude - point.longitude) > 0.03) return@forEachIndexed
-                val d = distanceMeters(point, node)
-                if (d < bestDistance) {
-                    bestDistance = d
-                    best = index
-                }
-            }
-            return best
         }
     }
 
