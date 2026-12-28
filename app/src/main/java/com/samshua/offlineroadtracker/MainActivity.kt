@@ -637,6 +637,7 @@ private fun RoadTrackerApp(
     var showSavedPlaces by remember { mutableStateOf(false) }
     var savedPlaceFilter by remember { mutableStateOf("") }
     var savedPlacePendingDelete by remember { mutableStateOf<SavedPlace?>(null) }
+    var overridePendingDelete by remember { mutableStateOf<UserNameOverride?>(null) }
     var placeNameDraft by remember { mutableStateOf("") }
     var placeBeingEdited by remember { mutableStateOf<SavedPlace?>(null) }
     var nameOverrides by remember {
@@ -2821,6 +2822,33 @@ private fun RoadTrackerApp(
                                         contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp)
                                     ) { Text("نسخ الإحداثيات", style = MaterialTheme.typography.labelSmall) }
                                 }
+                                val nearestUserPlace = savedPlaces.minByOrNull { place ->
+                                    val dLat = place.latitude - coordinate.latitude
+                                    val dLon = (place.longitude - coordinate.longitude) * 0.92
+                                    dLat * dLat + dLon * dLon
+                                }?.takeIf { place ->
+                                    val dLat = place.latitude - coordinate.latitude
+                                    val dLon = (place.longitude - coordinate.longitude) * 0.92
+                                    kotlin.math.sqrt(dLat * dLat + dLon * dLon) <= 0.03
+                                }
+                                nearestUserPlace?.let { userPlace ->
+                                    Text("اسم أضفته أنت: " + userPlace.name,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Text("حذف اسمك لا يخفي الاسم الأصلي، وإخفاء الأصلي لا يحذف اسمك.",
+                                        style = MaterialTheme.typography.labelSmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        TextButton(onClick = {
+                                            placeBeingEdited = userPlace
+                                            builtInBeingEdited = null
+                                            placeNameDraft = userPlace.name
+                                            showPlaceNameDialog = true
+                                        }) { Text("تعديل اسمي", style = MaterialTheme.typography.labelSmall) }
+                                        TextButton(onClick = { savedPlacePendingDelete = userPlace }) {
+                                            Text("حذف اسمي", color = MaterialTheme.colorScheme.error,
+                                                style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
                                 nearestBuiltInPlace?.let { builtIn ->
                                     val existingOverride = nameOverrides.firstOrNull {
                                         it.key == overrideKeyFor(builtIn)
@@ -2843,14 +2871,21 @@ private fun RoadTrackerApp(
                                         if (existingOverride == null) {
                                             TextButton(onClick = {
                                                 setBuiltInOverride(builtIn, "", true)
-                                                searchStatus = "أُخفي الاسم الأصلي على جهازك فقط"
-                                            }) { Text("إخفاء الاسم", style = MaterialTheme.typography.labelSmall) }
+                                                searchStatus = "أُخفي الاسم الأصلي فقط؛ اسمك الذي أضفته باقٍ"
+                                            }) { Text("إخفاء الأصلي فقط", style = MaterialTheme.typography.labelSmall) }
                                         } else {
                                             TextButton(onClick = {
                                                 persistNameOverrides(nameOverrides.filterNot {
                                                     it.key == existingOverride.key })
                                                 searchStatus = "استُعيد الاسم الأصلي"
                                             }) { Text("استعادة الأصلي", style = MaterialTheme.typography.labelSmall) }
+                                            TextButton(onClick = {
+                                                overridePendingDelete = existingOverride
+                                            }) {
+                                                Text(if (existingOverride.hidden) "حذف الإخفاء" else "حذف التعديل",
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    style = MaterialTheme.typography.labelSmall)
+                                            }
                                         }
                                     }
                                 }
@@ -3290,8 +3325,9 @@ private fun RoadTrackerApp(
                                                     searchStatus = "استُعيد الاسم الأصلي: " + o.originalName
                                                 }) { Text("استعادة الأصلي") }
                                                 TextButton(onClick = {
-                                                    persistNameOverrides(nameOverrides.filterNot { it.key == o.key })
-                                                }) { Text("حذف التعديل", color = MaterialTheme.colorScheme.error) }
+                                                    overridePendingDelete = o
+                                                }) { Text(if (o.hidden) "حذف الإخفاء" else "حذف التعديل",
+                                                    color = MaterialTheme.colorScheme.error) }
                                             }
                                         }
                                     }
@@ -3320,7 +3356,7 @@ private fun RoadTrackerApp(
                                                 searchStatus = "تم نسخ إحداثيات ${place.name}"
                                             }) { Text("نسخ الإحداثيات") }
                                             TextButton(onClick = { savedPlacePendingDelete = place }) {
-                                                Text("حذف", color = MaterialTheme.colorScheme.error)
+                                                Text("حذف اسمي", color = MaterialTheme.colorScheme.error)
                                             }
                                         }
                                     }
@@ -3347,6 +3383,28 @@ private fun RoadTrackerApp(
                 },
                 dismissButton = {
                     TextButton(onClick = { savedPlacePendingDelete = null }) { Text("إلغاء") }
+                }
+            )
+        }
+        overridePendingDelete?.let { o ->
+            AlertDialog(
+                onDismissRequest = { overridePendingDelete = null },
+                title = { Text(if (o.hidden) "حذف الإخفاء؟" else "حذف التعديل؟") },
+                text = { Text(
+                    if (o.hidden)
+                        "سيُحذف إخفاء \"" + o.originalName + "\" ويعود الاسم الأصلي إلى الخريطة والبحث. الاسم الذي أضفته أنت لا يُحذف."
+                    else
+                        "سيُحذف تعديل \"" + o.originalName + "\" إلى \"" + o.customName +
+                            "\" ويعود الاسم الأصلي. الاسم الذي أضفته أنت لا يُحذف.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        persistNameOverrides(nameOverrides.filterNot { it.key == o.key })
+                        overridePendingDelete = null
+                        searchStatus = "حُذف التعديل/الإخفاء واستُعيد الاسم الأصلي: " + o.originalName
+                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { overridePendingDelete = null }) { Text("إلغاء") }
                 }
             )
         }
@@ -4424,7 +4482,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.80.0")
+                        Text("الإصدار 1.81.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

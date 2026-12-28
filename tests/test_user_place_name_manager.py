@@ -7,7 +7,7 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class UserPlaceNameManagerTest(unittest.TestCase):
     def test_long_press_add_edit_hide_restore_ui(self):
-        for text in ("إضافة اسم هنا", "تعديل الاسم الأصلي", "إخفاء الاسم",
+        for text in ("إضافة اسم هنا", "تعديل الاسم الأصلي", "إخفاء الأصلي فقط",
                      "استعادة الأصلي", "إدارة أسماء الخريطة", "أقرب اسم أصلي"):
             self.assertIn(text, MAIN)
         self.assertIn("addOnMapLongClickListener", MAIN)
@@ -28,9 +28,15 @@ class UserPlaceNameManagerTest(unittest.TestCase):
     def test_search_includes_user_and_applies_overrides(self):
         self.assertIn("userMatches", MAIN); self.assertIn("overrideMatches", MAIN)
         self.assertIn("effectiveBuiltIn", MAIN)
+    def test_delete_beside_hide_and_clear_labels(self):
+        for text in ("اسم أضفته أنت", "حذف اسمي", "تعديل اسمي",
+                     "إخفاء الأصلي لا يحذف اسمك", "حذف الإخفاء",
+                     "حذف التعديل", "overridePendingDelete",
+                     "savedPlacePendingDelete = userPlace"):
+            self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 81", GRADLE)
-        self.assertIn('versionName = "1.80.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.80.0")', MAIN)
+        self.assertIn("versionCode = 82", GRADLE)
+        self.assertIn('versionName = "1.81.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.81.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()
