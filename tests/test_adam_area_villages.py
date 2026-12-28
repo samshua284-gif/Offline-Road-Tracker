@@ -11,9 +11,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class AdamAreaVillagesTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 121", GRADLE)
-        self.assertIn('versionName = "1.120.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.120.0")', MAIN)
+        self.assertIn("versionCode = 122", GRADLE)
+        self.assertIn('versionName = "1.121.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.121.0")', MAIN)
         self.assertIn("PLACES_SEED_VERSION = 124", MAIN)
 
     def test_hilal_villages_with_his_spellings(self):

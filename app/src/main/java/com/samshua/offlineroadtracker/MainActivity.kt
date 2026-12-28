@@ -2556,8 +2556,8 @@ val installed = stream.use {
     val backupAppVersion = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0)
-                .versionName ?: "1.120.0"
-        }.getOrDefault("1.120.0")
+                .versionName ?: "1.121.0"
+        }.getOrDefault("1.121.0")
     }
     fun backupFileName(): String {
         val stamp = java.text.SimpleDateFormat(
@@ -7891,7 +7891,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.120.0")
+                        Text("الإصدار 1.121.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

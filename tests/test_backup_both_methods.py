@@ -29,8 +29,8 @@ def canonical(value):
 
 class BackupBothMethodsTest(unittest.TestCase):
     def test_version_bumped(self):
-        self.assertIn('versionName = "1.120.0"', GRADLE)
-        self.assertIn("versionCode = 121", GRADLE)
+        self.assertIn('versionName = "1.121.0"', GRADLE)
+        self.assertIn("versionCode = 122", GRADLE)
 
     def test_file_backup_is_versioned_validated_and_checksummed(self):
         for token in [
@@ -114,7 +114,9 @@ class BackupBothMethodsTest(unittest.TestCase):
         self.assertTrue((ROOT / "app/src/main/res/xml/backup_file_paths.xml").exists())
 
     def test_google_drive_appdata_only_no_secret(self):
-        self.assertIn("play-services-auth:22.0.0", GRADLE)
+        self.assertIn("play-services-auth:21.6.0", GRADLE)
+        self.assertIn("minSdk = 23", GRADLE)
+        self.assertNotIn("play-services-auth:22", GRADLE)
         self.assertIn("https://www.googleapis.com/auth/drive.appdata", DRIVE)
         self.assertEqual(DRIVE.count("https://www.googleapis.com/auth/"), 1)
         self.assertIn('"appDataFolder"', DRIVE)

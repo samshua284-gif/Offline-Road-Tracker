@@ -19,9 +19,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 class MergedLandmarksDownloadTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 121", GRADLE)
-        self.assertIn('versionName = "1.120.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.120.0")', MAIN)
+        self.assertIn("versionCode = 122", GRADLE)
+        self.assertIn('versionName = "1.121.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.121.0")', MAIN)
 
     def test_compass_from_1_10_kept(self):
         self.assertIn("map.uiSettings.isCompassEnabled = false", MAIN)

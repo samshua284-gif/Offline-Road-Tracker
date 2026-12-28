@@ -1,4 +1,4 @@
-"""1.120.0: source road typo طيرق جبرين corrected to طريق جبرين
+"""1.121.0: source road typo طيرق جبرين corrected to طريق جبرين
 in saved directions, search/display, router and map labels in all
 four layers; user custom names untouched."""
 import pathlib
@@ -16,9 +16,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class RoadNameTypoTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 121", GRADLE)
-        self.assertIn('versionName = "1.120.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.120.0")', MAIN)
+        self.assertIn("versionCode = 122", GRADLE)
+        self.assertIn('versionName = "1.121.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.121.0")', MAIN)
 
     def test_cleaner_corrects_road_typo_only(self):
         self.assertEqual(
