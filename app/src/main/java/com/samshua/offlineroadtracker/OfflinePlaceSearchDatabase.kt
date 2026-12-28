@@ -220,7 +220,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
      * Sands (Hilal's field report; village and its school are
      * documented by the governorate and the Ministry of
      * Education, representative point at the village school),
-     * the census localities of Ja'alan Bani Bu Hassan audited
+     * the census localities of Ja'alan Bani Bu Hassan and Adam audited
      * against the census list, and the small named sites in and
      * around At-Tahayim. Coordinates and spellings are source
      * values (GeoNames CC-BY where noted); nothing is invented.
@@ -275,6 +275,30 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         SupplementalPlace("Masāyifat al ‘Alam", "مسايفة العلم", 21.88727, 58.99181, "place:isolated_dwelling", "geonames-oman", "11832038", listOf("Masayfat al `Alam", "Masayifat al `Alam", "Masāyfat al ‘Alam", "Masāyifat al ‘Alam", "مسايفة العلم")),
         SupplementalPlace("Al Lasik", "اللسك", 21.40602, 58.90105, "place:isolated_dwelling", "geonames-oman", "11969188", listOf("Al Lasak", "Al Lasik", "allsk", "اللسك")),
         SupplementalPlace("Al Khaysah", "", 21.58333, 58.61667, "place:isolated_dwelling", "geonames-oman", "289187", listOf("Al Khaisa", "Al Khaysah")),
+        // Adam-area villages from Hilal's field report and the
+        // Adam census locality audit (coordinates/spellings
+        // GeoNames CC-BY; Al Wadim and Al Habbi are in Bahla
+        // near Adam). Hilal's spellings are kept as variants.
+        SupplementalPlace("Al Mana'if ash Shamaliyah", "المنائف الشمالية", 22.52223, 57.53306, "place:village", "geonames-oman", "11835138", listOf("المنائف الشمالي", "المنائف الشمالية", "Al Manayif ash-Shamaliyah", "Al Mana'if ash Shamaliyah", "Al Manā’if ash Shamālīyah", "almnayf alshmalyt")),
+        SupplementalPlace("Al Mana'if al Janubiyah", "المنائف الجنوبية", 22.48341, 57.53817, "place:village", "geonames-oman", "11845231", listOf("المنائف الجنوبي", "المنائف الجنوبية", "Al Manayif al-Janubiyah", "Al Mana'if al Janubiyah", "Al Manā’if al Janūbīyah", "almnayf aljnwbyt")),
+        SupplementalPlace("Al Wadim", "الوديم", 22.66802, 57.34863, "place:village", "geonames-oman", "286002", listOf("الوديم", "Al-Wadim", "Al Wadīm", "Wadim", "alwdym")),
+        SupplementalPlace("Al Habbi", "الحبي", 22.6475, 57.33815, "place:village", "geonames-oman", "289242", listOf("الحبي", "Al-Habbi", "Al Hubi", "Al Ḩabbī", "Al Ḩubī", "alhby")),
+        SupplementalPlace("Abu Tuwaynah", "أبو طوينة", 21.747, 57.9482, "place:village", "geonames-oman", "11982285", listOf("أبو طوينه", "أبو طوينة", "Abū Ţuwaynah", "abw twynt")),
+        SupplementalPlace("Al Hadithah", "الحديثة", 22.25749, 57.58697, "place:village", "geonames-oman", "11845242", listOf("الحديثة", "Al-Hadithah", "Al Ḩadīthah", "alhdytht")),
+        SupplementalPlace("Al Huwayjir", "الحويجر", 21.82478, 57.89474, "place:village", "geonames-oman", "11980575", listOf("الحويجر", "Al-Huwayjir", "Al Ḩuwayjir", "alhwyjr")),
+        SupplementalPlace("Al Kharr", "الخر", 21.78091, 57.94506, "place:village", "geonames-oman", "11982284", listOf("الخر", "Al-Kharr", "Al Khar", "alkhr")),
+        SupplementalPlace("Al Ushaysh", "العشيش", 22.16635, 57.61919, "place:village", "geonames-oman", "11845353", listOf("العشيش", "Al-Ushaysh", "Al ‘Ushaysh")),
+        SupplementalPlace("Ar Raki", "الراكي", 22.29366, 57.44147, "place:village", "geonames-oman", "11845005", listOf("الراكي", "Ar-Raki", "Ar Rākī", "alraky")),
+        SupplementalPlace("As Samti", "الصامتي", 22.40049, 57.42859, "place:village", "geonames-oman", "11845008", listOf("الصامتي", "As-Samti", "As Samiti", "Aş Şāmitī", "alsamty")),
+        SupplementalPlace("Qutaynah", "قطينة", 22.30776, 57.09822, "place:village", "geonames-oman", "11844988", listOf("قطينة", "Qitaynah", "Qataynah", "Quţaynah", "qtynt")),
+        SupplementalPlace("Ruban", "روبان", 22.33593, 57.54726, "place:village", "geonames-oman", "11845238", listOf("روبان", "Rūbān", "rwban")),
+        SupplementalPlace("Tawi al Ud", "طوي العود", 22.4514, 57.37451, "place:village", "geonames-oman", "11845001", listOf("طوي العود", "Tawi al-Ud", "Ţawī al ‘Ūd")),
+        SupplementalPlace("Al Qari al Janubiyah", "القري الجنوبية", 22.5027, 57.59425, "place:village", "geonames-oman", "11835166", listOf("القري", "القري الجنوبية", "Al Qarī al Janūbīyah", "alqry aljnwbyt")),
+        SupplementalPlace("Al Qari ash Shamaliyah", "القري الشمالية", 22.52892, 57.59382, "place:village", "geonames-oman", "11835168", listOf("القري الشمالية", "Al Qarī ash Shamālīyah", "alqry alshmalyt")),
+        SupplementalPlace("Al Qaah ash Shamaliyah", "القاعة الشمالية", 22.31136, 57.53535, "place:village", "geonames-oman", "11845239", listOf("القاعة", "القاعة الشمالية", "Al-Qaah", "Al Qā‘ah ash Shamālīyah")),
+        SupplementalPlace("Al Qaah al Janubiyah", "القاعة الجنوبية", 22.30552, 57.53722, "place:village", "geonames-oman", "11845240", listOf("القاعة الجنوبية", "Al Qā‘ah al Janūbīyah")),
+        SupplementalPlace("Al Ghubaytah ash Shamaliyah", "الغبيطة الشمالية", 22.49383, 57.3254, "place:village", "geonames-oman", "11844999", listOf("الغبيطة", "الغبيطة الشمالية", "Al-Ghabitah", "Al Ghubayţah ash Shamālīyah", "alghbytt alshmalyt")),
+        SupplementalPlace("Al Ghubaytah al Janubiyah", "الغبيطة الجنوبية", 22.46191, 57.31789, "place:village", "geonames-oman", "11845000", listOf("الغبيطة الجنوبية", "Al Ghubayţah al Janūbīyah", "alghbytt aljnwbyt")),
         SupplementalPlace("Ghadīr Mu‘arras", "", 21.63552, 58.65854, "place:isolated_dwelling", "geonames-oman", "287181", listOf("Ghadir Mu`arras", "Ghadīr Mu‘arras")),
         )
         val db = writableDatabase
