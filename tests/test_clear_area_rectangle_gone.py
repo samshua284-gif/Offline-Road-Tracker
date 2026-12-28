@@ -1,4 +1,4 @@
-"""1.78.0: downloaded square must not print as a rectangle (Hilal
+"""1.79.0: downloaded square must not print as a rectangle (Hilal
 2026-12-28 screenshot). Root causes: feather only at the outer
 square while deeper bands cover smaller central rectangles with
 hard edges, and a colour grade that overcorrected grey-brown
@@ -39,7 +39,7 @@ class RectangleGoneTest(unittest.TestCase):
         self.assertIn("sourcesJson(downloadedAreas)",MAIN)
         self.assertIn("layersJson(layerType, downloadedAreas)",MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 79",GRADLE)
-        self.assertIn('versionName = "1.78.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.78.0")',MAIN)
+        self.assertIn("versionCode = 80",GRADLE)
+        self.assertIn('versionName = "1.79.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.79.0")',MAIN)
 if __name__=="__main__": unittest.main()

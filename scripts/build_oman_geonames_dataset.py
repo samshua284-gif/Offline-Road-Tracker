@@ -26,12 +26,12 @@ MAX_TEXT_BYTES = 64 * 1024 * 1024
 # T: mountains/hills/peaks/ranges/ridges/spurs/slopes/passes and the
 # valleys/gorges/ravines (shaab) between them. H: wadis (incl. mouth,
 # sections and junctions), streams, ravines, canals, springs, falls, lakes.
-MOUNTAIN_CODES = {"MT", "MTS", "HLL", "HLLS", "PK", "RNG", "RDGE", "SPUR", "SLP", "PASS", "SDL"}
+MOUNTAIN_CODES = {"MT", "MTS", "HLL", "HLLS", "PK", "PKS", "RNG", "RDGE", "SPUR", "SLP", "PASS", "SDL", "BUTE", "PROM", "HDLD"}
 VALLEY_CODES = {"VAL", "VALS", "GRGE", "CNYN"}
-RELIEF_CODES = {"DSRT", "PLN", "PLAT", "ERG", "DUNE", "SAND", "REG"}
+RELIEF_CODES = {"DSRT", "PLN", "PLAT", "PLATX", "ERG", "DUNE", "SAND", "REG", "HMDA"}
 WATER_CODES = {"STM", "STMA", "STMB", "STMC", "STMD", "STMH", "STMI", "STMIX",
                "STMM", "STMQ", "STMR", "STMS", "STMX", "RVN",
-               "WAD", "WADM", "WADS", "WADX", "WADJ",
+               "WAD", "WADB", "WADM", "WADS", "WADX", "WADJ",
                "CNL", "CNLA", "CNLB", "CNLD", "CNLI", "CNLN", "CNLQ", "CNLS", "CNLX",
                "DTCH", "DTCHD", "DTCHI", "SPNG", "SPNS", "FLLS", "FLLSX",
                "LK", "LKS", "LKC", "LKI", "LKN", "LKO", "LKSB", "LKSC", "LKX",

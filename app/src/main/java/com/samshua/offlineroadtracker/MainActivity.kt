@@ -152,7 +152,7 @@ private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNigh
     }
 }
 
-private const val PLACES_SEED_VERSION = 123
+private const val PLACES_SEED_VERSION = 124
 
 // Geographic selection-box scale: pixel size comes from the map's own
 // metres-per-pixel at the centre latitude, never from fixed screen
@@ -4265,7 +4265,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.78.0")
+                        Text("الإصدار 1.79.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

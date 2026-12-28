@@ -42,8 +42,8 @@ class LandmarkPointNamesTest(unittest.TestCase):
         self.assertIn('.put("text-allow-overlap", false)', KT)
         self.assertIn('.put("text-ignore-placement", false)', KT)
     def test_version(self):
-        self.assertIn("versionCode = 79", GRADLE)
-        self.assertIn('versionName = "1.78.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.78.0")', MAIN)
+        self.assertIn("versionCode = 80", GRADLE)
+        self.assertIn('versionName = "1.79.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.79.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()
