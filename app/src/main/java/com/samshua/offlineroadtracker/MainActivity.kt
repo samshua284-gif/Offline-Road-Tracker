@@ -2556,8 +2556,8 @@ val installed = stream.use {
     val backupAppVersion = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0)
-                .versionName ?: "1.121.0"
-        }.getOrDefault("1.121.0")
+                .versionName ?: "1.122.0"
+        }.getOrDefault("1.122.0")
     }
     fun backupFileName(): String {
         val stamp = java.text.SimpleDateFormat(
@@ -7091,10 +7091,10 @@ val installed = stream.use {
                                     "تفعيل Google Drive API، شاشة موافقة OAuth " +
                                     "بنطاق drive.appdata فقط، وعميل OAuth لأندرويد " +
                                     "بالحزمة " + context.packageName +
-                                    " وبصمة SHA-1 لشهادة توقيع ثابتة. " +
-                                    "إذا تغيّرت شهادة التوقيع في كل بناء، فلن يقبل " +
-                                    "Google التفويض؛ ثبّت شهادة التوقيع أولًا ثم أنشئ " +
-                                    "العميل ببصمتها. لا يوجد أي سر داخل التطبيق.",
+                                    " وبصمة SHA-1 المعروضة أدناه. " +
+                                    "شهادة التوقيع ثابتة من هذه النسخة، فالبصمة " +
+                                    "لا تتغير في النسخ التالية؛ أنشئ العميل بها. " +
+                                    "لا يوجد أي سر داخل التطبيق.",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             SelectionContainer {
@@ -7891,7 +7891,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.121.0")
+                        Text("الإصدار 1.122.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
