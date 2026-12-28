@@ -777,6 +777,7 @@ private fun RoadTrackerApp(
     var tripRecording by remember { mutableStateOf(false) }
     var tripPaused by remember { mutableStateOf(false) }
     var showRouteNameDialog by remember { mutableStateOf(false) }
+    var showDiscardRouteDialog by remember { mutableStateOf(false) }
     var displayedSavedTrip by remember { mutableStateOf<TripSummary?>(null) }
     var returnGuidanceTrip by remember { mutableStateOf<TripSummary?>(null) }
     var returnFullRoutePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
@@ -5166,7 +5167,46 @@ private fun RoadTrackerApp(
                     }) { Text("حفظ الطريق") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showRouteNameDialog = false }) { Text("إلغاء") }
+                    Row {
+                        // Hilal: delete the route beside save in this
+                        // dialog too, with confirmation before the
+                        // unsaved recording is thrown away.
+                        TextButton(onClick = { showDiscardRouteDialog = true }) {
+                            Text("حذف المسار", color = Color(0xFFC62828))
+                        }
+                        TextButton(onClick = { showRouteNameDialog = false }) { Text("إلغاء") }
+                    }
+                }
+            )
+        }
+        if (showDiscardRouteDialog) {
+            AlertDialog(
+                onDismissRequest = { showDiscardRouteDialog = false },
+                title = { Text("حذف المسار؟") },
+                text = {
+                    Text("سيتوقف التسجيل ويُحذف هذا المسار وخطه من الخريطة دون حفظه في الطرق المحفوظة، ولا يمكن استرجاعه.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showDiscardRouteDialog = false
+                        showRouteNameDialog = false
+                        context.startService(
+                            Intent(context, TripTrackingService::class.java)
+                                .setAction(TripTrackingService.ACTION_DISCARD)
+                        )
+                        // Clear the drawn line at once; the service
+                        // clears the stored points so the poll does
+                        // not redraw it, and nothing is saved.
+                        routePoints = emptyList()
+                        displayedSavedTrip = null
+                        tripSpeedKmh = 0f
+                        tripDistanceMeters = 0f
+                        tripSeconds = 0
+                        locationMessage = "تم حذف المسار دون حفظ"
+                    }) { Text("حذف المسار", color = Color(0xFFC62828)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDiscardRouteDialog = false }) { Text("إلغاء") }
                 }
             )
         }
@@ -6325,7 +6365,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.107.0")
+                        Text("الإصدار 1.108.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

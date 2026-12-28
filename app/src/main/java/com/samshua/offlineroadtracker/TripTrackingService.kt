@@ -95,6 +95,15 @@ class TripTrackingService : Service(), LocationListener {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_DISCARD -> {
+                // Hilal: delete beside save in the stop dialog.
+                // Recording stops and the unsaved line and its data
+                // are deleted; nothing enters the saved routes.
+                discardTrip()
+                stopForeground(true)
+                stopSelf()
+                return START_NOT_STICKY
+            }
             ACTION_START, null -> {
                 val prefs = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
                 if (intent?.action == ACTION_START) {
@@ -245,6 +254,20 @@ class TripTrackingService : Service(), LocationListener {
         previousLocation = null
     }
 
+    private fun discardTrip() {
+        try { locationManager.removeUpdates(this) } catch (_: Exception) { }
+        // Clear every live recording value synchronously so the
+        // one-second poll cannot redraw the deleted line, and
+        // write nothing to trip_history: the route is not saved.
+        getSharedPreferences(LIVE_PREFS, MODE_PRIVATE).edit()
+            .putBoolean("active", false).putBoolean("paused", false)
+            .putLong("paused_total_ms", 0L).putLong("pause_started_at", 0L)
+            .putLong("started_at", 0L)
+            .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
+            .putString("route_points", "[]").commit()
+        previousLocation = null
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(CHANNEL_ID, "تسجيل الرحلة", NotificationManager.IMPORTANCE_LOW)
@@ -276,6 +299,7 @@ class TripTrackingService : Service(), LocationListener {
         const val ACTION_PAUSE = "com.samshua.offlineroadtracker.action.PAUSE_TRIP"
         const val ACTION_RESUME = "com.samshua.offlineroadtracker.action.RESUME_TRIP"
         const val ACTION_UPDATE_PROFILE = "com.samshua.offlineroadtracker.action.UPDATE_PROFILE"
+        const val ACTION_DISCARD = "com.samshua.offlineroadtracker.action.DISCARD_TRIP"
         const val EXTRA_ROUTE_NAME = "route_name"
         private const val CHANNEL_ID = "trip_tracking"
         private const val NOTIFICATION_ID = 2001
