@@ -1344,18 +1344,24 @@ private fun RoadTrackerApp(
             org.maplibre.geojson.Feature.fromGeometry(
                 org.maplibre.geojson.LineString.fromLngLats(emptyList()))
         }
-        val targetFeature: org.maplibre.geojson.GeoJson = if (to != null) {
-            org.maplibre.geojson.Feature.fromGeometry(
-                org.maplibre.geojson.Point.fromLngLat(to.longitude, to.latitude))
-        } else {
-            org.maplibre.geojson.FeatureCollection.fromFeatures(emptyList())
-        }
         val existingLine = style.getSourceAs<GeoJsonSource>("go-to-direction")
         if (existingLine != null) existingLine.setGeoJson(lineFeature)
         else style.addSource(GeoJsonSource("go-to-direction", lineFeature))
+        // MapLibre 13 GeoJsonSource has public Feature and
+        // FeatureCollection constructors, but no GeoJson-interface
+        // constructor. Keep each branch in its concrete type.
         val existingTarget = style.getSourceAs<GeoJsonSource>("go-to-target")
-        if (existingTarget != null) existingTarget.setGeoJson(targetFeature)
-        else style.addSource(GeoJsonSource("go-to-target", targetFeature))
+        if (to != null) {
+            val targetFeature = org.maplibre.geojson.Feature.fromGeometry(
+                org.maplibre.geojson.Point.fromLngLat(to.longitude, to.latitude))
+            if (existingTarget != null) existingTarget.setGeoJson(targetFeature)
+            else style.addSource(GeoJsonSource("go-to-target", targetFeature))
+        } else {
+            val emptyTarget =
+                org.maplibre.geojson.FeatureCollection.fromFeatures(emptyList())
+            if (existingTarget != null) existingTarget.setGeoJson(emptyTarget)
+            else style.addSource(GeoJsonSource("go-to-target", emptyTarget))
+        }
         fun addBelowDot(layer: org.maplibre.android.style.layers.Layer) {
             if (style.getLayer(layer.id) != null) return
             if (style.getLayer("current-location-glow") != null) {
@@ -6030,7 +6036,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.93.0")
+                        Text("الإصدار 1.94.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
