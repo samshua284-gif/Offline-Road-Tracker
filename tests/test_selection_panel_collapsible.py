@@ -83,9 +83,9 @@ class SelectionPanelCollapsibleTest(unittest.TestCase):
                 self.assertLessEqual(centre + square / 2, height - 12 - panel + 1)
 
     def test_version(self):
-        self.assertIn("versionCode = 86", GRADLE)
-        self.assertIn('versionName = "1.85.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.85.0")', MAIN)
+        self.assertIn("versionCode = 87", GRADLE)
+        self.assertIn('versionName = "1.86.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.86.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

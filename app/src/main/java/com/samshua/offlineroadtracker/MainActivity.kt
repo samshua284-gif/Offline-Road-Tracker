@@ -740,6 +740,7 @@ private fun RoadTrackerApp(
     var savedPlaceFilter by remember { mutableStateOf("") }
     var savedPlacePendingDelete by remember { mutableStateOf<SavedPlace?>(null) }
     var overridePendingDelete by remember { mutableStateOf<UserNameOverride?>(null) }
+    var overrideBeingEdited by remember { mutableStateOf<UserNameOverride?>(null) }
     var placeNameDraft by remember { mutableStateOf("") }
     var placeBeingEdited by remember { mutableStateOf<SavedPlace?>(null) }
     var nameOverrides by remember {
@@ -3543,6 +3544,17 @@ private fun RoadTrackerApp(
                         enabled = placeNameDraft.isNotBlank(),
                         onClick = {
                             val name = placeNameDraft.trim()
+                            val overrideEdit = overrideBeingEdited
+                            if (overrideEdit != null) {
+                                persistNameOverrides(nameOverrides.map {
+                                    if (it.key == overrideEdit.key)
+                                        it.copy(customName = name, hidden = false) else it
+                                })
+                                showPlaceNameDialog = false
+                                overrideBeingEdited = null
+                                searchStatus = "حُفظ الاسم المعدّل على جهازك"
+                                return@TextButton
+                            }
                             val builtIn = builtInBeingEdited
                             if (builtIn != null) {
                                 setBuiltInOverride(builtIn, name, false)
@@ -3552,12 +3564,8 @@ private fun RoadTrackerApp(
                                 return@TextButton
                             }
                             val editing = placeBeingEdited
-                            val duplicateName = savedPlaces.any {
-                                it.id != editing?.id && it.name.trim().equals(name, ignoreCase = true)
-                            }
-                            if (duplicateName) {
-                                searchStatus = "يوجد مكان محفوظ بهذا الاسم؛ اختر اسماً مختلفاً"
-                            } else {
+                            // Same name may label different places: never drop one.
+                            run {
                                 val updated = if (editing == null) {
                                     val point = selectedMapCoordinate
                                     if (point == null) savedPlaces else {
@@ -3578,6 +3586,7 @@ private fun RoadTrackerApp(
                 dismissButton = {
                     TextButton(onClick = {
                         showPlaceNameDialog = false; builtInBeingEdited = null
+                        overrideBeingEdited = null
                     }) { Text("إلغاء") }
                 }
             )
@@ -3591,7 +3600,7 @@ private fun RoadTrackerApp(
                         Text("لا توجد أسماء أضفتها أو عدّلتها بعد. اضغط مطوّلًا على الخريطة ثم «إضافة اسم هنا»، أو عدّل أقرب اسم أصلي أو أخفه. كل ذلك يحفظ على جهازك دون إنترنت.")
                     } else {
                         Column(
-                            modifier = Modifier.heightIn(max = 420.dp),
+                            modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             OutlinedTextField(
@@ -3601,22 +3610,45 @@ private fun RoadTrackerApp(
                                 singleLine = true,
                                 label = { Text("بحث في الأماكن المحفوظة") }
                             )
+                            val filterText = savedPlaceFilter.trim()
                             val visiblePlaces = savedPlaces
-                                .filter { it.name.contains(savedPlaceFilter.trim(), ignoreCase = true) }
+                                .filter { filterText.isEmpty() ||
+                                    it.name.contains(filterText, ignoreCase = true) }
                                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-                            if (visiblePlaces.isEmpty()) {
+                            val visibleOverrides = nameOverrides.filter { o ->
+                                filterText.isEmpty() ||
+                                    o.customName.contains(filterText, ignoreCase = true) ||
+                                    o.originalName.contains(filterText, ignoreCase = true)
+                            }
+                            Text("كل أسمائك: ${savedPlaces.size} أضفتها، " +
+                                "${nameOverrides.size} عدّلتها أو أخفيتها",
+                                style = MaterialTheme.typography.bodySmall)
+                            if (visiblePlaces.isEmpty() && visibleOverrides.isEmpty()) {
                                 Text("لا توجد أماكن تطابق البحث")
                             }
-                            if (nameOverrides.isNotEmpty()) {
+                            if (visibleOverrides.isNotEmpty()) {
                                 Text("أسماء أصلية عدّلتها أو أخفيتها",
                                     style = MaterialTheme.typography.titleSmall)
-                                nameOverrides.forEach { o ->
+                                visibleOverrides.forEach { o ->
                                     Card {
                                         Column(Modifier.fillMaxWidth().padding(8.dp)) {
                                             Text(
                                                 if (o.hidden) o.originalName + " (مخفي)"
                                                 else o.customName + " (الأصلي: " + o.originalName + ")",
                                                 style = MaterialTheme.typography.titleSmall)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                TextButton(onClick = {
+                                                    openSavedPlace(SavedPlace(0L,
+                                                        if (o.hidden) o.originalName else o.customName,
+                                                        o.latitude, o.longitude))
+                                                }) { Text("عرض على الخريطة") }
+                                                TextButton(onClick = {
+                                                    overrideBeingEdited = o
+                                                    placeNameDraft =
+                                                        if (o.hidden) o.originalName else o.customName
+                                                    showPlaceNameDialog = true
+                                                }) { Text("تعديل الاسم") }
+                                            }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 TextButton(onClick = {
                                                     persistNameOverrides(nameOverrides.filterNot { it.key == o.key })
@@ -3647,6 +3679,8 @@ private fun RoadTrackerApp(
                                                 placeNameDraft = place.name
                                                 showPlaceNameDialog = true
                                             }) { Text("تعديل الاسم") }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             TextButton(onClick = {
                                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                                 val coordinates = String.format(Locale.US, "%.6f, %.6f", place.latitude, place.longitude)
@@ -4780,7 +4814,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.85.0")
+                        Text("الإصدار 1.86.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
