@@ -52,9 +52,9 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 113", GRADLE)
-        self.assertIn('versionName = "1.112.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.112.0")', MAIN)
+        self.assertIn("versionCode = 114", GRADLE)
+        self.assertIn('versionName = "1.113.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.113.0")', MAIN)
 
 
 if __name__ == "__main__":

@@ -24,9 +24,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class FastLayerSwitchingTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 113", GRADLE)
-        self.assertIn('versionName = "1.112.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.112.0")', MAIN)
+        self.assertIn("versionCode = 114", GRADLE)
+        self.assertIn('versionName = "1.113.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.113.0")', MAIN)
 
     def test_labels_file_not_inlined(self):
         self.assertIn("fun placeLabelsFileUrl()", MAIN)
@@ -45,7 +45,7 @@ class FastLayerSwitchingTest(unittest.TestCase):
     def test_preload_after_restored_active_layer(self):
         # Active layer is restored on first frame; other layers
         # preload just after so they cannot delay it at startup.
-        self.assertIn("delay(1200L)", MAIN)
+        self.assertIn("delay(8000L)", MAIN)
         self.assertIn("readLastLayerStyle(restoredPackageId)", MAIN)
         self.assertIn("it.packageId != activeOfflineMapPackageId", MAIN)
 

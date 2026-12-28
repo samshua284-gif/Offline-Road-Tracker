@@ -29,13 +29,14 @@ class LastLayerPlaceRestoreTest(unittest.TestCase):
         # No unconditional default camera after style load.
         self.assertNotIn(".target(LatLng(23.5880, 58.3829))\n                    .zoom(6.0)\n                    .build()\n            }", body)
     def test_layer_choice_committed_and_style_persisted(self):
-        self.assertIn('.putString("active_offline_map_package", pack.packageId).commit()', MAIN)
+        self.assertIn('.putString("active_offline_map_package", pack.packageId)', MAIN)
+        self.assertIn('"active_offline_map_layer_type"', MAIN)
         self.assertIn("persistLastLayerStyle(selectedPackageId, offlineStyleJson)", MAIN)
         self.assertIn('"last_layer_style_package"', MAIN)
         self.assertIn("tmp.renameTo(file)", MAIN)
     def test_identical_rebuild_does_not_reload_or_flash(self):
         self.assertIn("if (offlineStyleJson == lastAppliedStyleJson)", MAIN)
-        self.assertIn("delay(1200L)", MAIN)
+        self.assertIn("delay(8000L)", MAIN)
         self.assertIn("it.packageId != activeOfflineMapPackageId", MAIN)
     def test_safe_fallback_and_preserved_features(self):
         for text in ("latitude in -90.0..90.0", "zoom.coerceIn(0.0, 20.0)",
@@ -43,8 +44,8 @@ class LastLayerPlaceRestoreTest(unittest.TestCase):
                      "حذف اسمي", "إخفاء الأصلي فقط"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 113", GRADLE)
-        self.assertIn('versionName = "1.112.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.112.0")', MAIN)
+        self.assertIn("versionCode = 114", GRADLE)
+        self.assertIn('versionName = "1.113.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.113.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

@@ -6,15 +6,15 @@ DB=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDat
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class LiveNameUpdatesInstantTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 113',GRADLE)
-        self.assertIn('versionName = "1.112.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.112.0")',MAIN)
+        self.assertIn('versionCode = 114',GRADLE)
+        self.assertIn('versionName = "1.113.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.113.0")',MAIN)
     def test_no_style_rebuild_on_name_actions(self):
         self.assertNotIn('clearAreaStyleTick, userNamesTick',MAIN)
         self.assertNotIn('userNamesSignature()',MAIN.split('fun layerStyleCacheKey')[1].split('fun placeLabelsFileUrl')[0])
         self.assertIn('offlinePlaceDatabase.mapLabelFeaturesJson()',MAIN)
     def test_live_overlay_and_filters(self):
-        for text in ('user-names-live','fun applyLiveNames(style: Style)',
+        for text in ('user-names-live','fun applyLiveNames(style: Style, force: Boolean = false)',
                      'existingOverlay.setGeoJson(collection)',
                      'Expression.not(Expression.any(*matches))',
                      'Expression.switchCase(',

@@ -389,6 +389,66 @@ private data class TripSummary(
 class MainActivity : ComponentActivity() {
     private var arabicTts: TextToSpeech? = null
     private var ttsReady by mutableStateOf(false)
+    // Startup regression guard: the first frame is a lightweight
+    // shell. MapLibre, HTTP and speech initialise only after that
+    // shell can paint, so a slow engine or service can never leave
+    // Hilal staring at the launcher splash with no way forward.
+    private var startupReady by mutableStateOf(false)
+    private var startupWatchdogExpired by mutableStateOf(false)
+    private var startupAttempt by mutableIntStateOf(0)
+    private val startupHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var startupWatchdog: Runnable? = null
+
+    private fun initializeAfterFirstFrame(attempt: Int) {
+        if (startupReady) return
+        startupWatchdog?.let { startupHandler.removeCallbacks(it) }
+        val watchdog = Runnable {
+            if (attempt == startupAttempt && !startupReady) {
+                startupWatchdogExpired = true
+            }
+        }
+        startupWatchdog = watchdog
+        startupHandler.postDelayed(watchdog, 8000L)
+        window.decorView.post {
+            if (attempt != startupAttempt || startupReady) return@post
+            val engineReady = runCatching {
+                MapLibre.getInstance(this)
+                val mapRequestDispatcher = Dispatcher().apply {
+                    maxRequests = 4
+                    maxRequestsPerHost = 4
+                }
+                HttpRequestUtil.setOkHttpClient(
+                    OkHttpClient.Builder()
+                        .dispatcher(mapRequestDispatcher)
+                        .addInterceptor { chain ->
+                            val request = chain.request().newBuilder()
+                                .header("User-Agent", "OfflineRoadTracker/1.1.0 (Android; com.samshua.offlineroadtracker)")
+                                .build()
+                            chain.proceed(request)
+                        }
+                        .build()
+                )
+            }.isSuccess
+            if (!engineReady) {
+                startupWatchdogExpired = true
+                return@post
+            }
+            // Speech is useful, never a startup gate: its failure
+            // must not stop the four offline layers opening.
+            runCatching {
+                arabicTts = TextToSpeech(this) { status ->
+                    if (status == TextToSpeech.SUCCESS) {
+                        val result = arabicTts?.setLanguage(Locale("ar"))
+                        ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
+                            result != TextToSpeech.LANG_NOT_SUPPORTED
+                    }
+                }
+            }
+            startupWatchdog?.let { startupHandler.removeCallbacks(it) }
+            startupWatchdogExpired = false
+            startupReady = true
+        }
+    }
 
     private fun installStartupCrashCapture() {
         val reportFile = java.io.File(filesDir, "startup-crash-report.txt")
@@ -418,88 +478,100 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         installStartupCrashCapture()
         val crashReportFile = java.io.File(filesDir, "startup-crash-report.txt")
-        val previousCrashReport = runCatching {
-            crashReportFile.takeIf { it.isFile }?.readText(Charsets.UTF_8)
-        }.getOrNull()
-        if (!previousCrashReport.isNullOrBlank()) {
-            setContent {
-                MaterialTheme {
-                    Surface(Modifier.fillMaxSize()) {
-                        Column(
-                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text("تم رصد توقف في التشغيل السابق")
-                            Text("انسخ التقرير وأرسله لي لتحديد سبب الإغلاق بدقة:")
-                            SelectionContainer {
-                                Text(previousCrashReport)
-                            }
-                            Button(onClick = {
-                                val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                                    as android.content.ClipboardManager
-                                clipboard.setPrimaryClip(
-                                    android.content.ClipData.newPlainText(
-                                        "Startup crash report", previousCrashReport
+        var previousCrashReport by mutableStateOf<String?>(null)
+        var crashReportChecked by mutableStateOf(false)
+        setVolumeControlStream(AudioManager.STREAM_MUSIC)
+        setContent {
+            MaterialTheme {
+                val report = previousCrashReport
+                when {
+                    !report.isNullOrBlank() -> {
+                        Surface(Modifier.fillMaxSize()) {
+                            Column(
+                                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text("تم رصد توقف في التشغيل السابق")
+                                Text("انسخ التقرير وأرسله لي لتحديد سبب الإغلاق بدقة:")
+                                SelectionContainer { Text(report) }
+                                Button(onClick = {
+                                    val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                        as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        android.content.ClipData.newPlainText(
+                                            "Startup crash report", report
+                                        )
                                     )
-                                )
-                            }) {
-                                Text("نسخ تقرير الخطأ")
-                            }
-                            OutlinedButton(onClick = {
-                                crashReportFile.delete()
-                                recreate()
-                            }) {
-                                Text("إعادة محاولة تشغيل التطبيق")
+                                }) { Text("نسخ تقرير الخطأ") }
+                                OutlinedButton(onClick = {
+                                    Thread { runCatching { crashReportFile.delete() } }.start()
+                                    recreate()
+                                }) { Text("إعادة محاولة تشغيل التطبيق") }
                             }
                         }
                     }
-                }
-            }
-            return
-        }
-        setVolumeControlStream(AudioManager.STREAM_MUSIC)
-        // MapLibre must be initialized before HttpRequestUtil triggers its HTTP class initialization.
-        MapLibre.getInstance(this)
-        val mapRequestDispatcher = Dispatcher().apply {
-            maxRequests = 4
-            maxRequestsPerHost = 4
-        }
-        HttpRequestUtil.setOkHttpClient(
-            OkHttpClient.Builder()
-                .dispatcher(mapRequestDispatcher)
-                .addInterceptor { chain ->
-                    val request = chain.request().newBuilder()
-                        .header("User-Agent", "OfflineRoadTracker/1.1.0 (Android; com.samshua.offlineroadtracker)")
-                        .build()
-                    chain.proceed(request)
-                }
-                .build()
-        )
-        arabicTts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val result = arabicTts?.setLanguage(Locale("ar"))
-                ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
-                    result != TextToSpeech.LANG_NOT_SUPPORTED
-            }
-        }
-        setContent {
-            RoadTrackerApp(
-                onSpeak = { message ->
-                    val speechEnabled = getSharedPreferences(
-                        "app_settings", android.content.Context.MODE_PRIVATE
-                    ).getBoolean("voice_enabled", true)
-                    if (speechEnabled && ttsReady) {
-                        arabicTts?.speak(
-                            message, TextToSpeech.QUEUE_FLUSH, null, "road-guide"
-                        )
+                    !crashReportChecked || !startupReady -> {
+                        Surface(Modifier.fillMaxSize()) {
+                            Column(
+                                Modifier.fillMaxSize().padding(24.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("مسجّل الطريق")
+                                Spacer(Modifier.height(16.dp))
+                                CircularProgressIndicator()
+                                Spacer(Modifier.height(16.dp))
+                                Text(
+                                    if (startupWatchdogExpired) {
+                                        "تأخر بدء الخريطة. لن تُحذف خرائطك أو أسماؤك أو طرقك."
+                                    } else {
+                                        "جارٍ فتح آخر طبقة ومكان..."
+                                    }
+                                )
+                                if (startupWatchdogExpired) {
+                                    Spacer(Modifier.height(16.dp))
+                                    Button(onClick = {
+                                        startupWatchdogExpired = false
+                                        startupAttempt++
+                                        initializeAfterFirstFrame(startupAttempt)
+                                    }) { Text("إعادة المحاولة") }
+                                }
+                            }
+                        }
                     }
-                },
-                voiceAvailable = ttsReady
-            )
+                    else -> RoadTrackerApp(
+                        onSpeak = { message ->
+                            val speechEnabled = getSharedPreferences(
+                                "app_settings", android.content.Context.MODE_PRIVATE
+                            ).getBoolean("voice_enabled", true)
+                            if (speechEnabled && ttsReady) {
+                                arabicTts?.speak(
+                                    message, TextToSpeech.QUEUE_FLUSH, null, "road-guide"
+                                )
+                            }
+                        },
+                        voiceAvailable = ttsReady
+                    )
+                }
+            }
         }
+        Thread {
+            val report = runCatching {
+                crashReportFile.takeIf { it.isFile }
+                    ?.readText(Charsets.UTF_8)?.take(20000)
+            }.getOrNull()
+            startupHandler.post {
+                previousCrashReport = report
+                crashReportChecked = true
+                if (report.isNullOrBlank()) {
+                    initializeAfterFirstFrame(startupAttempt)
+                }
+            }
+        }.start()
     }
 
     override fun onDestroy() {
+        startupWatchdog?.let { startupHandler.removeCallbacks(it) }
         arabicTts?.stop()
         arabicTts?.shutdown()
         arabicTts = null
@@ -575,10 +647,14 @@ private fun RoadTrackerApp(
         mutableFloatStateOf(ClearAreaImageryManager.downloadProgress)
     }
     var clearAreaRunning by remember {
-        mutableStateOf(
-            ClearAreaImageryManager.downloadRunning ||
+        mutableStateOf(ClearAreaImageryManager.downloadRunning)
+    }
+    LaunchedEffect(Unit) {
+        if (!clearAreaRunning) {
+            clearAreaRunning = withContext(Dispatchers.IO) {
                 ClearAreaDownloadService.hasPending(context)
-        )
+            }
+        }
     }
     var showAreaSelection by remember { mutableStateOf(false) }
     // Centre of the square being downloaded, so «الذهاب إلى الخريطة»
@@ -840,31 +916,35 @@ private fun RoadTrackerApp(
     val savedDirectionsPreferences = remember {
         context.getSharedPreferences("saved_directions", android.content.Context.MODE_PRIVATE)
     }
-    var savedDirections by remember {
-        mutableStateOf(runCatching {
-            val array = JSONArray(savedDirectionsPreferences.getString("items", "[]") ?: "[]")
-            (0 until array.length()).mapNotNull { index ->
-                val item = array.optJSONObject(index) ?: return@mapNotNull null
-                val lat = item.optDouble("latitude", Double.NaN)
-                val lon = item.optDouble("longitude", Double.NaN)
-                if (!lat.isFinite() || !lon.isFinite()) null else SavedDirection(
-                    item.optLong("id", index.toLong()),
-                    // Migration: a saved direction named from the
-                    // source road typo طيرق جبرين becomes طريق جبرين.
-                    correctRoadNameTypo(item.optString("name")),
-                    lat, lon, item.optString("routeKind"),
-                    item.optDouble("distanceMeters", 0.0).toFloat(),
-                    RouteTravelMode.fromKey(item.optString("travelMode")).key,
-                    item.optLong("estimatedSeconds", 0L))
-            }
-        }.getOrDefault(emptyList()))
-    }
+    var savedDirections by remember { mutableStateOf<List<SavedDirection>>(emptyList()) }
+    var savedDirectionsLoaded by remember { mutableStateOf(false) }
+    fun loadSavedDirections(): List<SavedDirection> = runCatching {
+        val array = JSONArray(savedDirectionsPreferences.getString("items", "[]") ?: "[]")
+        (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val lat = item.optDouble("latitude", Double.NaN)
+            val lon = item.optDouble("longitude", Double.NaN)
+            if (!lat.isFinite() || !lon.isFinite()) null else SavedDirection(
+                item.optLong("id", index.toLong()),
+                // Migration: طيرق جبرين becomes طريق جبرين.
+                correctRoadNameTypo(item.optString("name")),
+                lat, lon, item.optString("routeKind"),
+                item.optDouble("distanceMeters", 0.0).toFloat(),
+                RouteTravelMode.fromKey(item.optString("travelMode")).key,
+                item.optLong("estimatedSeconds", 0L))
+        }
+    }.getOrDefault(emptyList())
     var savedDirectionBeingRenamed by remember { mutableStateOf<SavedDirection?>(null) }
     var savedDirectionNameDraft by remember { mutableStateOf("") }
     var savedDirectionPendingDelete by remember { mutableStateOf<SavedDirection?>(null) }
     fun persistSavedDirections(items: List<SavedDirection>) {
+        val safeItems = if (savedDirectionsLoaded) items else {
+            val loaded = loadSavedDirections()
+            loaded.filterNot { old -> items.any { it.id == old.id } } + items
+        }
+        savedDirectionsLoaded = true
         val array = JSONArray()
-        items.forEach { item ->
+        safeItems.forEach { item ->
             array.put(JSONObject().apply {
                 put("id", item.id); put("name", item.name)
                 put("latitude", item.latitude); put("longitude", item.longitude)
@@ -875,13 +955,20 @@ private fun RoadTrackerApp(
             })
         }
         savedDirectionsPreferences.edit().putString("items", array.toString()).apply()
-        savedDirections = items
+        savedDirections = safeItems
     }
     // Persist the طيرق -> طريق migration once so the corrected
     // saved-direction name stays corrected on the phone.
     LaunchedEffect(Unit) {
-        val rawItems = savedDirectionsPreferences.getString("items", "[]") ?: "[]"
-        if (rawItems.contains("طيرق")) persistSavedDirections(savedDirections)
+        val loaded = withContext(Dispatchers.IO) { loadSavedDirections() }
+        if (!savedDirectionsLoaded) {
+            savedDirections = loaded
+            savedDirectionsLoaded = true
+            val rawItems = withContext(Dispatchers.IO) {
+                savedDirectionsPreferences.getString("items", "[]") ?: "[]"
+            }
+            if (rawItems.contains("طيرق")) persistSavedDirections(loaded)
+        }
     }
     fun saveCurrentDirection() {
         val target = goToTargetPoint ?: return
@@ -922,6 +1009,9 @@ private fun RoadTrackerApp(
     var routeVisible by remember { mutableStateOf(appPreferences.getBoolean("route_visible", true)) }
     var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
+    var mapStyleReady by remember { mutableStateOf(false) }
+    var mapStartupTimedOut by remember { mutableStateOf(false) }
+    var styleFailureHandledFor by remember { mutableStateOf<String?>(null) }
     var lastAppliedMaxZoom by remember { mutableStateOf<Double?>(null) }
     // Identity of the downloaded-area set: any download, upgrade
     // or delete changes it and rebuilds satellite/hybrid styles
@@ -983,31 +1073,31 @@ private fun RoadTrackerApp(
     val savedPlacesPreferences = remember {
         context.getSharedPreferences("saved_places", android.content.Context.MODE_PRIVATE)
     }
-    var savedPlaces by remember {
-        mutableStateOf(runCatching {
-            val array = JSONArray(savedPlacesPreferences.getString("items", "[]") ?: "[]")
-            val parsed = (0 until array.length()).mapNotNull { index ->
-                val item = array.optJSONObject(index) ?: return@mapNotNull null
-                val lat = item.optDouble("latitude", Double.NaN)
-                val lon = item.optDouble("longitude", Double.NaN)
-                if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) null
-                else SavedPlace(if (item.has("id")) item.optLong("id") else 0L,
-                    item.optString("name"), lat, lon,
-                    item.optBoolean("hidden", false))
-            }
-            val unique = uniqueSavedPlaceIds(parsed)
-            if (unique != parsed) {
-                val migrated = JSONArray()
-                unique.forEach { place -> migrated.put(JSONObject().apply {
-                    put("id", place.id); put("name", place.name)
-                    put("latitude", place.latitude); put("longitude", place.longitude)
-                    put("hidden", place.hidden)
-                }) }
-                savedPlacesPreferences.edit().putString("items", migrated.toString()).apply()
-            }
-            unique
-        }.getOrDefault(emptyList()))
-    }
+    var savedPlaces by remember { mutableStateOf<List<SavedPlace>>(emptyList()) }
+    var userNamesLoaded by remember { mutableStateOf(false) }
+    fun loadSavedPlaces(): List<SavedPlace> = runCatching {
+        val array = JSONArray(savedPlacesPreferences.getString("items", "[]") ?: "[]")
+        val parsed = (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val lat = item.optDouble("latitude", Double.NaN)
+            val lon = item.optDouble("longitude", Double.NaN)
+            if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) null
+            else SavedPlace(if (item.has("id")) item.optLong("id") else 0L,
+                item.optString("name"), lat, lon,
+                item.optBoolean("hidden", false))
+        }
+        val unique = uniqueSavedPlaceIds(parsed)
+        if (unique != parsed) {
+            val migrated = JSONArray()
+            unique.forEach { place -> migrated.put(JSONObject().apply {
+                put("id", place.id); put("name", place.name)
+                put("latitude", place.latitude); put("longitude", place.longitude)
+                put("hidden", place.hidden)
+            }) }
+            savedPlacesPreferences.edit().putString("items", migrated.toString()).apply()
+        }
+        unique
+    }.getOrDefault(emptyList())
     var showSavedPlaces by remember { mutableStateOf(false) }
     var savedPlaceFilter by remember { mutableStateOf("") }
     var savedPlacePendingDelete by remember { mutableStateOf<SavedPlace?>(null) }
@@ -1017,20 +1107,29 @@ private fun RoadTrackerApp(
     var overrideBeingEdited by remember { mutableStateOf<UserNameOverride?>(null) }
     var placeNameDraft by remember { mutableStateOf("") }
     var placeBeingEdited by remember { mutableStateOf<SavedPlace?>(null) }
-    var nameOverrides by remember {
-        mutableStateOf(runCatching {
-            val array = JSONArray(savedPlacesPreferences.getString("overrides", "[]") ?: "[]")
-            (0 until array.length()).mapNotNull { index ->
-                val item = array.optJSONObject(index) ?: return@mapNotNull null
-                val lat = item.optDouble("latitude", Double.NaN)
-                val lon = item.optDouble("longitude", Double.NaN)
-                if (!lat.isFinite() || !lon.isFinite()) null else UserNameOverride(
-                    item.optString("key"), item.optString("originalName"),
-                    item.optString("customName"), item.optBoolean("hidden"), lat, lon,
-                    item.optString("sourceLayer"), item.optString("scope"),
-                    item.optString("featureId"))
-            }
-        }.getOrDefault(emptyList()))
+    var nameOverrides by remember { mutableStateOf<List<UserNameOverride>>(emptyList()) }
+    fun loadNameOverrides(): List<UserNameOverride> = runCatching {
+        val array = JSONArray(savedPlacesPreferences.getString("overrides", "[]") ?: "[]")
+        (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val lat = item.optDouble("latitude", Double.NaN)
+            val lon = item.optDouble("longitude", Double.NaN)
+            if (!lat.isFinite() || !lon.isFinite()) null else UserNameOverride(
+                item.optString("key"), item.optString("originalName"),
+                item.optString("customName"), item.optBoolean("hidden"), lat, lon,
+                item.optString("sourceLayer"), item.optString("scope"),
+                item.optString("featureId"))
+        }
+    }.getOrDefault(emptyList())
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) {
+            loadSavedPlaces() to loadNameOverrides()
+        }
+        if (!userNamesLoaded) {
+            savedPlaces = loaded.first
+            nameOverrides = loaded.second
+            userNamesLoaded = true
+        }
     }
     var nearestBuiltInPlace by remember { mutableStateOf<OfflinePlaceResult?>(null) }
     var nearestLineLabel by remember { mutableStateOf<LineLabelChoice?>(null) }
@@ -1113,6 +1212,9 @@ private fun RoadTrackerApp(
     // Each package replaces only its own declared source IDs, preserving other
     // installed datasets and all user-saved places.
     LaunchedEffect(offlinePlaceDatabase) {
+        // Place seed/supplement work is background work; let the
+        // restored layer paint first instead of competing with it.
+        delay(3000L)
         val assetNames = listOf(
             "oman-places-index.zip",
             "oman-geonames-natural-features.zip"
@@ -1163,9 +1265,35 @@ private fun RoadTrackerApp(
         }
     }
     val offlineMapPackageManager = remember(context) { OfflineMapPackageManager(context) }
-    var installedMapPackages by remember { mutableStateOf(offlineMapPackageManager.listInstalled()) }
+    var installedMapPackages by remember {
+        mutableStateOf<List<InstalledOfflineMapPackage>>(emptyList())
+    }
+    var installedMapPackagesLoaded by remember { mutableStateOf(false) }
     var activeOfflineMapPackageId by remember {
         mutableStateOf(appPreferences.getString("active_offline_map_package", null))
+    }
+    var activeOfflineLayerType by remember {
+        mutableStateOf(appPreferences.getString("active_offline_map_layer_type", null))
+    }
+    LaunchedEffect(Unit) {
+        installedMapPackages = withContext(Dispatchers.IO) {
+            offlineMapPackageManager.listInstalled()
+        }
+        installedMapPackagesLoaded = true
+        val activePack = installedMapPackages
+            .firstOrNull { it.packageId == activeOfflineMapPackageId }
+        if (activePack != null) {
+            activeOfflineLayerType = activePack.layerType
+            appPreferences.edit()
+                .putString("active_offline_map_layer_type", activePack.layerType)
+                .apply()
+        }
+    }
+    // Watchdog: if no style becomes ready, Hilal gets a working
+    // retry / layer choice instead of a dead splash or blank map.
+    LaunchedEffect(activeOfflineMapPackageId, clearAreaStyleTick) {
+        delay(8000L)
+        if (!mapStyleReady) mapStartupTimedOut = true
     }
     // Zoom never stops by position (Hilal's field order): satellite
     // and hybrid always reach zoom 18, inside or outside a clear
@@ -1283,6 +1411,7 @@ private fun RoadTrackerApp(
     var catalogRefreshToken by remember { mutableIntStateOf(0) }
     var mapPackageImportRunning by remember { mutableStateOf(false) }
     LaunchedEffect(catalogRefreshToken) {
+        if (catalogRefreshToken == 0) delay(5000L)
         mapCatalogStatus = "جارٍ التحقق من فهرس الحزم المنشور..."
         val result = withContext(Dispatchers.IO) { runCatching { OfflineMapCatalogRepository.fetchPublished() } }
         result.fold(
@@ -1307,13 +1436,17 @@ private fun RoadTrackerApp(
                 val result = runCatching {
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("تعذر فتح ملف الحزمة")
-                    stream.use { offlineMapPackageManager.importPackage(it) }
+val installed = stream.use {
+                        offlineMapPackageManager.importPackage(it)
+                    }
+                    installed to offlineMapPackageManager.listInstalled()
                 }
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     mapPackageImportRunning = false
                     result.fold(
-                        onSuccess = { installed ->
-                            installedMapPackages = offlineMapPackageManager.listInstalled()
+                        onSuccess = { (installed, packages) ->
+                            installedMapPackages = packages
+                            installedMapPackagesLoaded = true
                             mapPackageStatus = "تم تثبيت ${installed.layerType} • ${installed.region} • ${installed.version} • ${installed.assetCount} ملف"
                         },
                         onFailure = { error ->
@@ -1368,7 +1501,11 @@ private fun RoadTrackerApp(
             )
         }
     }.getOrDefault(emptyList())
-    var tripHistory by remember { mutableStateOf(loadTripHistory()) }
+    var tripHistory by remember { mutableStateOf<List<TripSummary>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.Default) { loadTripHistory() }
+        if (tripHistory.isEmpty()) tripHistory = loaded
+    }
     fun persistTripHistory(items: List<TripSummary>) {
         tripHistory = items
         // Serialising every saved route point and commit()ing it
@@ -2032,7 +2169,25 @@ private fun RoadTrackerApp(
         }
         return key
     }
-    fun applyLiveNames(style: Style) {
+    var lastLiveNamesSignature by remember { mutableStateOf<String?>(null) }
+    fun applyLiveNames(style: Style, force: Boolean = false) {
+        // Audit of recent instant-name work: this used to rebuild
+        // overlay + every symbol filter on every location/style
+        // effect. Names still update instantly when their signature
+        // changes or a new style arrives; unchanged repeats are free.
+        val signature = savedPlaces.joinToString(";") {
+            it.id.toString() + "|" + it.name + "|" + it.hidden + "|" +
+                it.latitude + "|" + it.longitude
+        } + "#" + nameOverrides.joinToString(";") {
+            it.key + "|" + it.customName + "|" + it.hidden + "|" +
+                it.sourceLayer + "|" + it.scope + "|" + it.featureId
+        }
+        if (!force && liveNamesStyle === style &&
+            lastLiveNamesSignature == signature &&
+            style.getLayer("user-names-live-labels") != null &&
+            style.getSourceAs<GeoJsonSource>("user-names-live") != null
+        ) return
+        lastLiveNamesSignature = signature
         if (liveNamesStyle !== style) {
             liveNamesStyle = style
             liveNamesOriginals.clear()
@@ -2213,6 +2368,12 @@ private fun RoadTrackerApp(
                             originalField)))
                 }
             }
+    }
+
+    LaunchedEffect(userNamesLoaded, mapInstance) {
+        if (userNamesLoaded) {
+            mapInstance?.style?.let { applyLiveNames(it, force = true) }
+        }
     }
 
     // Slightly smaller luminous blue dot with a subtle glow and a small
@@ -2421,6 +2582,9 @@ private fun RoadTrackerApp(
         val cached = layerStyleCache[key] ?: return null
         val layerType = installedMapPackages
             .firstOrNull { it.packageId == selectedPackageId }?.layerType
+            ?: activeOfflineLayerType.takeIf {
+                selectedPackageId == activeOfflineMapPackageId
+            }
         if (layerType in setOf("satellite", "hybrid") &&
             clearAreas.filter { it.complete }.any { area ->
                 ClearAreaImageryManager.featherLayerId(area.id, 12) !in cached
@@ -2505,6 +2669,9 @@ private fun RoadTrackerApp(
                         // just-downloaded area can never be missing.
                         val layerType = installedMapPackages
                             .firstOrNull { it.packageId == selectedPackageId }?.layerType
+                            ?: activeOfflineLayerType.takeIf {
+                                selectedPackageId == activeOfflineMapPackageId
+                            }
                         val downloadedAreas = clearAreaManager.completeAreas()
                         if (downloadedAreas.isNotEmpty() &&
                             layerType in setOf("satellite", "hybrid")
@@ -2550,7 +2717,8 @@ private fun RoadTrackerApp(
         // prebuilding the other layers must not compete with it at
         // startup and delay that first layer (field report). They
         // are prepared just after, still before a layer tap.
-        delay(1200L)
+        delay(8000L)
+        if (!appResumed || !mapStyleReady) return@LaunchedEffect
         installedMapPackages.filter {
             it.region == "OM" && it.packageId != activeOfflineMapPackageId
         }
@@ -2559,22 +2727,41 @@ private fun RoadTrackerApp(
             if (cachedLayerStyle(pack.packageId, clearAreasSignature) == null) {
                 buildLayerStyle(pack.packageId, clearAreasSignature)
                     ?.let { layerStyleCache[key] = it }
+                delay(750L)
             }
         }
     }
 
-    LaunchedEffect(mapInstance, mapAppearance, activeOfflineMapPackageId, clearAreasSignature, clearAreaStyleTick) {
+    LaunchedEffect(
+        mapInstance, mapAppearance, activeOfflineMapPackageId,
+        clearAreasSignature, clearAreaStyleTick,
+        installedMapPackagesLoaded, installedMapPackages
+    ) {
         val map = mapInstance ?: return@LaunchedEffect
         val selectedPackageId = activeOfflineMapPackageId
         if (selectedPackageId != null) {
+            // Package scan is deferred for fast opening. Until it
+            // finishes, the restored last layer stays on screen;
+            // an empty temporary list must never clear it.
+            if (!installedMapPackagesLoaded) return@LaunchedEffect
+            val selectedPack = installedMapPackages
+                .firstOrNull { it.packageId == selectedPackageId }
+            if (selectedPack == null) {
+                mapPackageStatus = "الطبقة المحفوظة غير ظاهرة في الحزم المثبتة؛ اختر طبقة أخرى من الطبقات الأربع"
+                mapStartupTimedOut = true
+                return@LaunchedEffect
+            }
+            activeOfflineLayerType = selectedPack.layerType
             val cacheKey = layerStyleCacheKey(selectedPackageId, clearAreasSignature)
             val offlineStyleJson = cachedLayerStyle(selectedPackageId, clearAreasSignature)
                 ?: buildLayerStyle(selectedPackageId, clearAreasSignature)
                     ?.also { layerStyleCache[cacheKey] = it }
             if (offlineStyleJson == null) {
-                activeOfflineMapPackageId = null
-                appPreferences.edit().remove("active_offline_map_package").commit()
-                mapPackageStatus = "تعذر قراءة الحزمة المحلية؛ لم يتم عرض طبقة غير مكتملة"
+                // Keep Hilal's chosen layer recorded; one unreadable
+                // pack must not erase the choice or kill the other
+                // three layers. He can switch at once.
+                mapPackageStatus = "تعذر قراءة هذه الطبقة؛ اختر طبقة أخرى من الطبقات الأربع"
+                mapStartupTimedOut = true
                 return@LaunchedEffect
             }
             mapPackageStatus = "جارٍ تحميل طبقة الخرائط المحلية..."
@@ -2582,8 +2769,7 @@ private fun RoadTrackerApp(
             // field order); zoom never stops by position, with or
             // without a clear area. The base 10 m imagery enlarges
             // past its native detail outside the clear centre.
-            val activeLayerType = installedMapPackages
-                .firstOrNull { it.packageId == selectedPackageId }?.layerType
+            val activeLayerType = selectedPack.layerType
             map.setMaxZoomPreference(
                 if (activeLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
             )
@@ -2598,8 +2784,11 @@ private fun RoadTrackerApp(
                     currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 }
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
+                mapStyleReady = true
+                mapStartupTimedOut = false
                 return@LaunchedEffect
             }
+            mapStyleReady = false
             map.setStyle(Style.Builder().fromJson(offlineStyleJson)) { style ->
                 lastAppliedStyleJson = offlineStyleJson
                 persistLastLayerStyle(selectedPackageId, offlineStyleJson)
@@ -2607,6 +2796,8 @@ private fun RoadTrackerApp(
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapStyleTick++
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
+                mapStyleReady = true
+                mapStartupTimedOut = false
             }
             return@LaunchedEffect
         }
@@ -2638,6 +2829,8 @@ private fun RoadTrackerApp(
                 addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapStyleTick++
+                mapStyleReady = true
+                mapStartupTimedOut = false
                 mapPackageStatus = "المناطق الواضحة المنزّلة تعمل دون إنترنت • " +
                     ClearAreaImageryManager.ATTRIBUTION
             }
@@ -2679,6 +2872,8 @@ private fun RoadTrackerApp(
                     addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
                     currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                     mapStyleTick++
+                    mapStyleReady = true
+                    mapStartupTimedOut = false
                 }
                 lastAppliedStyle = styleUrl
             }
@@ -2690,7 +2885,30 @@ private fun RoadTrackerApp(
     val mapView = remember {
         MapView(context).apply {
             onCreate(null)
+            addOnDidFailLoadingMapListener { _ ->
+                // Regression found in audit: mapInstance used to be
+                // set only inside the saved-style callback, so one
+                // bad saved style killed startup and all four
+                // layers. Clear only that saved style (never packs,
+                // names, routes or areas) and rebuild the chosen
+                // layer; the guard stops a failure loop.
+                val failureKey = (activeOfflineMapPackageId ?: "none") +
+                    "|" + clearAreaStyleTick
+                if (styleFailureHandledFor != failureKey) {
+                    styleFailureHandledFor = failureKey
+                    lastAppliedStyleJson = null
+                    mapStyleReady = false
+                    mapStartupTimedOut = true
+                    Thread {
+                        runCatching { lastLayerStyleFile().delete() }
+                    }.start()
+                    clearAreaStyleTick++
+                }
+            }
             getMapAsync { map ->
+                // Hand the map to the UI at once: layer switching
+                // must work even while a style is still loading.
+                mapInstance = map
                 // Built-in MapLibre compass sits top-left behind the location
                 // button; our own N compass under Layers is the only compass.
                 map.uiSettings.isCompassEnabled = false
@@ -2700,12 +2918,11 @@ private fun RoadTrackerApp(
                 // instead of an empty style over a default view
                 // while the layer rebuilds (field report).
                 map.cameraPosition = restoredLastCamera()
+                // Package scan runs in background for fast opening;
+                // trust the saved choice + saved style for the
+                // first frame instead of demanding the scan first.
                 val restoredPackageId = activeOfflineMapPackageId
-                    ?.takeIf { id ->
-                        installedMapPackages.any { it.packageId == id }
-                    }
-                val restoredLayerType = installedMapPackages
-                    .firstOrNull { it.packageId == restoredPackageId }?.layerType
+                val restoredLayerType = activeOfflineLayerType
                 map.setMaxZoomPreference(
                     if (restoredLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
                 )
@@ -2719,8 +2936,9 @@ private fun RoadTrackerApp(
                         addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
                         currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                         mapStyleTick++
+                        mapStyleReady = true
+                        mapStartupTimedOut = false
                     }
-                    mapInstance = map
                 }
                 // Pressing a wadi segment or one of its ends shows
                 // its original branch: a wadi is a large course, so
@@ -3184,10 +3402,18 @@ private fun RoadTrackerApp(
     }
 
     fun persistSavedPlaces(items: List<SavedPlace>) {
+        val safeItems = if (userNamesLoaded) items else {
+            val loaded = loadSavedPlaces()
+            loaded.filterNot { old -> items.any { it.id == old.id } } + items
+        }
+        if (!userNamesLoaded) {
+            nameOverrides = loadNameOverrides()
+            userNamesLoaded = true
+        }
         clearSearchPin()
         lastDeletedSavedPlace = null
         val array = JSONArray()
-        items.forEach { place ->
+        safeItems.forEach { place ->
             array.put(JSONObject().apply {
                 put("id", place.id)
                 put("name", place.name)
@@ -3197,7 +3423,7 @@ private fun RoadTrackerApp(
             })
         }
         savedPlacesPreferences.edit().putString("items", array.toString()).apply()
-        savedPlaces = items
+        savedPlaces = safeItems
         mapInstance?.style?.let { applyLiveNames(it) }
         userNamesTick++
     }
@@ -3214,12 +3440,20 @@ private fun RoadTrackerApp(
             else "أُظهر الاسم المكتوب: " + place.name
     }
     fun persistNameOverrides(items: List<UserNameOverride>) {
+        val safeItems = if (userNamesLoaded) items else {
+            val loaded = loadNameOverrides()
+            loaded.filterNot { old -> items.any { it.key == old.key } } + items
+        }
+        if (!userNamesLoaded) {
+            savedPlaces = loadSavedPlaces()
+            userNamesLoaded = true
+        }
         // Hide, restore, edit and delete all pass through here, so a
         // red pin left by search can never outlive the name action.
         clearSearchPin()
         lastDeletedSavedPlace = null
         val array = JSONArray()
-        items.forEach { o ->
+        safeItems.forEach { o ->
             array.put(JSONObject().apply {
                 put("key", o.key); put("originalName", o.originalName)
                 put("customName", o.customName); put("hidden", o.hidden)
@@ -3229,7 +3463,7 @@ private fun RoadTrackerApp(
             })
         }
         savedPlacesPreferences.edit().putString("overrides", array.toString()).apply()
-        nameOverrides = items
+        nameOverrides = safeItems
         mapInstance?.style?.let { applyLiveNames(it) }
         userNamesTick++
     }
@@ -3737,6 +3971,38 @@ private fun RoadTrackerApp(
         Scaffold { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
+                if (mapStartupTimedOut && !mapStyleReady) {
+                    Card(
+                        modifier = Modifier.align(Alignment.Center)
+                            .padding(24.dp).fillMaxWidth()
+                    ) {
+                        Column(
+                            Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("تأخر فتح الطبقة")
+                            Text("خرائطك وأسماؤك وطرقك محفوظة. أعد بناء الطبقة أو اختر طبقة أخرى.")
+                            Button(onClick = {
+                                mapStartupTimedOut = false
+                                styleFailureHandledFor = null
+                                lastAppliedStyleJson = null
+                                Thread {
+                                    runCatching { lastLayerStyleFile().delete() }
+                                }.start()
+                                if (mapInstance == null) {
+                                    (context as? android.app.Activity)?.recreate()
+                                } else {
+                                    clearAreaStyleTick++
+                                }
+                            }) { Text("إعادة بناء الطبقة") }
+                            OutlinedButton(onClick = {
+                                mapStartupTimedOut = false
+                                showLayers = true
+                            }) { Text("اختيار طبقة أخرى") }
+                        }
+                    }
+                }
                 if (showAreaSelection) {
                     // Geographic selection box: pan/zoom the map under it
                     // and size it with the slider, side at most 500 km.
@@ -6057,6 +6323,7 @@ private fun RoadTrackerApp(
                                 installedMapPackages = withContext(Dispatchers.IO) {
                                     offlineMapPackageManager.listInstalled()
                                 }
+                                installedMapPackagesLoaded = true
                             }
                         }
                 Text(
@@ -6251,10 +6518,19 @@ private fun RoadTrackerApp(
                                             }
                                         if (satellitePack != null) {
                                             activeOfflineMapPackageId = satellitePack.packageId
-                                            appPreferences.edit().putString(
-                                                "active_offline_map_package",
-                                                satellitePack.packageId
-                                            ).commit()
+                                            activeOfflineLayerType = satellitePack.layerType
+                                            mapStyleReady = false
+                                            mapStartupTimedOut = false
+                                            appPreferences.edit()
+                                                .putString(
+                                                    "active_offline_map_package",
+                                                    satellitePack.packageId
+                                                )
+                                                .putString(
+                                                    "active_offline_map_layer_type",
+                                                    satellitePack.layerType
+                                                )
+                                                .apply()
                                         }
                                         mapInstance?.animateCamera(
                                             org.maplibre.android.camera.CameraUpdateFactory
@@ -6588,7 +6864,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.112.0")
+                        Text("الإصدار 1.113.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
@@ -6602,6 +6878,7 @@ private fun RoadTrackerApp(
                         installedMapPackages = withContext(Dispatchers.IO) {
                             offlineMapPackageManager.listInstalled()
                         }
+                        installedMapPackagesLoaded = true
                     }
                 }
                 Column(
@@ -6635,9 +6912,15 @@ private fun RoadTrackerApp(
                                     modifier = Modifier.fillMaxWidth().height(84.dp).clickable {
                                         if (pack != null) {
                                             activeOfflineMapPackageId = pack.packageId
+                                            activeOfflineLayerType = pack.layerType
+                                            mapStyleReady = false
+                                            mapStartupTimedOut = false
+                                            styleFailureHandledFor = null
                                             appPreferences.edit()
-                                                .putString("active_offline_map_package", pack.packageId).commit()
-                                            mapPackageStatus = "تم عرض $label دون إنترنت"
+                                                .putString("active_offline_map_package", pack.packageId)
+                                                .putString("active_offline_map_layer_type", pack.layerType)
+                                                .apply()
+                                            mapPackageStatus = "جارٍ عرض $label دون إنترنت..."
                                             showLayers = false
                                         } else {
                                             mapPackageStatus = "حزمة $label غير مثبتة بعد؛ نزّلها من الإعدادات"
@@ -6672,7 +6955,13 @@ private fun RoadTrackerApp(
                     ) { Text("تنزيل الخرائط والحزم في الإعدادات") }
                     TextButton(onClick = {
                         activeOfflineMapPackageId = null
-                        appPreferences.edit().remove("active_offline_map_package").commit()
+                        activeOfflineLayerType = null
+                        mapStyleReady = false
+                        mapStartupTimedOut = false
+                        appPreferences.edit()
+                            .remove("active_offline_map_package")
+                            .remove("active_offline_map_layer_type")
+                            .apply()
                         mapPackageStatus = "تم الرجوع إلى خريطة الإنترنت"
                         showLayers = false
                     }) { Text("العودة إلى خريطة الإنترنت") }

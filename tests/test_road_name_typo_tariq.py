@@ -1,4 +1,4 @@
-"""1.112.0: source road typo طيرق جبرين corrected to طريق جبرين
+"""1.113.0: source road typo طيرق جبرين corrected to طريق جبرين
 in saved directions, search/display, router and map labels in all
 four layers; user custom names untouched."""
 import pathlib
@@ -16,9 +16,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class RoadNameTypoTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 113", GRADLE)
-        self.assertIn('versionName = "1.112.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.112.0")', MAIN)
+        self.assertIn("versionCode = 114", GRADLE)
+        self.assertIn('versionName = "1.113.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.113.0")', MAIN)
 
     def test_cleaner_corrects_road_typo_only(self):
         self.assertEqual(
@@ -32,7 +32,7 @@ class RoadNameTypoTest(unittest.TestCase):
     def test_saved_direction_migration_and_save(self):
         self.assertIn("correctRoadNameTypo(item.optString(\"name\"))", MAIN)
         self.assertIn('rawItems.contains("طيرق")', MAIN)
-        self.assertIn("persistSavedDirections(savedDirections)", MAIN)
+        self.assertIn("persistSavedDirections(loaded)", MAIN)
         self.assertIn("correctRoadNameTypo(goToTargetName)", MAIN)
         # Rename draft is the user's own words: not corrected.
         self.assertIn("val name = savedDirectionNameDraft.trim()", MAIN)
