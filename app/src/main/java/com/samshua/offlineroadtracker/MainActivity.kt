@@ -1665,9 +1665,34 @@ private fun RoadTrackerApp(
         searchStatus = "جارٍ البحث في قاعدة الأماكن المحفوظة على الجهاز..."
         Thread {
             val builtIn = runCatching { offlinePlaceDatabase.search(query, 10) }.getOrDefault(emptyList())
+            // One normalized truth for search and map labels: Arabic
+            // hamza/alef/ya/ta-marbuta and the definite article fold
+            // together, so searching the full real name finds the
+            // shorter name Hilal wrote/changed (field report), and
+            // searching either the old or the changed name finds the
+            // same place once, shown under the changed name first.
+            fun searchKey(raw: String): String =
+                OfflinePlaceSearchDatabase.normalize(raw)
+                    .replace(Regex("[\\p{Punct}]+"), " ")
+                    .split(Regex("\\s+"))
+                    .map { it.removePrefix("ال") }
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+            val queryKey = searchKey(query)
+            fun nameMatches(raw: String): Boolean {
+                val key = searchKey(raw)
+                return key.isNotBlank() && queryKey.isNotBlank() &&
+                    (key.contains(queryKey) || queryKey.contains(key) ||
+                        queryKey.split(" ").all { token ->
+                            key.split(" ").any { it.contains(token) || token.contains(it) }
+                        })
+            }
             fun overrideFor(place: OfflinePlaceResult) = nameOverrides.firstOrNull { o ->
                 (o.key.isNotBlank() && o.key == place.nameSource + "|" + place.sourceId) ||
-                (o.originalName.equals(place.displayName, true) &&
+                ((listOf(place.displayName, place.name, place.nameArabic ?: "") +
+                    place.alternateNames.split('|') +
+                    place.alternateNameRecords.map { it.name })
+                    .any { searchKey(it) == searchKey(o.originalName) } &&
                     kotlin.math.abs(o.latitude - place.latitude) <= 0.30 &&
                     kotlin.math.abs(o.longitude - place.longitude) <= 0.30)
             }
@@ -1677,22 +1702,45 @@ private fun RoadTrackerApp(
                     o == null -> place
                     o.hidden -> null
                     o.customName.isNotBlank() -> place.copy(
-                        name = o.customName, nameArabic = o.customName)
+                        name = o.customName, nameArabic = o.customName,
+                        category = "اسم عدّلته • الأصلي: " + o.originalName,
+                        alternateNames = o.originalName,
+                        alternateNameRecords = emptyList())
                     else -> place
                 }
             }
             val userMatches = savedPlaces
-                .filter { it.name.contains(query, ignoreCase = true) }
+                .filter { nameMatches(it.name) }
                 .map { OfflinePlaceResult(it.name, it.latitude, it.longitude,
                     "اسم أضفته", "", it.name, "user", it.id.toString()) }
             val overrideMatches = nameOverrides
-                .filter { !it.hidden && it.customName.contains(query, ignoreCase = true) }
+                .filter { !it.hidden && it.customName.isNotBlank() &&
+                    (nameMatches(it.customName) || nameMatches(it.originalName)) }
                 .map { OfflinePlaceResult(it.customName, it.latitude, it.longitude,
-                    "اسم عدّلته", "", it.customName, "user-override", it.key) }
-            val matches = (userMatches + overrideMatches + effectiveBuiltIn)
-                .distinctBy { it.displayName.lowercase() + "|" +
-                    kotlin.math.round(it.latitude * 20) + "|" +
-                    kotlin.math.round(it.longitude * 20) }
+                    "اسم عدّلته • الأصلي: " + it.originalName, "",
+                    it.customName, "user-override", it.key) }
+            // Changed/user names first, clearly labelled; the same
+            // place arriving again as a built-in row (old name) is
+            // de-duplicated by identity/position, never shown twice
+            // under its real name instead of the changed one. Hidden
+            // originals never appear.
+            val matches = (overrideMatches + userMatches + effectiveBuiltIn)
+                .distinctBy { place ->
+                    val identity = when (place.nameSource) {
+                        "user-override" -> "override|" + place.sourceId
+                        "user" -> "user|" + place.sourceId
+                        else -> nameOverrides.firstOrNull { o ->
+                            !o.hidden && o.customName.isNotBlank() &&
+                                searchKey(o.customName) == searchKey(place.displayName) &&
+                                kotlin.math.abs(o.latitude - place.latitude) <= 0.30 &&
+                                kotlin.math.abs(o.longitude - place.longitude) <= 0.30
+                        }?.let { "override|" + it.key }
+                            ?: (searchKey(place.displayName) + "|" +
+                                kotlin.math.round(place.latitude * 20) + "|" +
+                                kotlin.math.round(place.longitude * 20))
+                    }
+                    identity
+                }
                 .take(10)
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 offlineSearchResults = matches
@@ -4482,7 +4530,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.81.0")
+                        Text("الإصدار 1.82.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

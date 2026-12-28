@@ -599,7 +599,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         data class Row(val name: String, val altName: String, val category: String,
                        val source: String, val lat: Double, val lon: Double,
                        val alternateNames: List<String> = emptyList(),
-                       val sourceId: String = "")
+                       val sourceId: String = "",
+                       val userEdited: Boolean = false)
         val rows = mutableListOf<Row>()
         readableDatabase.rawQuery(
             // Every searchable name also draws on the map in all four
@@ -645,7 +646,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 o == null -> row
                 o.hidden -> null
                 o.customName.isNotBlank() -> row.copy(
-                    name = o.customName,
+                    name = o.customName, userEdited = true,
                     alternateNames = row.alternateNames + row.name + o.originalName)
                 else -> row
             }
@@ -668,6 +669,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         val features = JSONArray()
         val ordered = rows.sortedWith(compareBy<Row> { row ->
             when {
+                row.userEdited -> -2
                 row.category == "user:place" -> -1
                 row.category == "place:city" -> 0
                 row.category == "place:town" -> 1
