@@ -1,4 +1,4 @@
-"""1.74.0: layer switching delayed (Hilal, honestly).
+"""1.75.0: layer switching delayed (Hilal, honestly).
 
 Cause: every layer style inlined the whole place-label GeoJSON and
 the 223 KB world base (twice in satellite/hybrid/terrain through
@@ -24,9 +24,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class FastLayerSwitchingTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 75", GRADLE)
-        self.assertIn('versionName = "1.74.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.74.0")', MAIN)
+        self.assertIn("versionCode = 76", GRADLE)
+        self.assertIn('versionName = "1.75.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.75.0")', MAIN)
 
     def test_labels_file_not_inlined(self):
         self.assertIn("fun placeLabelsFileUrl()", MAIN)

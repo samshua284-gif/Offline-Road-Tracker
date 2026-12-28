@@ -24,14 +24,15 @@ class DeepZoomNoSquaresTest(unittest.TestCase):
         self.assertIn('deepWidthKm(widthKm, bandZoom)', MGR)
         self.assertIn('(12..area.maxZoom.coerceAtLeast(12))', MGR)
     def test_clear_deep_taper_full_detail_centre(self):
-        self.assertIn('val taperStart = maxOf(bandZoom, 15).toDouble()', MGR)
-        self.assertIn('.put(taperStart).put(0.02).put(18.0).put(-0.20)', MGR)
-        self.assertIn('if (bandZoom >= MAX_ZOOM) 0.02', MGR)
+        # 1.75.0: clear taper tracks the base taper exactly, so
+        # deep zoom stays smooth and no rectangle edge prints.
+        self.assertIn('.put(14.0).put(0.04).put(18.0).put(-0.22)', MGR)
+        self.assertIn('if (layerType == "hybrid") -0.28 else -0.24', MGR)
         self.assertIn('.put("raster-resampling", "linear")', MGR)
         self.assertIn('.put("raster-fade-duration", 300)', MGR)
     def test_version(self):
-        self.assertIn("versionCode = 75", GRADLE)
-        self.assertIn('versionName = "1.74.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.74.0")', MAIN)
+        self.assertIn("versionCode = 76", GRADLE)
+        self.assertIn('versionName = "1.75.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.75.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

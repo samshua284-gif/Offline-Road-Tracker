@@ -25,14 +25,14 @@ class AlwaysOnTest(unittest.TestCase):
         self.assertIn("clearAreasSignature", MAIN)
 
     def test_clarity_reliable_on_return(self):
-        self.assertIn("featherLayerId(area.id, 0) !in cached", MAIN)
+        self.assertIn("featherLayerId(area.id, 12) !in cached", MAIN)
         self.assertIn("layerStyleCache.remove(key)", MAIN)
         self.assertIn("clearAreaStyleTick++", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 75", GRADLE)
-        self.assertIn('versionName = "1.74.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.74.0")', MAIN)
+        self.assertIn("versionCode = 76", GRADLE)
+        self.assertIn('versionName = "1.75.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.75.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,13 +6,13 @@ MAIN=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").r
 GRADLE=(ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 class FeatheredColourTest(unittest.TestCase):
     def test_measured_colour_match(self):
-        self.assertIn('if (bandZoom >= MAX_ZOOM) 0.02',MGR)
-        self.assertIn('if (layerType == "hybrid") -0.18 else -0.14',MGR)
-        self.assertIn('0.72 else 0.74',MGR)
-        self.assertIn('"raster-hue-rotate", -4.0',MGR)
+        self.assertIn('.put(14.0).put(0.04).put(18.0).put(-0.22)',MGR)
+        self.assertIn('if (layerType == "hybrid") -0.10 else -0.06',MGR)
+        self.assertIn('0.79 else 0.81',MGR)
+        self.assertIn('"raster-hue-rotate", -2.0',MGR)
     def test_true_alpha_feather_wide(self):
         self.assertNotIn('FEATHER_INSETS',MGR)
-        self.assertIn('(sideKm * 0.18).coerceIn(0.8, 4.0)',MGR)
+        self.assertIn('(sideKm * 0.25).coerceIn(1.0, 5.0)',MGR)
         self.assertIn('ensureFeatheredAsync',MGR)
         self.assertIn('Bitmap.CompressFormat.PNG',MGR)
         self.assertIn('t * t * (3 - 2 * t)',MGR)
@@ -20,6 +20,6 @@ class FeatheredColourTest(unittest.TestCase):
         self.assertIn('sourcesJson(downloadedAreas)',MAIN)
         self.assertIn('layersJson(layerType, downloadedAreas)',MAIN)
     def test_version(self):
-        self.assertIn('versionCode = 75',GRADLE);self.assertIn('versionName = "1.74.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.74.0")',MAIN)
+        self.assertIn('versionCode = 76',GRADLE);self.assertIn('versionName = "1.75.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.75.0")',MAIN)
 if __name__=="__main__": unittest.main()
