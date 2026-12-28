@@ -51,6 +51,6 @@ class ClarityAllLayersTest(unittest.TestCase):
         self.assertIn("arabicAlternate", DB)
         self.assertIn("alternate_names FROM places", DB)
     def test_version(self):
-        self.assertIn("versionCode = 102", GRADLE)
-        self.assertIn('versionName = "1.101.0"', GRADLE)
+        self.assertIn("versionCode = 103", GRADLE)
+        self.assertIn('versionName = "1.102.0"', GRADLE)
 if __name__ == "__main__": unittest.main()

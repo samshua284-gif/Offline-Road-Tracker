@@ -7,8 +7,8 @@ SCRIPT=(ROOT/'scripts/build_oman_geonames_dataset.py').read_text()
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class NaturalNamesReview(unittest.TestCase):
  def test_version_and_seed_reimport(self):
-  self.assertIn('versionCode = 102',GRADLE);self.assertIn('versionName = "1.101.0"',GRADLE)
-  self.assertIn('Text("الإصدار 1.101.0")',MAIN);self.assertIn('PLACES_SEED_VERSION = 124',MAIN)
+  self.assertIn('versionCode = 103',GRADLE);self.assertIn('versionName = "1.102.0"',GRADLE)
+  self.assertIn('Text("الإصدار 1.102.0")',MAIN);self.assertIn('PLACES_SEED_VERSION = 124',MAIN)
  def test_wadis_shaab_plateaus_mountains_codes(self):
   for code in ('"WAD"','"WADB"','"WADJ"','"VAL"','"GRGE"','"CNYN"','"PLAT"','"PLATX"','"MT"','"MTS"','"PK"','"PKS"','"RDGE"'):
    self.assertIn(code,SCRIPT)

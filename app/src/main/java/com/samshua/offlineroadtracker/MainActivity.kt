@@ -4878,7 +4878,7 @@ private fun RoadTrackerApp(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("حُذف «" + deleted.name + "» وحده",
                                 style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = {
+                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
                                 var restored = deleted
                                 while (savedPlaces.any { it.id == restored.id })
                                     restored = restored.copy(id = restored.id + 1)
@@ -4922,8 +4922,13 @@ private fun RoadTrackerApp(
                                 Text("أسماء أصلية عدّلتها أو أخفيتها",
                                     style = MaterialTheme.typography.titleSmall)
                                 visibleOverrides.forEach { o ->
-                                    Card {
-                                        Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                                    // Compact rectangle fitting its info: no huge empty box.
+                                    Card(modifier = Modifier.fillMaxWidth().wrapContentHeight().heightIn(max = 176.dp)) {
+                                        Column(
+                                            Modifier.fillMaxWidth().wrapContentHeight()
+                                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
                                             Text(
                                                 (if (o.hidden) builtInOriginalDisplay(o) + " (مخفي)"
                                                 else o.customName + " (الأصلي: " +
@@ -4935,19 +4940,19 @@ private fun RoadTrackerApp(
                                                     },
                                                 style = MaterialTheme.typography.titleSmall)
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                TextButton(onClick = {
+                                                TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
                                                     openSavedPlace(SavedPlace(0L,
                                                         if (o.hidden) builtInOriginalDisplay(o)
                                                         else o.customName,
                                                         o.latitude, o.longitude))
                                                 }) { Text("عرض على الخريطة") }
-                                                TextButton(onClick = {
+                                                TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
                                                     startGoTo(
                                                         if (o.hidden) builtInOriginalDisplay(o)
                                                         else o.customName,
                                                         LatLng(o.latitude, o.longitude))
                                                 }) { Text("الاتجاه إلى هنا") }
-                                                TextButton(onClick = {
+                                                TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
                                                     overrideBeingEdited = o
                                                     placeNameDraft =
                                                         if (o.hidden) builtInOriginalDisplay(o)
@@ -4957,11 +4962,11 @@ private fun RoadTrackerApp(
                                                 }) { Text("تعديل الاسم") }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                TextButton(onClick = {
+                                                TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
                                                     persistNameOverrides(removeExactlyOne(nameOverrides, o))
                                                     searchStatus = "استُعيد الاسم الأصلي: " + builtInOriginalDisplay(o)
                                                 }) { Text("استعادة الأصلي") }
-                                                TextButton(onClick = {
+                                                TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
                                                     overridePendingDelete = o
                                                 }) { Text(if (o.hidden) "حذف الإخفاء" else "حذف التعديل",
                                                     color = MaterialTheme.colorScheme.error) }
@@ -4972,33 +4977,38 @@ private fun RoadTrackerApp(
                                 Text("أسماء أضفتها", style = MaterialTheme.typography.titleSmall)
                             }
                             visiblePlaces.forEach { place ->
-                                Card {
-                                    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                                // Compact rectangle fitting name/coords/buttons.
+                                Card(modifier = Modifier.fillMaxWidth().wrapContentHeight().heightIn(max = 176.dp)) {
+                                    Column(
+                                        Modifier.fillMaxWidth().wrapContentHeight()
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
                                         Text(place.name, style = MaterialTheme.typography.titleSmall)
                                         Text(
                                             String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude),
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            TextButton(onClick = { openSavedPlace(place) }) { Text("عرض على الخريطة") }
-                                            TextButton(onClick = {
+                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = { openSavedPlace(place) }) { Text("عرض على الخريطة") }
+                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
                                                 startGoTo(place.name,
                                                     LatLng(place.latitude, place.longitude))
                                             }) { Text("الاتجاه إلى هنا") }
-                                            TextButton(onClick = {
+                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
                                                 placeBeingEdited = place
                                                 placeNameDraft = place.name
                                                 showPlaceNameDialog = true
                                             }) { Text("تعديل الاسم") }
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            TextButton(onClick = {
+                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
                                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                                 val coordinates = String.format(Locale.US, "%.6f, %.6f", place.latitude, place.longitude)
                                                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText(place.name, coordinates))
                                                 searchStatus = "تم نسخ إحداثيات ${place.name}"
                                             }) { Text("نسخ الإحداثيات") }
-                                            TextButton(onClick = { savedPlacePendingDelete = place }) {
+                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = { savedPlacePendingDelete = place }) {
                                                 Text("حذف اسمي", color = MaterialTheme.colorScheme.error)
                                             }
                                         }
@@ -5010,7 +5020,7 @@ private fun RoadTrackerApp(
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { showSavedPlaces = false }) { Text("إغلاق") }
+                    TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = { showSavedPlaces = false }) { Text("إغلاق") }
                 }
             )
         }
@@ -6243,7 +6253,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.101.0")
+                        Text("الإصدار 1.102.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

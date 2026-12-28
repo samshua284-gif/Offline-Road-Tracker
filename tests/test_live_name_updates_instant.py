@@ -1,4 +1,4 @@
-"""1.101.0: written/edited/hidden/deleted names reflect at once."""
+"""1.102.0: written/edited/hidden/deleted names reflect at once."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text(encoding='utf-8')
@@ -6,9 +6,9 @@ DB=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDat
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class LiveNameUpdatesInstantTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 102',GRADLE)
-        self.assertIn('versionName = "1.101.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.101.0")',MAIN)
+        self.assertIn('versionCode = 103',GRADLE)
+        self.assertIn('versionName = "1.102.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.102.0")',MAIN)
     def test_no_style_rebuild_on_name_actions(self):
         self.assertNotIn('clearAreaStyleTick, userNamesTick',MAIN)
         self.assertNotIn('userNamesSignature()',MAIN.split('fun layerStyleCacheKey')[1].split('fun placeLabelsFileUrl')[0])
