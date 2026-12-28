@@ -12,7 +12,7 @@ class DeepZoomNoSquaresTest(unittest.TestCase):
                         MAIN.index("locationUserMovedMap = true"))
     def test_base_linear_and_crossfade(self):
         self.assertIn('.put("raster-resampling", "linear")', PKG)
-        self.assertIn('.put("raster-fade-duration", 300)', PKG)
+        self.assertIn('.put("raster-fade-duration", 100)', PKG)
         self.assertNotIn('"nearest"', PKG)
     def test_base_medium_grade_then_deep_taper(self):
         self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.22)', PKG)
@@ -24,15 +24,15 @@ class DeepZoomNoSquaresTest(unittest.TestCase):
         self.assertIn('deepWidthKm(widthKm, bandZoom)', MGR)
         self.assertIn('(12..area.maxZoom.coerceAtLeast(12))', MGR)
     def test_clear_deep_taper_full_detail_centre(self):
-        # 1.76.0: clear taper tracks the base taper exactly, so
+        # 1.77.0: clear taper tracks the base taper exactly, so
         # deep zoom stays smooth and no rectangle edge prints.
         self.assertIn('.put(14.0).put(0.04).put(18.0).put(-0.22)', MGR)
         self.assertIn('if (layerType == "hybrid") -0.28 else -0.24', MGR)
         self.assertIn('.put("raster-resampling", "linear")', MGR)
-        self.assertIn('.put("raster-fade-duration", 300)', MGR)
+        self.assertIn('.put("raster-fade-duration", 100)', MGR)
     def test_version(self):
-        self.assertIn("versionCode = 77", GRADLE)
-        self.assertIn('versionName = "1.76.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.76.0")', MAIN)
+        self.assertIn("versionCode = 78", GRADLE)
+        self.assertIn('versionName = "1.77.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.77.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

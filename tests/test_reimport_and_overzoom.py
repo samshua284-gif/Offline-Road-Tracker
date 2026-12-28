@@ -77,7 +77,7 @@ class OverzoomTest(unittest.TestCase):
     def test_label_layers_visible_to_zoom_24(self):
         self.assertIn('maxOf(label.getDouble("maxZoom"), 24.0)', MANAGER_KT)
         self.assertIn('.put("maxzoom", 24.0)', MAIN_KT)
-        self.assertIn('.put("maxzoom", 24)', MAIN_KT)  # GeoJSON source
+        self.assertIn('.put("maxzoom", 14)', MAIN_KT)  # GeoJSON source, light indexing
 
     def test_road_package_tiles_end_at_zoom_12(self):
         package = ROOT / "dist" / "oman-road-package.zip"
