@@ -2553,11 +2553,24 @@ val installed = stream.use {
     var pendingDriveAction by remember { mutableStateOf("") }
     var showFirstOpenRestorePrompt by remember { mutableStateOf(false) }
     var showDriveOwnerSetup by remember { mutableStateOf(false) }
+    // Display only: the last Google account that successfully saved or
+    // restored. It is never put in a backup file and grants no access;
+    // clearing it only hides the line, the next Drive operation shows
+    // the account actually used then (changed accounts replace it).
+    var googleDriveConnectedEmail by remember {
+        mutableStateOf(
+            appPreferences.getString("google_drive_connected_email", "")
+                .orEmpty()
+        )
+    }
+    var googleDriveAccountConnectedNoEmail by remember {
+        mutableStateOf(false)
+    }
     val backupAppVersion = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0)
-                .versionName ?: "1.122.0"
-        }.getOrDefault("1.122.0")
+                .versionName ?: "1.123.0"
+        }.getOrDefault("1.123.0")
     }
     fun backupFileName(): String {
         val stamp = java.text.SimpleDateFormat(
@@ -2653,14 +2666,22 @@ val installed = stream.use {
         userNamesTick++
         mapInstance?.style?.let { applyLiveNames(it, force = true) }
         markFirstOpenRestorePromptDone()
+        val driveAccountNote = when {
+            pendingBackupSource != "Google Drive" -> ""
+            googleDriveConnectedEmail.isNotBlank() ->
+                "\nالحساب المتصل: $googleDriveConnectedEmail"
+            googleDriveAccountConnectedNoEmail ->
+                "\nحساب Google متصل، ولم يُظهر Google البريد."
+            else -> ""
+        }
         backupStatus =
-            if (result.mode == BackupRestoreMode.MERGE) {
+            (if (result.mode == BackupRestoreMode.MERGE) {
                 "تم الدمج وتطبيق الأسماء على الطبقات الأربع فورًا. " +
                     backupSummaryText(result.summary)
             } else {
                 "تم الاستبدال وتطبيق الأسماء على الطبقات الأربع فورًا. " +
                     backupSummaryText(result.summary)
-            }
+            }) + driveAccountNote
     }
     fun performBackupRestore(mode: BackupRestoreMode) {
         val parsed = pendingBackupImport ?: return
@@ -2735,7 +2756,7 @@ val installed = stream.use {
         }
         Thread {
             val outcome = runCatching {
-                if (action == "restore") {
+                val bytes = if (action == "restore") {
                     googleDriveBackupClient.download(accessToken)
                 } else {
                     googleDriveBackupClient.upload(
@@ -2744,17 +2765,45 @@ val installed = stream.use {
                     )
                     ByteArray(0)
                 }
+                // Only after the save/restore itself succeeded. A missing
+                // address never turns that success into a failure.
+                bytes to googleDriveBackupClient
+                    .connectedAccountEmail(accessToken)
             }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 backupBusy = false
                 outcome.fold(
-                    onSuccess = { bytes ->
+                    onSuccess = { (bytes, connectedEmail) ->
+                        if (connectedEmail.isNullOrBlank()) {
+                            // Do not keep showing a previous account: this
+                            // operation may have used a different one.
+                            googleDriveConnectedEmail = ""
+                            googleDriveAccountConnectedNoEmail = true
+                            appPreferences.edit()
+                                .remove("google_drive_connected_email")
+                                .apply()
+                        } else {
+                            googleDriveConnectedEmail = connectedEmail
+                            googleDriveAccountConnectedNoEmail = false
+                            appPreferences.edit()
+                                .putString(
+                                    "google_drive_connected_email",
+                                    connectedEmail
+                                )
+                                .apply()
+                        }
                         if (action == "restore") {
                             promptBackupImport(bytes, "Google Drive")
                         } else {
                             backupStatus =
                                 "حُفظت النسخة في مجلد التطبيق الخاص في Google Drive. " +
-                                    "لا تشمل حزم الخرائط ولا بلاطات المناطق الواضحة."
+                                    "لا تشمل حزم الخرائط ولا بلاطات المناطق الواضحة." +
+                                    if (googleDriveConnectedEmail.isNotBlank()) {
+                                        "\nالحساب المتصل: " +
+                                            googleDriveConnectedEmail
+                                    } else {
+                                        "\nحساب Google متصل، ولم يُظهر Google البريد."
+                                    }
                         }
                     },
                     onFailure = { error ->
@@ -7061,9 +7110,38 @@ val installed = stream.use {
                         ) { Text("استعادة نسخة من Google Drive") }
                         Text(
                             "Google Drive اختياري ويستخدم مجلد التطبيق الخاص فقط " +
-                                "(drive.appdata)، ولا يرى التطبيق ملفاتك الأخرى.",
+                                "(drive.appdata)، ولا يرى التطبيق ملفاتك الأخرى. " +
+                                "يُحفظ البريد المتصل على هذا الهاتف للعرض فقط، " +
+                                "ولا يدخل ملف النسخة الاحتياطية.",
                             style = MaterialTheme.typography.bodySmall
                         )
+                        if (googleDriveConnectedEmail.isNotBlank()) {
+                            SelectionContainer {
+                                Text(
+                                    "الحساب المتصل: $googleDriveConnectedEmail",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            TextButton(
+                                enabled = !backupBusy,
+                                onClick = {
+                                    googleDriveConnectedEmail = ""
+                                    googleDriveAccountConnectedNoEmail = false
+                                    appPreferences.edit()
+                                        .remove("google_drive_connected_email")
+                                        .apply()
+                                    backupStatus =
+                                        "أُخفي البريد من العرض على هذا الهاتف. " +
+                                            "الحفظ أو الاستعادة التالية تُظهر " +
+                                            "الحساب المستخدم حينها."
+                                }
+                            ) { Text("إخفاء البريد المتصل") }
+                        } else if (googleDriveAccountConnectedNoEmail) {
+                            Text(
+                                "حساب Google متصل، ولم يُظهر Google البريد.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                         if (backupStatus.isNotBlank()) {
                             Text(backupStatus,
                                 style = MaterialTheme.typography.bodySmall)
@@ -7891,7 +7969,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.122.0")
+                        Text("الإصدار 1.123.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

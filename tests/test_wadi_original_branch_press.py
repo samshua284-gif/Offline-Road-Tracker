@@ -53,9 +53,9 @@ class WadiOriginalBranchPressTest(unittest.TestCase):
         self.assertIn('"وادي $name"', DB)
 
     def test_version(self):
-        self.assertIn("versionCode = 123", GRADLE)
-        self.assertIn('versionName = "1.122.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.122.0")', MAIN)
+        self.assertIn("versionCode = 124", GRADLE)
+        self.assertIn('versionName = "1.123.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.123.0")', MAIN)
 
 
 if __name__ == "__main__":

@@ -42,6 +42,8 @@ internal class GoogleDriveBackupClient(context: Context) {
             "https://www.googleapis.com/drive/v3/files"
         private const val DRIVE_UPLOAD_URL =
             "https://www.googleapis.com/upload/drive/v3/files"
+        private const val DRIVE_ABOUT_URL =
+            "https://www.googleapis.com/drive/v3/about"
     }
 
     fun authorize(
@@ -92,6 +94,34 @@ internal class GoogleDriveBackupClient(context: Context) {
             onFailure = { error -> onError(authorizationError(error)) }
         )
     }
+
+    /**
+     * Blocking; call from a background thread. Returns the connected
+     * account email for display only, using the same drive.appdata token:
+     * no email/profile scope is requested and no other Drive file is read.
+     * Any failure returns null so a successful backup/restore never fails
+     * merely because Google did not return the address.
+     */
+    fun connectedAccountEmail(accessToken: String): String? = runCatching {
+        val request = Request.Builder()
+            .url("$DRIVE_ABOUT_URL?fields=user(emailAddress)")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@runCatching null
+            val email = JSONObject(response.body?.string().orEmpty())
+                .optJSONObject("user")
+                ?.optString("emailAddress")
+                ?.trim()
+                .orEmpty()
+            email.takeIf {
+                it.length in 3..254 && it.count { c -> c == '@' } == 1 &&
+                    it.none { c -> c.isWhitespace() } &&
+                    it.substringAfter('@').contains('.')
+            }
+        }
+    }.getOrNull()
 
     /** Blocking; call from a background thread. Returns Drive modified time. */
     fun upload(accessToken: String, backupJson: String): String {
