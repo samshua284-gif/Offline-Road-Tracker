@@ -1,4 +1,4 @@
-"""1.89.0: hide/edit line labels (waterway/road/railway) chosen segment or all matching."""
+"""1.90.0: hide/edit line labels (waterway/road/railway) chosen segment or all matching."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -43,8 +43,8 @@ class LineLabelHideEditTest(unittest.TestCase):
     def test_restored_first_frame_style_transformed(self):
         self.assertIn("applyLineLabelOverrides(it, nameOverrides)", MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 90", GRADLE)
-        self.assertIn('versionName = "1.89.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.89.0")', MAIN)
+        self.assertIn("versionCode = 91", GRADLE)
+        self.assertIn('versionName = "1.90.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.90.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

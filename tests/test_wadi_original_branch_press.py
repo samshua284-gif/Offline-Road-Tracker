@@ -1,4 +1,4 @@
-"""1.89.0: pressing a wadi segment/end shows its original branch.
+"""1.90.0: pressing a wadi segment/end shows its original branch.
 
 Hilal: a wadi is a large course; pressing one of its ends shows its
 original branch in the name. قنات stays deleted map-wide and the
@@ -53,9 +53,9 @@ class WadiOriginalBranchPressTest(unittest.TestCase):
         self.assertIn('"وادي $name"', DB)
 
     def test_version(self):
-        self.assertIn("versionCode = 90", GRADLE)
-        self.assertIn('versionName = "1.89.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.89.0")', MAIN)
+        self.assertIn("versionCode = 91", GRADLE)
+        self.assertIn('versionName = "1.90.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.90.0")', MAIN)
 
 
 if __name__ == "__main__":

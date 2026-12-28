@@ -23,7 +23,7 @@ class OmanPlacesDatasetTests(unittest.TestCase):
         ])
         self.assertEqual(len(rows), 3)
         by_name = {row[1]: row for row in rows}
-        self.assertEqual((float(by_name["Wadi Example"][2]), float(by_name["Wadi Example"][3])), (21.0, 56.0))
+        self.assertEqual((float(by_name["وادي Example"][2]), float(by_name["وادي Example"][3])), (21.0, 56.0))
         self.assertEqual((float(by_name["Ain Example"][2]), float(by_name["Ain Example"][3])), (21.0, 56.0))
         self.assertEqual((float(by_name["Khawr Example"][2]), float(by_name["Khawr Example"][3])), (21.0, 56.0))
 
@@ -35,9 +35,9 @@ class OmanPlacesDatasetTests(unittest.TestCase):
             feature("way/out", "Outside Wadi", LineString([(57, 20), (58, 20)])),
         ], boundary=boundary)
         by_name = {row[1]: row for row in rows}
-        self.assertEqual(set(by_name), {"Inside Wadi", "Crossing Wadi"})
-        self.assertGreaterEqual(float(by_name["Crossing Wadi"][3]), 55.0)
-        self.assertLessEqual(float(by_name["Crossing Wadi"][3]), 56.0)
+        self.assertEqual(set(by_name), {"وادي Inside Wadi", "وادي Crossing Wadi"})
+        self.assertGreaterEqual(float(by_name["وادي Crossing Wadi"][3]), 55.0)
+        self.assertLessEqual(float(by_name["وادي Crossing Wadi"][3]), 56.0)
 
     def test_uses_stable_source_identity_not_name_for_deduplication(self):
         records = [
@@ -57,7 +57,7 @@ class OmanPlacesDatasetTests(unittest.TestCase):
         self.assertEqual(rows[0][6], "وادي المثال")
         self.assertEqual(rows[0][7], SOURCE_ID)
         aliases = json.loads(rows[0][11])
-        self.assertEqual({item["name"] for item in aliases}, {"Wadi Al Mithal"})
+        self.assertEqual({item["name"] for item in aliases}, {"وادي Al Mithal"})
         self.assertTrue(all(item["source"] == SOURCE_ID and item["sourceId"] == "way/22" for item in aliases))
 
     def test_ignores_unnamed_features_and_rejects_missing_identity_or_geometry(self):
