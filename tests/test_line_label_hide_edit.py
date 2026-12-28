@@ -7,7 +7,7 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class LineLabelHideEditTest(unittest.TestCase):
     def test_style_filter_applies_to_vector_line_labels(self):
-        self.assertIn("applyLineLabelOverrides(style, overridesSnapshot)", MAIN)
+        self.assertIn("applyLiveNames(style)", MAIN)
         self.assertIn('setOf("waterways", "roads", "railways")', MAIN)
         self.assertIn('JSONArray().put("not").put(matchOf(it))', MAIN)
         # edited line name replaces text-field, original expression kept as fallback
@@ -41,10 +41,10 @@ class LineLabelHideEditTest(unittest.TestCase):
         self.assertIn("كل المقاطع", MAIN)
         self.assertIn("مقطع واحد", MAIN)
     def test_restored_first_frame_style_transformed(self):
-        self.assertIn("applyLineLabelOverrides(it, nameOverrides)", MAIN)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 190", (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text())
     def test_version(self):
-        self.assertIn("versionCode = 101", GRADLE)
-        self.assertIn('versionName = "1.100.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.100.0")', MAIN)
+        self.assertIn("versionCode = 102", GRADLE)
+        self.assertIn('versionName = "1.101.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.101.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

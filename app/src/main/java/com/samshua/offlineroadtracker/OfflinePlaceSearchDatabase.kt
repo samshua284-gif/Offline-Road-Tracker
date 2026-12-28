@@ -924,7 +924,9 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             features.put(
                 JSONObject().put("type", "Feature")
                     .put("properties", JSONObject()
-                        .put("name", row.name).put("category", row.category)
+                        .put("name", row.name).put("nameKey", nameKey(row.name))
+                        .put("lat", row.lat).put("lon", row.lon)
+                        .put("category", row.category)
                         .put("minZoom", minZoom).put("priority", priority)
                         .put("textSize", textSize).put("color", color).put("anchor", anchor))
                     .put("geometry", JSONObject().put("type", "Point")

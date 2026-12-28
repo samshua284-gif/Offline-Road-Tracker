@@ -22,8 +22,8 @@ class UserPlaceNameManagerTest(unittest.TestCase):
         self.assertIn('"user:place" -> -1', DB)
         self.assertIn("o.hidden -> null", DB)
         self.assertIn("source rows stay intact", DB)
-        self.assertIn("userNames = savedPlaces.map", MAIN)
-        self.assertIn("overrides = nameOverrides", MAIN)
+        self.assertIn("user-names-live", MAIN)
+        self.assertIn("applyLiveNames(it)", MAIN)
         self.assertIn('.put("text-allow-overlap", false)', MAIN)
     def test_search_includes_user_and_applies_overrides(self):
         self.assertIn("userMatches", MAIN); self.assertIn("overrideMatches", MAIN)
@@ -35,8 +35,8 @@ class UserPlaceNameManagerTest(unittest.TestCase):
                      "savedPlacePendingDelete = userPlace"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 101", GRADLE)
-        self.assertIn('versionName = "1.100.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.100.0")', MAIN)
+        self.assertIn("versionCode = 102", GRADLE)
+        self.assertIn('versionName = "1.101.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.101.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

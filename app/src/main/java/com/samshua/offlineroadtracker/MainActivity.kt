@@ -110,6 +110,9 @@ import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
 import org.maplibre.android.style.layers.PropertyFactory.textAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.textIgnorePlacement
+import org.maplibre.android.style.layers.PropertyFactory.textField
+import org.maplibre.android.style.layers.PropertyFactory.textSize
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
 import java.util.Locale
@@ -1792,6 +1795,205 @@ private fun RoadTrackerApp(
         showDeleteRouteDialog = false
         locationMessage = "تم حذف المسار من الخريطة"
     }
+    // Written, edited and hidden names update in place on the live
+    // style: a small overlay source for written/edited names plus
+    // dynamic filters for hidden originals and line labels. Adding
+    // or deleting a name used to rebuild the whole label file and
+    // reload the style, so the name appeared and vanished late
+    // (field report); now it is immediate, with no style rebuild.
+    var liveNamesStyle by remember { mutableStateOf<Style?>(null) }
+    val liveNamesOriginals = remember {
+        mutableMapOf<String, Pair<Expression?, Expression?>>()
+    }
+    fun liveNameKey(raw: String): String {
+        var key = raw.lowercase(java.util.Locale.ROOT)
+            .replace(Regex("[\\u064B-\\u0652\\u0670\\u0640]"), "")
+            .replace('\u0623', '\u0627').replace('\u0625', '\u0627')
+            .replace('\u0622', '\u0627').replace('\u0649', '\u064A')
+            .replace('\u0629', '\u0647')
+            .replace(Regex("[\\p{Punct}]+"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        for (prefix in listOf("wadi ", "wady ", "jabal ", "jebel ",
+                "mount ", "\u0648\u0627\u062f\u064a ",
+                "\u0642\u0646\u0627\u062a ",
+                "\u0642\u0646\u0627\u0647 ", "qanat ",
+                "\u0634\u0639\u0628 ", "\u062c\u0628\u0644 ",
+                "\u0648\u0644\u0627\u064a\u0647 ",
+                "\u0645\u062d\u0627\u0641\u0638\u0647 ",
+                "\u0645\u062f\u064a\u0646\u0647 ",
+                "\u0627\u0644")) {
+            if (key.startsWith(prefix)) {
+                key = key.removePrefix(prefix).trim(); break
+            }
+        }
+        return key
+    }
+    fun applyLiveNames(style: Style) {
+        if (liveNamesStyle !== style) {
+            liveNamesStyle = style
+            liveNamesOriginals.clear()
+            style.getLayers().filterIsInstance<SymbolLayer>().forEach { layer ->
+                if (layer.id.startsWith("offline-place-labels-") ||
+                    layer.sourceLayer in setOf("waterways", "roads", "railways")
+                ) {
+                    liveNamesOriginals[layer.id] =
+                        layer.filter to layer.textField?.value
+                }
+            }
+        }
+        // Overlay: every written name and every edited place name,
+        // drawn at once above the baked originals.
+        val features = mutableListOf<org.maplibre.geojson.Feature>()
+        savedPlaces.filter { it.name.isNotBlank() }.forEach { place ->
+            features.add(org.maplibre.geojson.Feature.fromGeometry(
+                org.maplibre.geojson.Point.fromLngLat(
+                    place.longitude, place.latitude)).apply {
+                addStringProperty("name", place.name.trim())
+                addStringProperty("color", "#6A1B9A")
+            })
+        }
+        nameOverrides.filter {
+            !it.hidden && it.customName.isNotBlank() && it.sourceLayer.isBlank()
+        }.forEach { o ->
+            features.add(org.maplibre.geojson.Feature.fromGeometry(
+                org.maplibre.geojson.Point.fromLngLat(
+                    o.longitude, o.latitude)).apply {
+                addStringProperty("name", o.customName)
+                addStringProperty("color", "#1F2A33")
+            })
+        }
+        val collection =
+            org.maplibre.geojson.FeatureCollection.fromFeatures(features)
+        val existingOverlay = style.getSourceAs<GeoJsonSource>("user-names-live")
+        if (existingOverlay != null) {
+            existingOverlay.setGeoJson(collection)
+        } else {
+            style.addSource(GeoJsonSource("user-names-live", collection))
+            val overlay = SymbolLayer("user-names-live-labels", "user-names-live")
+                .withProperties(
+                    textField(Expression.get("name")),
+                    textSize(13f),
+                    textColor(Expression.get("color")),
+                    textHaloColor("#FFFFFF"),
+                    textHaloWidth(2f),
+                    textAllowOverlap(true),
+                    textIgnorePlacement(true)
+                )
+            overlay.minZoom = 8f
+            if (style.getLayer("current-location-glow") != null) {
+                style.addLayerBelow(overlay, "current-location-glow")
+            } else {
+                style.addLayer(overlay)
+            }
+        }
+        // Hidden or edited originals leave the baked place labels
+        // at once; restoring removes the filter and the original
+        // is back in the same frame.
+        val suppressed = nameOverrides.filter {
+            it.hidden || it.customName.isNotBlank()
+        }
+        style.getLayers().filterIsInstance<SymbolLayer>()
+            .filter { it.id.startsWith("offline-place-labels-") }
+            .forEach { layer ->
+                val original = liveNamesOriginals[layer.id]?.first
+                if (suppressed.isEmpty()) {
+                    layer.setFilter(original)
+                } else {
+                    val matches = suppressed.map { o ->
+                        val nameMatch = Expression.eq(
+                            Expression.get("nameKey"),
+                            Expression.literal(liveNameKey(o.originalName)))
+                        if (o.scope == "all-name") nameMatch
+                        else Expression.all(
+                            nameMatch,
+                            Expression.gte(Expression.get("lat"),
+                                Expression.literal(o.latitude - 0.30)),
+                            Expression.lte(Expression.get("lat"),
+                                Expression.literal(o.latitude + 0.30)),
+                            Expression.gte(Expression.get("lon"),
+                                Expression.literal(o.longitude - 0.30)),
+                            Expression.lte(Expression.get("lon"),
+                                Expression.literal(o.longitude + 0.30)))
+                    }.toTypedArray()
+                    val notSuppressed =
+                        Expression.not(Expression.any(*matches))
+                    layer.setFilter(
+                        if (original == null) notSuppressed
+                        else Expression.all(original, notSuppressed))
+                }
+            }
+        // Line labels (waterway/road/railway names in the packs)
+        // hide and rename in place too, restoring the captured
+        // original filter and text field when no override applies.
+        fun effectiveLine(o: UserNameOverride): Triple<String, String, String>? {
+            if (o.sourceLayer in setOf("waterways", "roads", "railways")) {
+                return Triple(o.sourceLayer, o.scope.ifBlank { "feature" },
+                    o.featureId)
+            }
+            val legacy = listOf(
+                "hot-osm-oman-waterways|" to "waterways",
+                "hot-osm-oman-roads|" to "roads",
+                "hot-osm-oman-railways|" to "railways"
+            ).firstOrNull { o.key.startsWith(it.first) } ?: return null
+            return Triple(legacy.second, "feature",
+                o.key.removePrefix(legacy.first))
+        }
+        fun lineMatch(o: UserNameOverride, e: Triple<String, String, String>): Expression =
+            if (e.second == "all-name") {
+                Expression.any(*listOf("name_ar", "name", "name_en").map { field ->
+                    Expression.eq(
+                        Expression.coalesce(
+                            Expression.get(field), Expression.literal("")),
+                        Expression.literal(o.originalName))
+                }.toTypedArray())
+            } else {
+                val byText = Expression.eq(
+                    Expression.coalesce(
+                        Expression.get("id"), Expression.literal("")),
+                    Expression.literal(e.third))
+                val numeric = e.third.toDoubleOrNull()
+                if (numeric == null) byText
+                else Expression.any(byText, Expression.eq(
+                    Expression.coalesce(
+                        Expression.get("id"), Expression.literal(-1.0)),
+                    Expression.literal(numeric)))
+            }
+        style.getLayers().filterIsInstance<SymbolLayer>()
+            .filter { it.sourceLayer in setOf("waterways", "roads", "railways") }
+            .forEach { layer ->
+                val applicable = nameOverrides.mapNotNull { o ->
+                    val e = effectiveLine(o) ?: return@mapNotNull null
+                    if (e.first != layer.sourceLayer) null else o to e
+                }
+                val originals = liveNamesOriginals[layer.id]
+                val hidden = applicable.filter { it.first.hidden }
+                layer.setFilter(
+                    if (hidden.isEmpty()) originals?.first
+                    else {
+                        val notHidden = Expression.all(
+                            *hidden.map {
+                                Expression.not(lineMatch(it.first, it.second))
+                            }.toTypedArray())
+                        if (originals?.first == null) notHidden
+                        else Expression.all(originals.first, notHidden)
+                    })
+                val edited = applicable.filter {
+                    !it.first.hidden && it.first.customName.isNotBlank()
+                }
+                val originalField = originals?.second
+                if (originalField != null) {
+                    layer.setProperties(textField(
+                        if (edited.isEmpty()) originalField
+                        else Expression.switchCase(
+                            *edited.flatMap {
+                                listOf(lineMatch(it.first, it.second),
+                                    Expression.literal(it.first.customName))
+                            }.toTypedArray(),
+                            originalField)))
+                }
+            }
+    }
+
     // Slightly smaller luminous blue dot with a subtle glow and a small
     // white ring, like Guardian. Added as the topmost style layers so it
     // draws above road, satellite, hybrid, terrain, clear-area imagery,
@@ -1874,7 +2076,9 @@ private fun RoadTrackerApp(
         // also redraws the direction line, so it survives switching
         // all four layers and stays above them.
         addGoToDirectionLine(style)
+        applyLiveNames(style)
     }
+
 
     fun displayedRoutePoints(): List<LatLng> {
         val head = currentLocationPoint
@@ -1946,7 +2150,7 @@ private fun RoadTrackerApp(
         return selectedPackageId + "|" + areasSignature + "|" + tick + "|" +
             installedMapPackages.joinToString(",") {
                 it.packageId + "@" + it.version
-            } + "|" + placeImportStatus.hashCode() + "|" + userNamesSignature()
+            } + "|" + placeImportStatus.hashCode()
     }
     // Place labels are computed once and shared by all four layer
     // styles as a local file. Inlining the whole label GeoJSON
@@ -1955,14 +2159,16 @@ private fun RoadTrackerApp(
     // the file path, and the database scan/dedupe runs once.
     val placeLabelsFileCache = remember { arrayOfNulls<String>(2) }
     fun placeLabelsFileUrl(): String? {
-        val key = placeImportStatus.hashCode().toString() + "|" + userNamesSignature() + "|" +
+        val key = placeImportStatus.hashCode().toString() + "|" +
             installedMapPackages.joinToString(",") {
                 it.packageId + "@" + it.version
             }
         if (placeLabelsFileCache[0] == key) return placeLabelsFileCache[1]
-        val featuresJson = offlinePlaceDatabase.mapLabelFeaturesJson(
-            userNames = savedPlaces.map { UserMapName(it.name, it.latitude, it.longitude) },
-            overrides = nameOverrides)
+        // Originals only, computed once: written/edited/hidden
+        // names live in a live overlay updated in place, so adding
+        // or deleting a name never rebuilds this file or the style
+        // (field report: written name and deletion delayed).
+        val featuresJson = offlinePlaceDatabase.mapLabelFeaturesJson()
         if (!featuresJson.contains("\"features\":[{")) {
             placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = null
             return null
@@ -2012,10 +2218,8 @@ private fun RoadTrackerApp(
                     // Draw place, mountain, valley/shaab, relief and wadi
                     // names from the local index above every offline layer,
                     // satellite and terrain included, local glyphs only.
-                    val overridesSnapshot = nameOverrides
                     runCatching {
                         val style = JSONObject(baseStyle)
-                        applyLineLabelOverrides(style, overridesSnapshot)
                         if (!style.has("glyphs")) {
                             offlineMapPackageManager.localGlyphsDirectory()?.let { glyphsDir ->
                                 style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
@@ -2119,7 +2323,7 @@ private fun RoadTrackerApp(
                 }
             }
     }
-    LaunchedEffect(installedMapPackages, clearAreasSignature, clearAreaStyleTick, userNamesTick) {
+    LaunchedEffect(installedMapPackages, clearAreasSignature, clearAreaStyleTick) {
         // The layer Hilal closed on is restored from its saved
         // style on the first frame and rebuilt by the effect below;
         // prebuilding the other layers must not compete with it at
@@ -2138,7 +2342,7 @@ private fun RoadTrackerApp(
         }
     }
 
-    LaunchedEffect(mapInstance, mapAppearance, activeOfflineMapPackageId, clearAreasSignature, clearAreaStyleTick, userNamesTick) {
+    LaunchedEffect(mapInstance, mapAppearance, activeOfflineMapPackageId, clearAreasSignature, clearAreaStyleTick) {
         val map = mapInstance ?: return@LaunchedEffect
         val selectedPackageId = activeOfflineMapPackageId
         if (selectedPackageId != null) {
@@ -2284,13 +2488,7 @@ private fun RoadTrackerApp(
                 map.setMaxZoomPreference(
                     if (restoredLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
                 )
-                val restoredStyleJson = readLastLayerStyle(restoredPackageId)?.let { saved ->
-                    runCatching {
-                        JSONObject(saved).also {
-                            applyLineLabelOverrides(it, nameOverrides)
-                        }.toString()
-                    }.getOrDefault(saved)
-                }
+                val restoredStyleJson = readLastLayerStyle(restoredPackageId)
                 val emptyStyle = """{"version":8,"sources":{},"layers":[{"id":"offline-empty-background","type":"background","paint":{"background-color":"#E9E6DF"}}]}"""
                 map.setStyle(
                     Style.Builder().fromJson(restoredStyleJson ?: emptyStyle)
@@ -2778,6 +2976,7 @@ private fun RoadTrackerApp(
         }
         savedPlacesPreferences.edit().putString("items", array.toString()).apply()
         savedPlaces = items
+        mapInstance?.style?.let { applyLiveNames(it) }
         userNamesTick++
     }
     fun persistNameOverrides(items: List<UserNameOverride>) {
@@ -2797,6 +2996,7 @@ private fun RoadTrackerApp(
         }
         savedPlacesPreferences.edit().putString("overrides", array.toString()).apply()
         nameOverrides = items
+        mapInstance?.style?.let { applyLiveNames(it) }
         userNamesTick++
     }
     fun overrideKeyFor(place: OfflinePlaceResult): String =
@@ -6043,7 +6243,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.100.0")
+                        Text("الإصدار 1.101.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
