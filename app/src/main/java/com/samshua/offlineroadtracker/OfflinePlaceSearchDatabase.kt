@@ -206,6 +206,155 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         }
     }
 
+
+    private data class SupplementalPlace(
+        val name: String, val nameArabic: String,
+        val latitude: Double, val longitude: Double,
+        val category: String, val source: String, val sourceId: String,
+        val variants: List<String>
+    )
+
+    /**
+     * Verified places the bundled OSM index misses, added without
+     * re-downloading any map pack: At-Tahayim in the Sharqiyah
+     * Sands (Hilal's field report; village and its school are
+     * documented by the governorate and the Ministry of
+     * Education, representative point at the village school),
+     * the census localities of Ja'alan Bani Bu Hassan audited
+     * against the census list, and the small named sites in and
+     * around At-Tahayim. Coordinates and spellings are source
+     * values (GeoNames CC-BY where noted); nothing is invented.
+     * Idempotent: a place already present under any spelling
+     * near the same spot is left alone, so no duplicate label
+     * or search row ever appears. Returns how many were added.
+     */
+    fun ensureSupplementalPlaces(): Int {
+        val places = listOf(
+        SupplementalPlace("At Tahayim", "الطحايم", 21.610626, 58.873399, "place:village", "oman-verified-supplement", "at-tahayim", listOf("الطحايم", "الطحائم", "Tahayem", "Al Tahayem", "Al Tahayam", "At-Tahayim")),
+        // Census localities of Ja'alan Bani Bu Hassan missing from
+        // the OSM index (audited against the census locality list;
+        // coordinates and spellings from GeoNames, CC-BY).
+        SupplementalPlace("Al Ghamlul", "الغملول", 22.10669, 59.3551, "place:village", "geonames-oman", "11982227", listOf("Al Ghamlul", "الغملول", "Al Ghamlūl", "alghmlwl")),
+        SupplementalPlace("Al Ghaynah", "الغينة", 21.53813, 59.24014, "place:village", "geonames-oman", "11970746", listOf("Al Ghaynah", "الغينة", "Al Ghinah", "Al Ghīnah", "alghynt")),
+        SupplementalPlace("Al Khuwayrah", "الخويرة", 22.08669, 59.20327, "place:village", "geonames-oman", "11982209", listOf("Al Khuwayrah", "الخويرة", "alkhwyrt")),
+        SupplementalPlace("Al Mintajjah", "المنتجه", 22.16961, 59.29396, "place:village", "geonames-oman", "11982230", listOf("Al Mintajjah", "المنتجه", "Al Mantajah", "Al Muntijah", "almntjt", "المنتجة")),
+        SupplementalPlace("Al Uqdah", "العقدة", 22.13694, 59.27407, "place:village", "geonames-oman", "11982229", listOf("Al Uqdah", "العقدة", "Al `Uqdah", "Al ‘Uqdah")),
+        SupplementalPlace("Al Uwad", "العواد", 22.09355, 59.31139, "place:village", "geonames-oman", "11982226", listOf("Al Uwad", "العواد", "Al `Uwad", "Al ‘Uwād")),
+        SupplementalPlace("As Sabit", "السبيط", 21.51226, 59.18476, "place:village", "geonames-oman", "11969209", listOf("As Sabit", "السبيط", "As Subayt", "As Subayţ", "alsbyt")),
+        SupplementalPlace("As Suraymah", "الصريمة", 22.08295, 59.20642, "place:village", "geonames-oman", "11982210", listOf("As Suraymah", "الصريمة", "Aş Şuraymah", "alsrymt")),
+        SupplementalPlace("At Tawi", "الطوي", 22.33647, 59.59919, "place:village", "geonames-oman", "11982039", listOf("At Tawi", "الطوي", "Aţ Ţawī", "altwy")),
+        SupplementalPlace("Ayn al Masharfah", "عين المشارفة", 22.35588, 59.55191, "place:village", "geonames-oman", "11982038", listOf("Ayn al Masharfah", "عين المشارفة", "`Ayn al Masharfah", "`Ayn al Masharifah", "‘Ayn al Mashārfah", "‘Ayn al Mashārifah")),
+        SupplementalPlace("Hamdah", "حمدة", 22.15328, 59.15762, "place:village", "geonames-oman", "11982224", listOf("Hamdah", "حمدة", "hmdt", "Ḩamdah")),
+        SupplementalPlace("Marafis", "مرافس", 22.31183, 59.52712, "place:village", "geonames-oman", "11982041", listOf("Marafis", "مرافس", "Marāfis", "Murafis", "Murāfis", "mrafs")),
+        SupplementalPlace("Musalla al Mashayikh", "مصلى المشايخ", 22.08269, 59.34169, "place:village", "geonames-oman", "11982233", listOf("Musalla al Mashayikh", "مصلى المشايخ", "Muşallá al Mashāyikh", "msly almshaykh")),
+        SupplementalPlace("Qilayah", "قليعة", 22.12493, 59.47065, "place:village", "geonames-oman", "11982194", listOf("Qilayah", "قليعة", "Qilay`ah", "Qilay‘ah")),
+        SupplementalPlace("Tawi Amur Muhammad", "طوي عامر محمد", 22.11316, 59.3152, "place:village", "geonames-oman", "11982232", listOf("Tawi Amur Muhammad", "طوي عامر محمد", "Tawi `Amir Muhammad", "Tawi `Amur Muhammad", "Ţawī ‘Āmir Muḩammad", "Ţawī ‘Āmur Muḩammad")),
+        SupplementalPlace("Tawi Khamis", "طوي خميس", 22.10256, 59.19161, "place:village", "geonames-oman", "11982207", listOf("Tawi Khamis", "طوي خميس", "twy khmys", "Ţawi Khamīs", "Ţawī Khamīs")),
+        SupplementalPlace("Tawi Salim", "طوي سالم", 22.12012, 59.1907, "place:village", "geonames-oman", "11982219", listOf("Tawi Salim", "طوي سالم", "twy salm", "Ţawī Sālim")),
+        // Small named sites in and around At-Tahayim (GeoNames,
+        // CC-BY), drawn only at deep zoom so they never crowd
+        // the zoomed-out map.
+        SupplementalPlace("Ghuwayfāt al Ḩabb", "غويفات الحب", 21.6058, 58.65641, "place:isolated_dwelling", "geonames-oman", "288223", listOf("Ghuaifat al Habb", "Ghuwayfat al Hab", "Ghuwayfat al Habb", "Ghuwayfat al Ḩabb", "Ghuwayfāt al Ḩab", "Ghuwayfāt al Ḩabb", "ghwyfat alhb", "غويفات الحب")),
+        SupplementalPlace("Umm Yumūm", "أم يموم", 21.35484, 58.84662, "place:isolated_dwelling", "geonames-oman", "11969187", listOf("Um Yimum", "Um Yimūm", "Umm Yumum", "Umm Yumūm", "am ymwm", "أم يموم")),
+        SupplementalPlace("Murayr", "مرير", 21.45519, 58.67077, "place:isolated_dwelling", "geonames-oman", "11960614", listOf("Mirayr", "Murayr", "mryr", "مرير")),
+        SupplementalPlace("Umm Qashrab", "أم قشرب", 21.66299, 58.63494, "place:isolated_dwelling", "geonames-oman", "11970734", listOf("Um Qashrab", "Umm Qashrab", "am qshrb", "أم قشرب")),
+        SupplementalPlace("Qaḩad al Ḩayy", "قحد الحي", 21.70819, 58.96939, "place:isolated_dwelling", "geonames-oman", "11982272", listOf("Qahad al Hay", "Qahad al Hayy", "Qaḩad al Ḩay", "Qaḩad al Ḩayy", "qhd alhy", "قحد الحي")),
+        SupplementalPlace("Al Gharīfah", "الغريفة", 21.69973, 58.91262, "place:isolated_dwelling", "geonames-oman", "11982273", listOf("Al Gharifah", "Al Gharīfah", "alghryft", "الغريفة")),
+        SupplementalPlace("Sayḩ an Nimr", "سيح النمر", 21.52657, 58.82355, "place:isolated_dwelling", "geonames-oman", "11970738", listOf("Sayh an Nimar", "Sayh an Nimr", "Sayḩ an Nimar", "Sayḩ an Nimr", "syh alnmr", "سيح النمر")),
+        SupplementalPlace("Ţawī Makmash", "طوي مكمش", 21.57517, 58.66665, "place:isolated_dwelling", "geonames-oman", "11970757", listOf("Tawi Makmash", "twy mkmsh", "Ţawī Makmash", "طوي مكمش")),
+        SupplementalPlace("Ţawī ‘Āmir", "طوي عامر", 21.88003, 58.88138, "place:isolated_dwelling", "geonames-oman", "11832029", listOf("Tawi `Amir", "Tawi `Amur", "Ţawī ‘Āmir", "طوي عامر", "Ṭawī ‘Āmur")),
+        SupplementalPlace("Ţawī Dahmash", "طوي دهمش", 21.89649, 58.7571, "place:isolated_dwelling", "geonames-oman", "11832028", listOf("Tawi Dahmash", "twy dhmsh", "Ţawī Dahmash", "طوي دهمش", "Ṭawī Dahmash")),
+        SupplementalPlace("Ḩibāl Umm Ḩalq", "حبال أم حلق", 21.81312, 58.79449, "place:isolated_dwelling", "geonames-oman", "11832030", listOf("Hibal Um Halq", "Hibal Umm Halq", "hbal am hlq", "حبال أم حلق", "Ḥibāl Um Ḥalq", "Ḩibāl Umm Ḩalq")),
+        SupplementalPlace("Rakbat al Arānib", "ركبة الأرانب", 21.79354, 58.82364, "place:isolated_dwelling", "geonames-oman", "11832031", listOf("Rakbat al Aranib", "Rakbat al Arānib", "rkbt alaranb", "ركبة الأرانب")),
+        SupplementalPlace("Jibhāt Umm Yimūm", "جبهات أم يموم", 21.776, 58.96189, "place:isolated_dwelling", "geonames-oman", "11832032", listOf("Jibhat Um Yimum", "Jibhat Umm Yimum", "Jibhāt Um Yimūm", "Jibhāt Umm Yimūm", "jbhat am ymwm", "جبهات أم يموم")),
+        SupplementalPlace("Ḩabl al Markhāt", "حبل المرخات", 21.81062, 58.921, "place:isolated_dwelling", "geonames-oman", "11832033", listOf("Habl al Markhat", "hbl almrkhat", "حبل المرخات", "Ḥabl al Markhāt", "Ḩabl al Markhāt")),
+        SupplementalPlace("Arāţī Qaḩad al Ḩayy", "أراطي قحد الحي", 21.84296, 58.98177, "place:isolated_dwelling", "geonames-oman", "11832034", listOf("Arati Qahad al Hay", "Arati Qahad al Hayy", "Arāţī Qaḩad al Ḩayy", "Arāṭī Qaḥad al Ḥay", "araty qhd alhy", "أراطي قحد الحي")),
+        SupplementalPlace("Budayrat al Markhāt", "بديرة المرخات", 21.85042, 58.93437, "place:isolated_dwelling", "geonames-oman", "11832035", listOf("Bidayrat al Markhat", "Bidayrat al Markhāt", "Budayrat al Markhat", "Budayrat al Markhāt", "bdyrt almrkhat", "بديرة المرخات")),
+        SupplementalPlace("Shāghī al Ghadīr", "شاغي الغدير", 21.8492, 58.90129, "place:isolated_dwelling", "geonames-oman", "11832036", listOf("Shaghi al Ghadir", "Shāghī al Ghadīr", "shaghy alghdyr", "شاغي الغدير")),
+        SupplementalPlace("‘Urf al Arţá", "عرف الأرطى", 21.882, 58.9216, "place:isolated_dwelling", "geonames-oman", "11832040", listOf("`Urf al Arta", "عرف الأرطى", "‘Urf al Arţá", "‘Urf al Arṭá")),
+        SupplementalPlace("Masāyifat al ‘Alam", "مسايفة العلم", 21.88727, 58.99181, "place:isolated_dwelling", "geonames-oman", "11832038", listOf("Masayfat al `Alam", "Masayifat al `Alam", "Masāyfat al ‘Alam", "Masāyifat al ‘Alam", "مسايفة العلم")),
+        SupplementalPlace("Al Lasik", "اللسك", 21.40602, 58.90105, "place:isolated_dwelling", "geonames-oman", "11969188", listOf("Al Lasak", "Al Lasik", "allsk", "اللسك")),
+        SupplementalPlace("Al Khaysah", "", 21.58333, 58.61667, "place:isolated_dwelling", "geonames-oman", "289187", listOf("Al Khaisa", "Al Khaysah")),
+        SupplementalPlace("Ghadīr Mu‘arras", "", 21.63552, 58.65854, "place:isolated_dwelling", "geonames-oman", "287181", listOf("Ghadir Mu`arras", "Ghadīr Mu‘arras")),
+        )
+        val db = writableDatabase
+        var added = 0
+        db.beginTransaction()
+        try {
+            for (place in places) {
+                val already = db.rawQuery(
+                    "SELECT id FROM places WHERE name_source = ? AND source_id = ? LIMIT 1",
+                    arrayOf(place.source, place.sourceId)
+                ).use { it.moveToFirst() }
+                if (already) continue
+                // Dedupe against every existing spelling near the spot.
+                val names = (listOf(place.name, place.nameArabic) + place.variants)
+                    .map { normalize(it) }.filter { it.isNotBlank() }.distinct()
+                val duplicate = db.rawQuery(
+                    "SELECT normalized_name FROM places WHERE latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?",
+                    arrayOf(
+                        (place.latitude - 0.05).toString(), (place.latitude + 0.05).toString(),
+                        (place.longitude - 0.05).toString(), (place.longitude + 0.05).toString()
+                    )
+                ).use { cursor ->
+                    var found = false
+                    while (!found && cursor.moveToNext()) {
+                        val existing = cursor.getString(0) ?: ""
+                        found = names.any { name ->
+                            existing == name || existing.startsWith("$name ") ||
+                                existing.contains(" $name ") || existing.endsWith(" $name")
+                        }
+                    }
+                    found
+                }
+                if (duplicate) continue
+                val alternateNames = place.variants.distinct().joinToString("|")
+                val normalized = normalize(
+                    "${place.name} ${place.nameArabic} ${alternateNames.replace('|', ' ')}"
+                )
+                val values = ContentValues().apply {
+                    put("name", place.name)
+                    put("name_ar", place.nameArabic)
+                    put("normalized_name", normalized)
+                    put("latitude", place.latitude)
+                    put("longitude", place.longitude)
+                    put("category", place.category)
+                    put("country_code", "OM")
+                    put("name_source", place.source)
+                    put("source_id", place.sourceId)
+                    put("alternate_names", alternateNames)
+                    put("name_language", "en")
+                }
+                val id = db.insertOrThrow("places", null, values)
+                insertAlternateNameRecords(
+                    db, id,
+                    place.variants.distinct().map { variant ->
+                        OfflineAlternateName(
+                            variant,
+                            if (variant.any { it in '\u0600'..'\u06FF' }) "ar" else "en",
+                            "local", place.source, place.sourceId
+                        )
+                    }
+                )
+                val fts = ContentValues().apply {
+                    put("docid", id)
+                    put("name", place.name)
+                    put("name_ar", place.nameArabic)
+                    put("normalized_name", normalized)
+                    put("category", place.category)
+                    put("country_code", "OM")
+                    put("alternate_names", alternateNames)
+                }
+                db.insertOrThrow("places_fts", null, fts)
+                added++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return added
+    }
+
     fun placeCount(): Int = readableDatabase.rawQuery(
         "SELECT COUNT(*) FROM places", null
     ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }

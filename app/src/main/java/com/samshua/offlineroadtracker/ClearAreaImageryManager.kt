@@ -411,7 +411,12 @@ internal class ClearAreaImageryManager(context: Context) {
                     "file://" + dir.absolutePath + "/{z}/{x}/{y}.jpg"
                 )
             )
-            .put("tileSize", 256)
+            // Underlay bands (below the deepest) request one zoom
+            // shallower tiles: at deep zoom all bands stack, and
+            // decoding every band at full size delayed layer
+            // switching a little on Hilal's phone. The deepest
+            // band keeps full 256 detail and clarity.
+            .put("tileSize", if (bandZoom < area.maxZoom) 512 else 256)
             .put("minzoom", area.minZoom)
             .put("maxzoom", bandZoom)
             .put("bounds", JSONArray(b.toList()))
@@ -504,7 +509,7 @@ internal class ClearAreaImageryManager(context: Context) {
                 "paint", JSONObject()
                     .put("raster-opacity", opacity)
                     .put("raster-resampling", "linear")
-                    .put("raster-fade-duration", 300)
+                    .put("raster-fade-duration", 100)
                     .put("raster-contrast", contrast)
                     .put("raster-saturation", saturation)
                     .put("raster-brightness-min", 0.0)

@@ -829,7 +829,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                 .put("raster-resampling", "linear")
                                 // Cross-fade tile levels so parent/child
                                 // swaps never flash blocky squares.
-                                .put("raster-fade-duration", 300)
+                                .put("raster-fade-duration", 100)
                                 // Natural colour, highlights tamed: the
                                 // installed imagery itself is over-bright
                                 // (field screenshot: washed-out glaring

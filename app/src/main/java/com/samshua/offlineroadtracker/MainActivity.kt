@@ -152,7 +152,7 @@ private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNigh
     }
 }
 
-private const val PLACES_SEED_VERSION = 121
+private const val PLACES_SEED_VERSION = 122
 
 // Geographic selection-box scale: pixel size comes from the map's own
 // metres-per-pixel at the centre latitude, never from fixed screen
@@ -696,6 +696,17 @@ private fun RoadTrackerApp(
         val seedPrefs = context.getSharedPreferences("offline_places_seed", android.content.Context.MODE_PRIVATE)
         val seedNeeded = seedPrefs.getInt("seed_version", 0) != PLACES_SEED_VERSION ||
             withContext(Dispatchers.IO) { runCatching { offlinePlaceDatabase.placeCount() }.getOrDefault(0) } == 0
+        // Verified supplement (At-Tahayim, census localities and
+        // small sites around it) reaches the phone with the app
+        // update alone: no map pack is re-downloaded. Idempotent,
+        // and a fresh addition refreshes labels/search at once.
+        val supplementAdded = withContext(Dispatchers.IO) {
+            runCatching { offlinePlaceDatabase.ensureSupplementalPlaces() }
+                .getOrDefault(0)
+        }
+        if (supplementAdded > 0) {
+            placeImportStatus = "تمت إضافة $supplementAdded من الأماكن الموثقة إلى الخريطة والبحث دون إنترنت"
+        }
         if (packages.isNotEmpty() && seedNeeded) {
             placeImportRunning = true
             val imported = withContext(Dispatchers.IO) {
@@ -1316,7 +1327,9 @@ private fun RoadTrackerApp(
                                     "offline-place-labels",
                                     JSONObject().put("type", "geojson")
                                         .put("data", labelsUrl)
-                                        .put("maxzoom", 24)
+                                        .put("maxzoom", 14)
+                                        .put("buffer", 64)
+                                        .put("tolerance", 0.5)
                                 )
                                 val layers = style.getJSONArray("layers")
                                 for (bucket in listOf(4, 5, 6, 7, 8, 9, 10, 11, 12)) {
@@ -4252,7 +4265,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.76.0")
+                        Text("الإصدار 1.77.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
