@@ -12,8 +12,8 @@ android {
         applicationId = "com.samshua.offlineroadtracker"
         minSdk = 23
         targetSdk = 35
-        versionCode = 120
-        versionName = "1.119.0"
+        versionCode = 121
+        versionName = "1.120.0"
     }
 
     buildFeatures { compose = true }
@@ -37,5 +37,8 @@ dependencies {
     // Native vector map engine with support for persistent offline regions.
     implementation("org.maplibre.gl:android-sdk:13.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Optional Google Drive app-data backup only; no account is needed
+    // for the offline map or for file backup.
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

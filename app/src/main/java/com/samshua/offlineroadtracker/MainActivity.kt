@@ -2334,7 +2334,8 @@ val installed = stream.use {
             it.id.toString() + "|" + it.name + "|" + it.hidden + "|" +
                 it.latitude + "|" + it.longitude
         } + "#" + nameOverrides.joinToString(";") {
-            it.key + "|" + it.customName + "|" + it.hidden + "|" +
+            it.key + "|" + it.originalName + "|" + it.customName + "|" +
+                it.hidden + "|" + it.latitude + "|" + it.longitude + "|" +
                 it.sourceLayer + "|" + it.scope + "|" + it.featureId
         }
         if (!force && liveNamesStyle === style &&
@@ -2529,6 +2530,463 @@ val installed = stream.use {
     }
 
     LaunchedEffect(userNamesLoaded, mapInstance) {
+        if (userNamesLoaded) {
+            mapInstance?.style?.let { applyLiveNames(it, force = true) }
+        }
+    }
+
+    // Optional backup, both ways Hilal ordered: a file with no account,
+    // and Google Drive app-data for whoever chooses an account. Neither
+    // is required for the offline map. Restored written/edited/hidden
+    // names are applied to the live style at once and again on every
+    // layer style load, so all four layers carry them with no extra
+    // activation step, including after the packs are downloaded later.
+    val backupManager = remember(context) { BackupManager(context) }
+    val googleDriveBackupClient = remember(context) {
+        GoogleDriveBackupClient(context)
+    }
+    var backupBusy by remember { mutableStateOf(false) }
+    var backupStatus by remember { mutableStateOf("") }
+    var pendingBackupImport by remember { mutableStateOf<ParsedBackup?>(null) }
+    var pendingBackupSource by remember { mutableStateOf("") }
+    var backupReplaceConfirm by remember { mutableStateOf(false) }
+    var pendingDriveAction by remember { mutableStateOf("") }
+    var showFirstOpenRestorePrompt by remember { mutableStateOf(false) }
+    var showDriveOwnerSetup by remember { mutableStateOf(false) }
+    val backupAppVersion = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+                .versionName ?: "1.120.0"
+        }.getOrDefault("1.120.0")
+    }
+    fun backupFileName(): String {
+        val stamp = java.text.SimpleDateFormat(
+            "yyyy-MM-dd-HHmm", java.util.Locale.US
+        ).format(java.util.Date())
+        return "offline-road-tracker-backup-$stamp.json"
+    }
+    fun backupSummaryText(summary: BackupSummary): String {
+        val date = java.text.SimpleDateFormat(
+            "yyyy-MM-dd HH:mm", java.util.Locale.US
+        ).format(java.util.Date(summary.createdAt))
+        return "تاريخ النسخة: $date\n" +
+            "أسماء مكتوبة: ${summary.savedPlaces} • " +
+            "أسماء معدّلة أو مخفية: ${summary.nameOverrides}\n" +
+            "اتجاهات محفوظة: ${summary.savedDirections} • " +
+            "مسارات محفوظة: ${summary.savedRoutes}\n" +
+            "مناطق واضحة (الاسم والحدود فقط): ${summary.clearAreas}"
+    }
+    fun markFirstOpenRestorePromptDone() {
+        appPreferences.edit()
+            .putBoolean("backup_first_open_prompt_done", true)
+            .apply()
+        showFirstOpenRestorePrompt = false
+    }
+    fun refreshAfterBackupRestore(
+        parsed: ParsedBackup,
+        result: BackupRestoreResult
+    ) {
+        // Reload every restored collection into Compose state, then force
+        // the live-name overlay on the current style. The same force runs
+        // in every style callback, so road, satellite, hybrid and terrain
+        // each receive the names as soon as that layer is drawn.
+        savedPlaces = loadSavedPlaces()
+        nameOverrides = loadNameOverrides()
+        userNamesLoaded = true
+        savedDirections = loadSavedDirections()
+        savedDirectionsLoaded = true
+        tripHistory = loadTripHistory()
+        voiceEnabled = appPreferences.getBoolean("voice_enabled", true)
+        travelMode = appPreferences.getString("travel_mode", "walking")
+            ?: "walking"
+        goToTravelMode = RouteTravelMode.fromKey(travelMode)
+        mapAppearance = appPreferences.getString("map_appearance", "day")
+            ?: "day"
+        distanceUnit = appPreferences.getString("distance_unit", "km")
+            ?: "km"
+        speedUnit = appPreferences.getString("speed_unit", "kmh")
+            ?: "kmh"
+        recordingAccuracy = RecordingAccuracy.fromId(
+            appPreferences.getString(RecordingAccuracy.KEY, null)
+        )
+        routeVisible = appPreferences.getBoolean("route_visible", true)
+        val restoredLayer = parsed.data.optJSONObject("settings")
+            ?.optString("active_offline_map_layer_type")
+            .orEmpty()
+            .ifBlank { "road" }
+        activeOfflineLayerType = restoredLayer
+        val activePackInstalled = installedMapPackages.any {
+            it.packageId == activeOfflineMapPackageId
+        }
+        if (!activePackInstalled) {
+            val pack = installedMapPackages.firstOrNull {
+                it.layerType == restoredLayer && it.region == "OM"
+            } ?: installedMapPackages.firstOrNull {
+                it.layerType == "road" && it.region == "OM"
+            }
+            if (pack != null) {
+                activeOfflineMapPackageId = pack.packageId
+                activeOfflineLayerType = pack.layerType
+                appPreferences.edit()
+                    .putString("active_offline_map_package", pack.packageId)
+                    .putString("active_offline_map_layer_type", pack.layerType)
+                    .remove("backup_pending_layer_type")
+                    .apply()
+            } else {
+                // Restore before downloading the packs: remember the
+                // layer, and activate it automatically when the pack
+                // arrives. No second activation tap is needed.
+                appPreferences.edit()
+                    .putString("backup_pending_layer_type", restoredLayer)
+                    .apply()
+            }
+        }
+        Thread {
+            val areas = runCatching { clearAreaManager.list() }
+                .getOrDefault(emptyList())
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                clearAreas = areas
+                clearAreaStyleTick++
+                mapInstance?.style?.let { applyLiveNames(it, force = true) }
+            }
+        }.start()
+        userNamesTick++
+        mapInstance?.style?.let { applyLiveNames(it, force = true) }
+        markFirstOpenRestorePromptDone()
+        backupStatus =
+            if (result.mode == BackupRestoreMode.MERGE) {
+                "تم الدمج وتطبيق الأسماء على الطبقات الأربع فورًا. " +
+                    backupSummaryText(result.summary)
+            } else {
+                "تم الاستبدال وتطبيق الأسماء على الطبقات الأربع فورًا. " +
+                    backupSummaryText(result.summary)
+            }
+    }
+    fun performBackupRestore(mode: BackupRestoreMode) {
+        val parsed = pendingBackupImport ?: return
+        if (backupBusy) return
+        backupBusy = true
+        backupStatus = "جارٍ الاستعادة والتحقق..."
+        Thread {
+            val outcome = runCatching { backupManager.restore(parsed, mode) }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                backupBusy = false
+                outcome.fold(
+                    onSuccess = { result ->
+                        pendingBackupImport = null
+                        backupReplaceConfirm = false
+                        refreshAfterBackupRestore(parsed, result)
+                    },
+                    onFailure = { error ->
+                        backupStatus = "فشلت الاستعادة وبقيت بياناتك كما هي: " +
+                            (error.message ?: "ملف غير صالح")
+                    }
+                )
+            }
+        }.start()
+    }
+    fun promptBackupImport(bytes: ByteArray, sourceLabel: String) {
+        backupBusy = true
+        backupStatus = "جارٍ فحص النسخة الاحتياطية..."
+        Thread {
+            val outcome = runCatching { backupManager.parse(bytes) }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                backupBusy = false
+                outcome.fold(
+                    onSuccess = { parsed ->
+                        pendingBackupImport = parsed
+                        pendingBackupSource = sourceLabel
+                        backupReplaceConfirm = false
+                        backupStatus = "النسخة صالحة. اختر الدمج أو الاستبدال."
+                    },
+                    onFailure = { error ->
+                        backupStatus = "رُفضت النسخة وبقيت بياناتك كما هي: " +
+                            (error.message ?: "ملف غير صالح")
+                    }
+                )
+            }
+        }.start()
+    }
+    fun readBackupBytes(uri: android.net.Uri): ByteArray {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("تعذر فتح ملف النسخة الاحتياطية")
+        return input.use { stream ->
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(32 * 1024)
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                output.write(buffer, 0, read)
+                require(output.size() <= BackupManager.MAX_BACKUP_BYTES) {
+                    "ملف النسخة الاحتياطية أكبر من الحد المسموح"
+                }
+            }
+            output.toByteArray()
+        }
+    }
+    fun continueGoogleDriveBackup(accessToken: String) {
+        val action = pendingDriveAction
+        pendingDriveAction = ""
+        backupBusy = true
+        backupStatus = if (action == "restore") {
+            "جارٍ جلب النسخة من Google Drive..."
+        } else {
+            "جارٍ حفظ النسخة في Google Drive..."
+        }
+        Thread {
+            val outcome = runCatching {
+                if (action == "restore") {
+                    googleDriveBackupClient.download(accessToken)
+                } else {
+                    googleDriveBackupClient.upload(
+                        accessToken,
+                        backupManager.createBackupJson(backupAppVersion)
+                    )
+                    ByteArray(0)
+                }
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                backupBusy = false
+                outcome.fold(
+                    onSuccess = { bytes ->
+                        if (action == "restore") {
+                            promptBackupImport(bytes, "Google Drive")
+                        } else {
+                            backupStatus =
+                                "حُفظت النسخة في مجلد التطبيق الخاص في Google Drive. " +
+                                    "لا تشمل حزم الخرائط ولا بلاطات المناطق الواضحة."
+                        }
+                    },
+                    onFailure = { error ->
+                        backupStatus = error.message
+                            ?: "تعذر إكمال عملية Google Drive"
+                    }
+                )
+            }
+        }.start()
+    }
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null && !backupBusy) {
+            backupBusy = true
+            backupStatus = "جارٍ إنشاء ملف النسخة الاحتياطية..."
+            Thread {
+                val outcome = runCatching {
+                    val json = backupManager.createBackupJson(backupAppVersion)
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("تعذر فتح مكان الحفظ")
+                    output.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    backupBusy = false
+                    backupStatus = outcome.fold(
+                        onSuccess = {
+                            "حُفظ ملف النسخة الاحتياطية دون حساب. " +
+                                "لا يشمل حزم الخرائط ولا بلاطات المناطق الواضحة."
+                        },
+                        onFailure = { error ->
+                            "تعذر حفظ النسخة: " +
+                                (error.message ?: "خطأ غير معروف")
+                        }
+                    )
+                }
+            }.start()
+        }
+    }
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !backupBusy) {
+            backupBusy = true
+            backupStatus = "جارٍ قراءة ملف النسخة الاحتياطية..."
+            Thread {
+                val outcome = runCatching { readBackupBytes(uri) }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    backupBusy = false
+                    outcome.fold(
+                        onSuccess = { bytes ->
+                            promptBackupImport(bytes, "ملف")
+                        },
+                        onFailure = { error ->
+                            backupStatus = "تعذر قراءة النسخة وبقيت بياناتك كما هي: " +
+                                (error.message ?: "ملف غير صالح")
+                        }
+                    )
+                }
+            }.start()
+        }
+    }
+    val googleDriveResolutionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val activity = context as? android.app.Activity
+        if (activity == null) {
+            pendingDriveAction = ""
+            backupStatus = "تعذر فتح اختيار حساب Google"
+        } else {
+            googleDriveBackupClient.authorizationResult(
+                activity = activity,
+                data = result.data,
+                onToken = { token -> continueGoogleDriveBackup(token) },
+                onError = { message ->
+                    pendingDriveAction = ""
+                    backupStatus = message
+                }
+            )
+        }
+    }
+    fun startGoogleDriveBackup(action: String) {
+        if (backupBusy) return
+        val activity = context as? android.app.Activity
+        if (activity == null) {
+            backupStatus = "تعذر فتح اختيار حساب Google"
+            return
+        }
+        pendingDriveAction = action
+        backupStatus = "اختر حساب Google واسمح بمجلد التطبيق الخاص فقط..."
+        googleDriveBackupClient.authorize(
+            activity = activity,
+            onToken = { token -> continueGoogleDriveBackup(token) },
+            onResolution = { pendingIntent ->
+                runCatching {
+                    googleDriveResolutionLauncher.launch(
+                        androidx.activity.result.IntentSenderRequest.Builder(
+                            pendingIntent.intentSender
+                        ).build()
+                    )
+                }.onFailure {
+                    pendingDriveAction = ""
+                    backupStatus = googleDriveBackupClient.setupMessage()
+                }
+            },
+            onError = { message ->
+                pendingDriveAction = ""
+                backupStatus = message
+            }
+        )
+    }
+    fun shareBackupFile() {
+        if (backupBusy) return
+        backupBusy = true
+        backupStatus = "جارٍ تجهيز ملف النسخة للمشاركة..."
+        Thread {
+            val outcome = runCatching {
+                val directory = java.io.File(
+                    context.cacheDir, "backup-exports"
+                ).apply { mkdirs() }
+                val file = java.io.File(directory, backupFileName())
+                file.writeText(
+                    backupManager.createBackupJson(backupAppVersion),
+                    Charsets.UTF_8
+                )
+                androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    context.packageName + ".fileprovider",
+                    file
+                )
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                backupBusy = false
+                outcome.fold(
+                    onSuccess = { uri ->
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(
+                                Intent.EXTRA_SUBJECT,
+                                "نسخة احتياطية لمسجل الطريق"
+                            )
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching {
+                            context.startActivity(
+                                Intent.createChooser(intent, "مشاركة النسخة الاحتياطية")
+                            )
+                        }.onFailure {
+                            backupStatus = "لا يوجد تطبيق متاح لمشاركة الملف"
+                        }
+                    },
+                    onFailure = { error ->
+                        backupStatus = "تعذر تجهيز النسخة: " +
+                            (error.message ?: "خطأ غير معروف")
+                    }
+                )
+            }
+        }.start()
+    }
+
+    // First open after deleting and reinstalling the app: offer restore
+    // once, from a file or from the chosen Google account. It is optional,
+    // never blocks the offline map, and is not repeated after a choice.
+    LaunchedEffect(Unit) {
+        delay(1200L)
+        val hasUserData = withContext(Dispatchers.IO) {
+            fun arrayHasItems(prefsName: String, key: String): Boolean =
+                runCatching {
+                    JSONArray(
+                        context.getSharedPreferences(
+                            prefsName, android.content.Context.MODE_PRIVATE
+                        ).getString(key, "[]") ?: "[]"
+                    ).length() > 0
+                }.getOrDefault(false)
+            arrayHasItems("saved_places", "items") ||
+                arrayHasItems("saved_places", "overrides") ||
+                arrayHasItems("saved_directions", "items") ||
+                arrayHasItems("trip_history", "items") ||
+                clearAreaManager.list().isNotEmpty()
+        }
+        if (hasUserData) {
+            if (!appPreferences.getBoolean(
+                    "backup_first_open_prompt_done", false
+                )
+            ) {
+                appPreferences.edit()
+                    .putBoolean("backup_first_open_prompt_done", true)
+                    .apply()
+            }
+        } else if (!appPreferences.getBoolean(
+                "backup_first_open_prompt_done", false
+            )
+        ) {
+            showFirstOpenRestorePrompt = true
+        }
+    }
+
+    // If restore happened before the map packs were downloaded, activate
+    // the restored layer as soon as its pack appears and force the names
+    // onto the drawn style. Every later layer switch does the same in its
+    // style callback, so the four layers all carry the restored names.
+    LaunchedEffect(
+        installedPackagesSignature, installedMapPackagesLoaded,
+        mapInstance, mapStyleTick, userNamesTick
+    ) {
+        if (installedMapPackagesLoaded) {
+            val pendingLayer = appPreferences.getString(
+                "backup_pending_layer_type", null
+            )
+            val activeInstalled = installedMapPackages.any {
+                it.packageId == activeOfflineMapPackageId
+            }
+            if (!pendingLayer.isNullOrBlank() && !activeInstalled) {
+                val pack = installedMapPackages.firstOrNull {
+                    it.layerType == pendingLayer && it.region == "OM"
+                } ?: installedMapPackages.firstOrNull {
+                    it.layerType == "road" && it.region == "OM"
+                }
+                if (pack != null) {
+                    activeOfflineMapPackageId = pack.packageId
+                    activeOfflineLayerType = pack.layerType
+                    appPreferences.edit()
+                        .putString("active_offline_map_package", pack.packageId)
+                        .putString(
+                            "active_offline_map_layer_type", pack.layerType
+                        )
+                        .remove("backup_pending_layer_type")
+                        .apply()
+                }
+            }
+        }
         if (userNamesLoaded) {
             mapInstance?.style?.let { applyLiveNames(it, force = true) }
         }
@@ -3073,6 +3531,7 @@ val installed = stream.use {
                 // and flash the layer Hilal closed on.
                 map.style?.let { style ->
                     addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
+                    applyLiveNames(style, force = true)
                     currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 }
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
@@ -3090,6 +3549,7 @@ val installed = stream.use {
                 lastAppliedStyleJson = offlineStyleJson
                 persistLastLayerStyle(selectedPackageId, offlineStyleJson)
                 addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
+                applyLiveNames(style, force = true)
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapStyleTick++
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
@@ -3126,6 +3586,7 @@ val installed = stream.use {
             lastAppliedMaxZoom = 18.0
             map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
                 addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
+                applyLiveNames(style, force = true)
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapStyleTick++
                 mapStyleReady = true
@@ -3170,6 +3631,7 @@ val installed = stream.use {
                 map.setStyle(styleUrl) { style ->
                     applyMapLabelContrast(style, effectiveAppearance == "night")
                     addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
+                    applyLiveNames(style, force = true)
                     currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                     mapStyleTick++
                     mapStyleReady = true
@@ -3242,6 +3704,7 @@ val installed = stream.use {
                     if (restoredStyleJson != null) {
                         lastAppliedStyleJson = restoredStyleJson
                         addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
+                        applyLiveNames(style, force = true)
                         currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                         mapStyleTick++
                         mapStyleReady = true
@@ -6389,6 +6852,128 @@ val installed = stream.use {
                 }
             )
         }
+        if (showFirstOpenRestorePrompt && pendingBackupImport == null) {
+            AlertDialog(
+                onDismissRequest = { markFirstOpenRestorePromptDone() },
+                title = { Text("هل لديك نسخة احتياطية؟") },
+                text = {
+                    Text(
+                        "يمكنك استعادة أسمائك المكتوبة والمعدّلة والمخفية " +
+                            "ومساراتك واتجاهاتك وإعداداتك من ملف أو من " +
+                            "Google Drive. ستظهر الأسماء تلقائيًا في الطبقات " +
+                            "الأربع، وبعد تنزيل حزم الخرائط أيضًا. هذا اختياري، " +
+                            "والتطبيق يعمل دون حساب."
+                    )
+                },
+                confirmButton = {
+                    Column {
+                        TextButton(onClick = {
+                            markFirstOpenRestorePromptDone()
+                            backupImportLauncher.launch(
+                                arrayOf(
+                                    "application/json",
+                                    "text/plain",
+                                    "application/octet-stream"
+                                )
+                            )
+                        }) { Text("استعادة من ملف") }
+                        TextButton(onClick = {
+                            markFirstOpenRestorePromptDone()
+                            startGoogleDriveBackup("restore")
+                        }) { Text("استعادة من Google Drive") }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        markFirstOpenRestorePromptDone()
+                    }) { Text("ليس الآن") }
+                }
+            )
+        }
+        pendingBackupImport?.let { parsed ->
+            if (!backupReplaceConfirm) {
+                AlertDialog(
+                    onDismissRequest = {
+                        if (!backupBusy) pendingBackupImport = null
+                    },
+                    title = { Text("استعادة النسخة الاحتياطية") },
+                    text = {
+                        Text(
+                            "المصدر: $pendingBackupSource\n" +
+                                backupSummaryText(parsed.summary) + "\n\n" +
+                                "الدمج يضيف النسخة إلى بياناتك الحالية ويحدّث " +
+                                "تعديل الاسم نفسه، ويطبّق إعدادات النسخة. " +
+                                "الاستبدال يستبدل الأسماء والاتجاهات والمسارات " +
+                                "والإعدادات الحالية. في الحالتين لا تُحذف حزم " +
+                                "الخرائط ولا بلاطات المناطق الواضحة، وتظهر " +
+                                "الأسماء تلقائيًا في الطبقات الأربع."
+                        )
+                    },
+                    confirmButton = {
+                        Column {
+                            TextButton(
+                                enabled = !backupBusy,
+                                onClick = {
+                                    performBackupRestore(
+                                        BackupRestoreMode.MERGE
+                                    )
+                                }
+                            ) { Text("دمج مع بياناتي") }
+                            TextButton(
+                                enabled = !backupBusy,
+                                onClick = { backupReplaceConfirm = true }
+                            ) {
+                                Text(
+                                    "استبدال بياناتي",
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            enabled = !backupBusy,
+                            onClick = { pendingBackupImport = null }
+                        ) { Text("إلغاء") }
+                    }
+                )
+            } else {
+                AlertDialog(
+                    onDismissRequest = {
+                        if (!backupBusy) backupReplaceConfirm = false
+                    },
+                    title = { Text("تأكيد الاستبدال") },
+                    text = {
+                        Text(
+                            "ستُستبدل الأسماء والاتجاهات والمسارات والإعدادات " +
+                                "الحالية بما في النسخة. لن تُحذف حزم الخرائط ولا " +
+                                "بلاطات المناطق الواضحة المنزّلة. هل أنت متأكد؟"
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = !backupBusy,
+                            onClick = {
+                                performBackupRestore(
+                                    BackupRestoreMode.REPLACE
+                                )
+                            }
+                        ) {
+                            Text(
+                                "نعم، استبدل",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            enabled = !backupBusy,
+                            onClick = { backupReplaceConfirm = false }
+                        ) { Text("رجوع") }
+                    }
+                )
+            }
+        }
         if (showSettings) {
             Dialog(
                 onDismissRequest = { showSettings = false },
@@ -6426,6 +7011,113 @@ val installed = stream.use {
                             onClick = { savedPlaceFilter = ""; showSettings = false; showSavedPlaces = true },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("إدارة أسماء الخريطة (${savedPlaces.size + nameOverrides.size})") }
+                        Divider()
+                        Text("النسخ الاحتياطي والاستعادة",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "اختياري تمامًا، والتطبيق يعمل دون إنترنت ودون حساب. " +
+                                "النسخة تشمل أسماءك المكتوبة والمعدّلة والمخفية، " +
+                                "والاتجاهات والمسارات المحفوظة، وأسماء المناطق " +
+                                "الواضحة وحدودها وإعدادات التطبيق. لا تشمل حزم " +
+                                "الخرائط ولا بلاطات المناطق الواضحة؛ تُنزّل من جديد " +
+                                "على هاتف جديد. بعد الاستعادة تظهر الأسماء تلقائيًا " +
+                                "في الطبقات الأربع، وبعد تنزيل الحزم أيضًا دون تفعيل إضافي.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        OutlinedButton(
+                            enabled = !backupBusy,
+                            onClick = {
+                                backupExportLauncher.launch(backupFileName())
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("تصدير ملف نسخة احتياطية دون حساب") }
+                        OutlinedButton(
+                            enabled = !backupBusy,
+                            onClick = { shareBackupFile() },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("مشاركة ملف النسخة الاحتياطية") }
+                        OutlinedButton(
+                            enabled = !backupBusy,
+                            onClick = {
+                                backupImportLauncher.launch(
+                                    arrayOf(
+                                        "application/json",
+                                        "text/plain",
+                                        "application/octet-stream"
+                                    )
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("استيراد واستعادة من ملف") }
+                        OutlinedButton(
+                            enabled = !backupBusy,
+                            onClick = { startGoogleDriveBackup("backup") },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("حفظ نسخة في Google Drive") }
+                        OutlinedButton(
+                            enabled = !backupBusy,
+                            onClick = { startGoogleDriveBackup("restore") },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("استعادة نسخة من Google Drive") }
+                        Text(
+                            "Google Drive اختياري ويستخدم مجلد التطبيق الخاص فقط " +
+                                "(drive.appdata)، ولا يرى التطبيق ملفاتك الأخرى.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (backupStatus.isNotBlank()) {
+                            Text(backupStatus,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(
+                            onClick = {
+                                showDriveOwnerSetup = !showDriveOwnerSetup
+                            }
+                        ) {
+                            Text(
+                                if (showDriveOwnerSetup) {
+                                    "إخفاء إعداد Google Drive للمالك"
+                                } else {
+                                    "إعداد Google Drive للمالك"
+                                }
+                            )
+                        }
+                        if (showDriveOwnerSetup) {
+                            val signingSha1 = remember(context) {
+                                googleDriveBackupClient.signingSha1()
+                            }
+                            Text(
+                                "حتى يعمل Google Drive على النسخ الموزعة، يحتاج " +
+                                    "المالك مرة واحدة إلى: مشروع Google Cloud، " +
+                                    "تفعيل Google Drive API، شاشة موافقة OAuth " +
+                                    "بنطاق drive.appdata فقط، وعميل OAuth لأندرويد " +
+                                    "بالحزمة " + context.packageName +
+                                    " وبصمة SHA-1 لشهادة توقيع ثابتة. " +
+                                    "إذا تغيّرت شهادة التوقيع في كل بناء، فلن يقبل " +
+                                    "Google التفويض؛ ثبّت شهادة التوقيع أولًا ثم أنشئ " +
+                                    "العميل ببصمتها. لا يوجد أي سر داخل التطبيق.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            SelectionContainer {
+                                Text(
+                                    "SHA-1 لهذه النسخة: $signingSha1",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(
+                                        android.content.ClipboardManager::class.java
+                                    )
+                                    clipboard?.setPrimaryClip(
+                                        android.content.ClipData.newPlainText(
+                                            "SHA-1", signingSha1
+                                        )
+                                    )
+                                    backupStatus = "نُسخت بصمة SHA-1 لهذه النسخة"
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("نسخ بصمة SHA-1") }
+                        }
                         Divider()
                         Text("اتجاهات محفوظة (${savedDirections.size})",
                             style = MaterialTheme.typography.titleMedium)
@@ -6864,6 +7556,7 @@ val installed = stream.use {
                                                     "active_offline_map_layer_type",
                                                     satellitePack.layerType
                                                 )
+                                                .remove("backup_pending_layer_type")
                                                 .apply()
                                         }
                                         mapInstance?.animateCamera(
@@ -7198,7 +7891,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.119.0")
+                        Text("الإصدار 1.120.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
@@ -7253,6 +7946,7 @@ val installed = stream.use {
                                             appPreferences.edit()
                                                 .putString("active_offline_map_package", pack.packageId)
                                                 .putString("active_offline_map_layer_type", pack.layerType)
+                                                .remove("backup_pending_layer_type")
                                                 .apply()
                                             mapPackageStatus = "جارٍ عرض $label دون إنترنت..."
                                             showLayers = false
@@ -7295,6 +7989,7 @@ val installed = stream.use {
                         appPreferences.edit()
                             .remove("active_offline_map_package")
                             .remove("active_offline_map_layer_type")
+                            .remove("backup_pending_layer_type")
                             .apply()
                         mapPackageStatus = "تم الرجوع إلى خريطة الإنترنت"
                         showLayers = false
