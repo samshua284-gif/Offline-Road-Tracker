@@ -5,9 +5,9 @@ MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').r
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class GeoJsonSourceCompileRegression(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 118',GRADLE)
-        self.assertIn('versionName = "1.117.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.117.0")',MAIN)
+        self.assertIn('versionCode = 119',GRADLE)
+        self.assertIn('versionName = "1.118.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.118.0")',MAIN)
     def test_no_geojson_interface_constructor_argument(self):
         self.assertNotIn(': org.maplibre.geojson.GeoJson',MAIN)
         self.assertNotIn('GeoJsonSource("go-to-target", targetFeature))\n        fun addBelowDot',MAIN)

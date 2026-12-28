@@ -2762,47 +2762,6 @@ val installed = stream.use {
             }
         }
     }
-    suspend fun buildLayerStyle(
-        selectedPackageId: String, areasSignature: String
-    ): String? {
-        val buildKey = layerStyleCacheKey(selectedPackageId, areasSignature)
-        while (true) {
-            val (deferred, owner) = synchronized(layerStyleBuildsInFlight) {
-                layerStyleBuildsInFlight[buildKey]?.let { it to false }
-                    ?: (CompletableDeferred<String?>().also {
-                        layerStyleBuildsInFlight[buildKey] = it
-                    } to true)
-            }
-            if (!owner) {
-                try {
-                    return deferred.await()
-                } catch (cancelled: CancellationException) {
-                    // The building coroutine was restarted (layer
-                    // tap); retry as/for the new build instead of
-                    // failing this activation.
-                    continue
-                }
-            }
-            try {
-                val built = cachedLayerStyle(selectedPackageId, areasSignature)
-                    ?: readDiskLayerStyle(buildKey)
-                    ?: buildLayerStyleOnce(selectedPackageId, areasSignature)
-                        ?.also { writeDiskLayerStyle(buildKey, it) }
-                if (built != null) layerStyleCache[buildKey] = built
-                deferred.complete(built)
-                return built
-            } catch (failure: Throwable) {
-                deferred.completeExceptionally(failure)
-                throw failure
-            } finally {
-                synchronized(layerStyleBuildsInFlight) {
-                    if (layerStyleBuildsInFlight[buildKey] === deferred) {
-                        layerStyleBuildsInFlight.remove(buildKey)
-                    }
-                }
-            }
-        }
-    }
     suspend fun buildLayerStyleOnce(
         selectedPackageId: String, areasSignature: String
     ): String? {
@@ -2920,6 +2879,48 @@ val installed = stream.use {
                 }
             }
     }
+    suspend fun buildLayerStyle(
+        selectedPackageId: String, areasSignature: String
+    ): String? {
+        val buildKey = layerStyleCacheKey(selectedPackageId, areasSignature)
+        while (true) {
+            val (deferred, owner) = synchronized(layerStyleBuildsInFlight) {
+                layerStyleBuildsInFlight[buildKey]?.let { it to false }
+                    ?: (CompletableDeferred<String?>().also {
+                        layerStyleBuildsInFlight[buildKey] = it
+                    } to true)
+            }
+            if (!owner) {
+                try {
+                    return deferred.await()
+                } catch (cancelled: CancellationException) {
+                    // The building coroutine was restarted (layer
+                    // tap); retry as/for the new build instead of
+                    // failing this activation.
+                    continue
+                }
+            }
+            try {
+                val built = cachedLayerStyle(selectedPackageId, areasSignature)
+                    ?: readDiskLayerStyle(buildKey)
+                    ?: buildLayerStyleOnce(selectedPackageId, areasSignature)
+                        ?.also { writeDiskLayerStyle(buildKey, it) }
+                if (built != null) layerStyleCache[buildKey] = built
+                deferred.complete(built)
+                return built
+            } catch (failure: Throwable) {
+                deferred.completeExceptionally(failure)
+                throw failure
+            } finally {
+                synchronized(layerStyleBuildsInFlight) {
+                    if (layerStyleBuildsInFlight[buildKey] === deferred) {
+                        layerStyleBuildsInFlight.remove(buildKey)
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(
         installedPackagesSignature, clearAreasSignature,
         clearAreaStyleTick, mapStyleReady, placeLabelsVersion
@@ -7124,7 +7125,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.117.0")
+                        Text("الإصدار 1.118.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
