@@ -1,4 +1,4 @@
-"""1.86.0: changed/user names are searchable by new and old name, first."""
+"""1.87.0: changed/user names are searchable by new and old name, first."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -30,8 +30,8 @@ class ChangedNameSearchTest(unittest.TestCase):
         for text in ("حذف اسمي", "إخفاء الأصلي فقط", "حذف الإخفاء"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 87", GRADLE)
-        self.assertIn('versionName = "1.86.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.86.0")', MAIN)
+        self.assertIn("versionCode = 88", GRADLE)
+        self.assertIn('versionName = "1.87.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.87.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

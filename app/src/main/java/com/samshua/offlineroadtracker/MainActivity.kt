@@ -113,6 +113,96 @@ import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
 import java.util.Locale
 
+
+private data class LineLabelChoice(
+    val sourceLayer: String, val featureId: String, val originalName: String,
+    val latitude: Double, val longitude: Double
+)
+
+/**
+ * Apply the user's hide/edit choices to line labels drawn from the
+ * vector packs themselves (waterway names such as a canal label, road
+ * and railway names along their geometry). Those labels never came
+ * from the place index, so hiding the nearest indexed place left them
+ * on the map (field report). A chosen segment matches by feature id;
+ * all-name matches every segment carrying that name in the layer.
+ * Legacy overrides keyed by the HOT waterway/road source carry the
+ * same feature id, so a hide made before this version takes effect.
+ */
+private fun applyLineLabelOverrides(style: JSONObject, overrides: List<UserNameOverride>) {
+    if (overrides.isEmpty()) return
+    fun effective(o: UserNameOverride): Triple<String, String, String>? {
+        if (o.sourceLayer in setOf("waterways", "roads", "railways")) {
+            return Triple(o.sourceLayer, o.scope.ifBlank { "feature" }, o.featureId)
+        }
+        val legacy = listOf(
+            "hot-osm-oman-waterways|" to "waterways",
+            "hot-osm-oman-roads|" to "roads",
+            "hot-osm-oman-railways|" to "railways"
+        ).firstOrNull { o.key.startsWith(it.first) } ?: return null
+        return Triple(legacy.second, "feature", o.key.removePrefix(legacy.first))
+    }
+    fun nameMatch(original: String): JSONArray {
+        val any = JSONArray().put("any")
+        for (field in listOf("name_ar", "name", "name_en")) {
+            any.put(JSONArray().put("==")
+                .put(JSONArray().put("coalesce")
+                    .put(JSONArray().put("get").put(field)).put(""))
+                .put(original))
+        }
+        return any
+    }
+    fun featureMatch(featureId: String): JSONArray {
+        val any = JSONArray().put("any")
+            .put(JSONArray().put("==")
+                .put(JSONArray().put("coalesce")
+                    .put(JSONArray().put("get").put("id")).put(""))
+                .put(featureId))
+        featureId.toDoubleOrNull()?.let { numeric ->
+            any.put(JSONArray().put("==")
+                .put(JSONArray().put("coalesce")
+                    .put(JSONArray().put("get").put("id")).put(-1.0))
+                .put(numeric))
+        }
+        return any
+    }
+    val layers = style.optJSONArray("layers") ?: return
+    for (i in 0 until layers.length()) {
+        val layer = layers.optJSONObject(i) ?: continue
+        if (layer.optString("type") != "symbol") continue
+        val sourceLayer = layer.optString("source-layer")
+        if (sourceLayer !in setOf("waterways", "roads", "railways")) continue
+        val applicable = overrides.mapNotNull { o ->
+            val e = effective(o) ?: return@mapNotNull null
+            if (e.first != sourceLayer) null else o to e
+        }
+        if (applicable.isEmpty()) continue
+        fun matchOf(pair: Pair<UserNameOverride, Triple<String, String, String>>): JSONArray =
+            if (pair.second.second == "all-name") nameMatch(pair.first.originalName)
+            else featureMatch(pair.second.third)
+        val hidden = applicable.filter { it.first.hidden }
+        if (hidden.isNotEmpty()) {
+            val notHidden = JSONArray().put("all")
+            hidden.forEach { notHidden.put(JSONArray().put("not").put(matchOf(it))) }
+            val existing = layer.optJSONArray("filter")
+            layer.put("filter", if (existing == null) notHidden
+                else JSONArray().put("all").put(existing).put(notHidden))
+        }
+        val edited = applicable.filter { !it.first.hidden && it.first.customName.isNotBlank() }
+        if (edited.isNotEmpty()) {
+            val layout = layer.optJSONObject("layout") ?: continue
+            val oldField = layout.opt("text-field") ?: continue
+            val case = JSONArray().put("case")
+            edited.forEach { case.put(matchOf(it)).put(it.first.customName) }
+            case.put(oldField)
+            layout.put("text-field", case)
+        }
+    }
+    val metadata = style.optJSONObject("metadata") ?: JSONObject()
+    metadata.put("userLineLabelOverrides", overrides.size)
+    style.put("metadata", metadata)
+}
+
 private fun isDaylightAtLocation(latitude: Double, longitude: Double, timeMillis: Long): Boolean {
     val calendar = java.util.Calendar.getInstance().apply { timeInMillis = timeMillis }
     val day = calendar.get(java.util.Calendar.DAY_OF_YEAR)
@@ -752,16 +842,23 @@ private fun RoadTrackerApp(
                 val lon = item.optDouble("longitude", Double.NaN)
                 if (!lat.isFinite() || !lon.isFinite()) null else UserNameOverride(
                     item.optString("key"), item.optString("originalName"),
-                    item.optString("customName"), item.optBoolean("hidden"), lat, lon)
+                    item.optString("customName"), item.optBoolean("hidden"), lat, lon,
+                    item.optString("sourceLayer"), item.optString("scope"),
+                    item.optString("featureId"))
             }
         }.getOrDefault(emptyList()))
     }
     var nearestBuiltInPlace by remember { mutableStateOf<OfflinePlaceResult?>(null) }
+    var nearestLineLabel by remember { mutableStateOf<LineLabelChoice?>(null) }
+    var lineLabelBeingEdited by remember { mutableStateOf<LineLabelChoice?>(null) }
+    var lineEditAllMatching by remember { mutableStateOf(false) }
     var builtInBeingEdited by remember { mutableStateOf<OfflinePlaceResult?>(null) }
     var userNamesTick by remember { mutableStateOf(0) }
     fun userNamesSignature(): String =
         (savedPlaces.joinToString(";") { it.id.toString() + it.name } +
-            nameOverrides.joinToString(";") { it.key + it.customName + it.hidden }).hashCode().toString()
+            nameOverrides.joinToString(";") {
+                it.key + it.customName + it.hidden + it.sourceLayer + it.scope + it.featureId
+            }).hashCode().toString()
     var showPlaceNameDialog by remember { mutableStateOf(false) }
     var searchStatus by remember { mutableStateOf("") }
     LaunchedEffect(searchStatus) {
@@ -1438,8 +1535,10 @@ private fun RoadTrackerApp(
                     // Draw place, mountain, valley/shaab, relief and wadi
                     // names from the local index above every offline layer,
                     // satellite and terrain included, local glyphs only.
+                    val overridesSnapshot = nameOverrides
                     runCatching {
                         val style = JSONObject(baseStyle)
+                        applyLineLabelOverrides(style, overridesSnapshot)
                         if (!style.has("glyphs")) {
                             offlineMapPackageManager.localGlyphsDirectory()?.let { glyphsDir ->
                                 style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
@@ -1708,7 +1807,13 @@ private fun RoadTrackerApp(
                 map.setMaxZoomPreference(
                     if (restoredLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
                 )
-                val restoredStyleJson = readLastLayerStyle(restoredPackageId)
+                val restoredStyleJson = readLastLayerStyle(restoredPackageId)?.let { saved ->
+                    runCatching {
+                        JSONObject(saved).also {
+                            applyLineLabelOverrides(it, nameOverrides)
+                        }.toString()
+                    }.getOrDefault(saved)
+                }
                 val emptyStyle = """{"version":8,"sources":{},"layers":[{"id":"offline-empty-background","type":"background","paint":{"background-color":"#E9E6DF"}}]}"""
                 map.setStyle(
                     Style.Builder().fromJson(restoredStyleJson ?: emptyStyle)
@@ -1726,6 +1831,46 @@ private fun RoadTrackerApp(
                 map.addOnMapLongClickListener { coordinate ->
                     selectedMapCoordinate = coordinate
                     nearestBuiltInPlace = null
+                    // The name actually drawn here may be a line label
+                    // from the vector pack (waterway/road/railway), not
+                    // an indexed place: ask the rendered map for it so
+                    // hide/edit act on that exact segment or name.
+                    nearestLineLabel = runCatching {
+                        val screen = map.projection.toScreenLocation(coordinate)
+                        val labelLayerIds = map.style?.layers.orEmpty()
+                            .filter { layer ->
+                                layer.id.contains("waterway-names") ||
+                                    layer.id.contains("road-names") ||
+                                    layer.id.contains("railway-names")
+                            }.map { it.id }
+                        if (labelLayerIds.isEmpty()) null else {
+                            val rect = android.graphics.RectF(
+                                screen.x - 70f, screen.y - 70f,
+                                screen.x + 70f, screen.y + 70f)
+                            map.queryRenderedFeatures(rect, *labelLayerIds.toTypedArray())
+                                .firstNotNullOfOrNull { feature ->
+                                    val name = listOf("name_ar", "name", "name_en")
+                                        .firstNotNullOfOrNull { field ->
+                                            feature.getStringProperty(field)
+                                                ?.takeIf { it.isNotBlank() }
+                                        } ?: return@firstNotNullOfOrNull null
+                                    val classification = listOf(
+                                        "waterway", "highway", "railway")
+                                        .firstOrNull { feature.hasProperty(it) }
+                                    val sourceLayer = when (classification) {
+                                        "waterway" -> "waterways"
+                                        "highway" -> "roads"
+                                        "railway" -> "railways"
+                                        else -> "waterways"
+                                    }
+                                    val featureId = feature.getStringProperty("id")
+                                        ?: feature.getNumberProperty("id")
+                                            ?.toLong()?.toString() ?: ""
+                                    LineLabelChoice(sourceLayer, featureId, name,
+                                        coordinate.latitude, coordinate.longitude)
+                                }
+                        }
+                    }.getOrNull()
                     Thread {
                         val nearest = runCatching {
                             offlinePlaceDatabase.nearestPlace(
@@ -1898,11 +2043,21 @@ private fun RoadTrackerApp(
                         })
             }
             fun overrideFor(place: OfflinePlaceResult) = nameOverrides.firstOrNull { o ->
-                (o.key.isNotBlank() && o.key == place.nameSource + "|" + place.sourceId) ||
-                ((listOf(place.displayName, place.name, place.nameArabic ?: "") +
+                val family = place.category.substringBefore(':')
+                val layerFamily = when (o.sourceLayer) {
+                    "waterways" -> "waterway"; "roads" -> "road"
+                    "railways" -> "railway"; else -> ""
+                }
+                val allNames = listOf(place.displayName, place.name, place.nameArabic ?: "") +
                     place.alternateNames.split('|') +
-                    place.alternateNameRecords.map { it.name })
-                    .any { searchKey(it) == searchKey(o.originalName) } &&
+                    place.alternateNameRecords.map { it.name }
+                (o.key.isNotBlank() && o.key == place.nameSource + "|" + place.sourceId) ||
+                (o.scope == "feature" && o.featureId.isNotBlank() &&
+                    o.featureId == place.sourceId && layerFamily == family) ||
+                (o.scope == "all-name" && layerFamily == family &&
+                    allNames.any { searchKey(it) == searchKey(o.originalName) }) ||
+                (o.scope.isBlank() &&
+                    allNames.any { searchKey(it) == searchKey(o.originalName) } &&
                     kotlin.math.abs(o.latitude - place.latitude) <= 0.30 &&
                     kotlin.math.abs(o.longitude - place.longitude) <= 0.30)
             }
@@ -1986,6 +2141,8 @@ private fun RoadTrackerApp(
                 put("key", o.key); put("originalName", o.originalName)
                 put("customName", o.customName); put("hidden", o.hidden)
                 put("latitude", o.latitude); put("longitude", o.longitude)
+                put("sourceLayer", o.sourceLayer); put("scope", o.scope)
+                put("featureId", o.featureId)
             })
         }
         savedPlacesPreferences.edit().putString("overrides", array.toString()).apply()
@@ -2000,8 +2157,39 @@ private fun RoadTrackerApp(
             kotlin.math.round(place.longitude * 100)
     fun setBuiltInOverride(place: OfflinePlaceResult, customName: String, hidden: Boolean) {
         val key = overrideKeyFor(place)
+        val sourceLayer = when {
+            place.category.startsWith("waterway") ||
+                place.nameSource == "hot-osm-oman-waterways" -> "waterways"
+            place.category.startsWith("road") ||
+                place.nameSource == "hot-osm-oman-roads" -> "roads"
+            place.category.startsWith("railway") ||
+                place.nameSource == "hot-osm-oman-railways" -> "railways"
+            else -> ""
+        }
         persistNameOverrides(nameOverrides.filterNot { it.key == key } + UserNameOverride(
-            key, place.displayName, customName, hidden, place.latitude, place.longitude))
+            key, place.displayName, customName, hidden, place.latitude, place.longitude,
+            sourceLayer = sourceLayer,
+            scope = if (sourceLayer.isBlank()) "" else "feature",
+            featureId = if (sourceLayer.isBlank()) "" else place.sourceId))
+    }
+    fun setLineLabelOverride(
+        choice: LineLabelChoice, customName: String, hidden: Boolean, allMatching: Boolean
+    ) {
+        val scope = if (allMatching) "all-name" else "feature"
+        val key = if (allMatching)
+            "line-all|" + choice.sourceLayer + "|" + choice.originalName
+        else "line|" + choice.sourceLayer + "|" + choice.featureId
+        // One scope at a time for this name in this layer, so restoring
+        // is never ambiguous between segment and every segment.
+        val kept = nameOverrides.filterNot { o ->
+            o.key == key || (o.sourceLayer == choice.sourceLayer &&
+                o.originalName == choice.originalName && o.scope.isNotBlank())
+        }
+        persistNameOverrides(kept + UserNameOverride(
+            key, choice.originalName, customName, hidden,
+            choice.latitude, choice.longitude,
+            sourceLayer = choice.sourceLayer, scope = scope,
+            featureId = if (allMatching) "" else choice.featureId))
     }
 
     fun openSavedPlace(place: SavedPlace) {
@@ -3148,7 +3336,86 @@ private fun RoadTrackerApp(
                                         }
                                     }
                                 }
-                                nearestBuiltInPlace?.let { builtIn ->
+                                nearestLineLabel?.let { line ->
+                                    val featureOverride = nameOverrides.firstOrNull { o ->
+                                        o.sourceLayer == line.sourceLayer &&
+                                            o.scope == "feature" &&
+                                            o.featureId == line.featureId &&
+                                            line.featureId.isNotBlank()
+                                    }
+                                    val allOverride = nameOverrides.firstOrNull { o ->
+                                        o.sourceLayer == line.sourceLayer &&
+                                            o.scope == "all-name" &&
+                                            o.originalName == line.originalName
+                                    }
+                                    val existing = allOverride ?: featureOverride
+                                    val kind = when (line.sourceLayer) {
+                                        "waterways" -> "اسم مجرى مائي على الخريطة: "
+                                        "roads" -> "اسم طريق على الخريطة: "
+                                        else -> "اسم سكة على الخريطة: "
+                                    }
+                                    Text(
+                                        kind + line.originalName +
+                                            if (existing?.hidden == true)
+                                                if (existing.scope == "all-name")
+                                                    " (أخفيت كل مقاطعه)"
+                                                else " (أخفيت هذا المقطع)"
+                                            else if (!existing?.customName.isNullOrBlank())
+                                                " (عدّلته إلى: " + existing!!.customName + ")"
+                                            else "",
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (existing == null) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            TextButton(onClick = {
+                                                lineLabelBeingEdited = line
+                                                lineEditAllMatching = false
+                                                placeBeingEdited = null
+                                                builtInBeingEdited = null
+                                                placeNameDraft = line.originalName
+                                                showPlaceNameDialog = true
+                                            }) { Text("تعديل هذا المقطع", style = MaterialTheme.typography.labelSmall) }
+                                            TextButton(onClick = {
+                                                setLineLabelOverride(line, "", true, false)
+                                                searchStatus = "أُخفي هذا المقطع من «" + line.originalName + "»"
+                                            }) { Text("إخفاء هذا المقطع", style = MaterialTheme.typography.labelSmall) }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            TextButton(onClick = {
+                                                lineLabelBeingEdited = line
+                                                lineEditAllMatching = true
+                                                placeBeingEdited = null
+                                                builtInBeingEdited = null
+                                                placeNameDraft = line.originalName
+                                                showPlaceNameDialog = true
+                                            }) { Text("تعديل كل الاسم", style = MaterialTheme.typography.labelSmall) }
+                                            TextButton(onClick = {
+                                                setLineLabelOverride(line, "", true, true)
+                                                searchStatus = "أُخفي كل «" + line.originalName + "» من الخريطة والبحث"
+                                            }) { Text("إخفاء كل الاسم", style = MaterialTheme.typography.labelSmall) }
+                                        }
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            TextButton(onClick = {
+                                                persistNameOverrides(nameOverrides.filterNot {
+                                                    it.key == existing.key })
+                                                searchStatus = "استُعيد الاسم الأصلي: " + line.originalName
+                                            }) { Text("استعادة الأصلي", style = MaterialTheme.typography.labelSmall) }
+                                            TextButton(onClick = {
+                                                overridePendingDelete = existing
+                                            }) {
+                                                Text(if (existing.hidden) "حذف الإخفاء" else "حذف التعديل",
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+                                nearestBuiltInPlace?.takeIf { builtIn ->
+                                    nearestLineLabel == null ||
+                                        OfflinePlaceSearchDatabase.normalize(builtIn.displayName) !=
+                                        OfflinePlaceSearchDatabase.normalize(
+                                            nearestLineLabel!!.originalName)
+                                }?.let { builtIn ->
                                     val existingOverride = nameOverrides.firstOrNull {
                                         it.key == overrideKeyFor(builtIn)
                                     }
@@ -3527,6 +3794,9 @@ private fun RoadTrackerApp(
             AlertDialog(
                 onDismissRequest = { showPlaceNameDialog = false },
                 title = { Text(when {
+                    lineLabelBeingEdited != null ->
+                        if (lineEditAllMatching) "تعديل كل الاسم على الخريطة"
+                        else "تعديل هذا المقطع على الخريطة"
                     builtInBeingEdited != null -> "تعديل الاسم الأصلي"
                     placeBeingEdited == null -> "إضافة اسم إلى الخريطة"
                     else -> "تعديل الاسم"
@@ -3552,6 +3822,14 @@ private fun RoadTrackerApp(
                                 })
                                 showPlaceNameDialog = false
                                 overrideBeingEdited = null
+                                searchStatus = "حُفظ الاسم المعدّل على جهازك"
+                                return@TextButton
+                            }
+                            val lineEdit = lineLabelBeingEdited
+                            if (lineEdit != null) {
+                                setLineLabelOverride(lineEdit, name, false, lineEditAllMatching)
+                                showPlaceNameDialog = false
+                                lineLabelBeingEdited = null
                                 searchStatus = "حُفظ الاسم المعدّل على جهازك"
                                 return@TextButton
                             }
@@ -3586,7 +3864,7 @@ private fun RoadTrackerApp(
                 dismissButton = {
                     TextButton(onClick = {
                         showPlaceNameDialog = false; builtInBeingEdited = null
-                        overrideBeingEdited = null
+                        overrideBeingEdited = null; lineLabelBeingEdited = null
                     }) { Text("إلغاء") }
                 }
             )
@@ -3633,8 +3911,13 @@ private fun RoadTrackerApp(
                                     Card {
                                         Column(Modifier.fillMaxWidth().padding(8.dp)) {
                                             Text(
-                                                if (o.hidden) o.originalName + " (مخفي)"
-                                                else o.customName + " (الأصلي: " + o.originalName + ")",
+                                                (if (o.hidden) o.originalName + " (مخفي)"
+                                                else o.customName + " (الأصلي: " + o.originalName + ")") +
+                                                    when (o.scope) {
+                                                        "all-name" -> " • كل المقاطع"
+                                                        "feature" -> " • مقطع واحد"
+                                                        else -> ""
+                                                    },
                                                 style = MaterialTheme.typography.titleSmall)
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 TextButton(onClick = {
@@ -4814,7 +5097,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.86.0")
+                        Text("الإصدار 1.87.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
