@@ -1,4 +1,4 @@
-"""1.104.0: written/edited/hidden/deleted names reflect at once."""
+"""1.105.0: written/edited/hidden/deleted names reflect at once."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text(encoding='utf-8')
@@ -6,9 +6,9 @@ DB=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDat
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class LiveNameUpdatesInstantTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 105',GRADLE)
-        self.assertIn('versionName = "1.104.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.104.0")',MAIN)
+        self.assertIn('versionCode = 106',GRADLE)
+        self.assertIn('versionName = "1.105.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.105.0")',MAIN)
     def test_no_style_rebuild_on_name_actions(self):
         self.assertNotIn('clearAreaStyleTick, userNamesTick',MAIN)
         self.assertNotIn('userNamesSignature()',MAIN.split('fun layerStyleCacheKey')[1].split('fun placeLabelsFileUrl')[0])
@@ -25,7 +25,7 @@ class LiveNameUpdatesInstantTest(unittest.TestCase):
         self.assertIn('.put("nameKey", nameKey(row.name))',DB)
         self.assertIn('.put("lat", row.lat)',DB)
     def test_preserved(self):
-        for text in ('delay(5000)','الإرشاد مكتوب دون صوت','الاتجاه إلى هنا',
+        for text in ('delay(5000)','دون صوت عند بدء رسم الطريق','الاتجاه إلى هنا',
                      'هذا التنزيل لزيادة وضوح الخرائط الهجينة وخرائط الأقمار'):
             self.assertIn(text,MAIN)
 if __name__=='__main__': unittest.main()

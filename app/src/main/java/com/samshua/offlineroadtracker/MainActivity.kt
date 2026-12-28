@@ -790,9 +790,10 @@ private fun RoadTrackerApp(
     var returnLastSpokenAt by remember { mutableLongStateOf(0L) }
     // Hilal's next step: direction to a chosen point/place along
     // a real street route (dirt shortcut only when mapped and
-    // labelled), entirely offline. Written guidance only at
-    // this stage: he ordered the route voice stopped, while the
-    // saved-route return voice stays as it was.
+    // labelled), entirely offline. His clarification: voice is
+    // stopped only at the beginning of route drawing; during
+    // travel it guides turns, off-route, arrival and pause/resume,
+    // while every message also stays written.
     var goToTargetName by remember { mutableStateOf("") }
     var goToTargetPoint by remember { mutableStateOf<LatLng?>(null) }
     var goToStatus by remember { mutableStateOf("") }
@@ -805,6 +806,9 @@ private fun RoadTrackerApp(
     var goToRouteKind by remember { mutableStateOf("") }
     var goToComputing by remember { mutableStateOf(false) }
     var goToPaused by remember { mutableStateOf(false) }
+    var goToVoiceArmed by remember { mutableStateOf(false) }
+    var goToLastSpokenKey by remember { mutableStateOf("") }
+    var goToLastSpokenAt by remember { mutableLongStateOf(0L) }
     val savedDirectionsPreferences = remember {
         context.getSharedPreferences("saved_directions", android.content.Context.MODE_PRIVATE)
     }
@@ -1563,17 +1567,28 @@ private fun RoadTrackerApp(
         meters >= 100.0 -> String.format(Locale.US, "%.0f متر", meters)
         else -> String.format(Locale.US, "%.0f متر", meters)
     }
-    fun stopGoTo() {
+    fun speakGoTo(key: String, message: String, force: Boolean = false) {
+        if (!force && !goToVoiceArmed) return
+        val now = System.currentTimeMillis()
+        if (!force && key == goToLastSpokenKey &&
+            now - goToLastSpokenAt < 30_000L) return
+        goToLastSpokenKey = key; goToLastSpokenAt = now
+        navigationVoice(message)
+    }
+    fun stopGoTo(speak: Boolean = false) {
         if (goToTargetPoint == null) return
         val name = goToTargetName
+        val wasArmed = goToVoiceArmed
         goToTargetPoint = null; goToTargetName = ""; goToStatus = ""
         goToDistanceMeters = 0f; goToLocationPoint = null
         goToPreviousPoint = null; goToRoutePoints = emptyList()
         goToRouteTurns = emptyList(); goToRouteKind = ""
         goToComputing = false; goToNoRoute = false; goToNearestIndex = 0
-        goToPaused = false
+        goToPaused = false; goToVoiceArmed = false
+        goToLastSpokenKey = ""; goToLastSpokenAt = 0L
         locationMessage = "أُوقف الاتجاه إلى " + name
         mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
+        if (speak && wasArmed) navigationVoice(locationMessage)
     }
     fun startGoTo(name: String, point: LatLng) {
         // Independent of trip recording: starting route guidance
@@ -1593,12 +1608,13 @@ private fun RoadTrackerApp(
         goToPreviousPoint = null
         goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
         goToRouteKind = ""; goToNoRoute = false; goToNearestIndex = 0
-        goToPaused = false
+        goToPaused = false; goToVoiceArmed = false
+        goToLastSpokenKey = ""; goToLastSpokenAt = 0L
         recordingFollowZoomDone = false; tripPanelExpanded = true
         selectedMapCoordinate = null; offlineSearchResults = emptyList()
         showSavedPlaces = false; showSettings = false
         goToStatus = "الاتجاه إلى " + goToTargetName +
-            " يعمل دون إنترنت، والإرشاد مكتوب دون صوت في هذه المرحلة، بانتظار إشارة الموقع"
+            " يعمل دون إنترنت، دون صوت عند بدء رسم الطريق، ثم بالإرشاد الصوتي أثناء السير، بانتظار إشارة الموقع"
         locationMessage = goToStatus
         // mapView is declared later in this composable; the
         // already-created map instance is the same map, and a
@@ -1616,13 +1632,14 @@ private fun RoadTrackerApp(
             " • بقي " + goToDistanceText(goToDistanceMeters.toDouble()) +
             if (goToRouteKind.isNotBlank()) " • " + goToRouteKind else ""
         locationMessage = goToStatus
+        speakGoTo("pause", goToStatus, force = true)
     }
     // updateGoTo and computeGoToRoute call each other; local
     // functions cannot forward-reference, so compute is a var
     // assigned below and updateGoTo is declared before its users.
     var computeGoToRoute: (LatLng) -> Unit = {}
 
-    fun updateGoTo(point: LatLng) {
+    fun updateGoTo(point: LatLng, initialDraw: Boolean = false) {
         val target = goToTargetPoint ?: return
         currentLocationPoint = point
         // Paused: written guidance and distance updates stop, the route line
@@ -1634,8 +1651,10 @@ private fun RoadTrackerApp(
         goToBearingDegrees = bearing.toFloat()
         if (straightDistance <= 30.0) {
             val name = goToTargetName
+            val speakArrival = goToVoiceArmed && !initialDraw
             stopGoTo()
             locationMessage = "وصلت إلى " + name
+            if (speakArrival) navigationVoice(locationMessage)
             return
         }
         if (goToRoutePoints.size < 2) {
@@ -1647,6 +1666,7 @@ private fun RoadTrackerApp(
                     arabicCardinalDirection(bearing) + " • " +
                     goToDistanceText(straightDistance)
                 locationMessage = goToStatus
+                if (!initialDraw) speakGoTo("no-route", goToStatus)
             }
             return
         }
@@ -1675,8 +1695,10 @@ private fun RoadTrackerApp(
         goToDistanceMeters = remaining.toFloat()
         if (remaining <= 30.0) {
             val name = goToTargetName
+            val speakArrival = goToVoiceArmed && !initialDraw
             stopGoTo()
             locationMessage = "وصلت إلى " + name
+            if (speakArrival) navigationVoice(locationMessage)
             return
         }
         val remainingText = "بقي " + goToDistanceText(remaining)
@@ -1715,6 +1737,24 @@ private fun RoadTrackerApp(
             }
         }
         locationMessage = goToStatus
+        if (!initialDraw) {
+            if (nearestDistance > 60.0) {
+                speakGoTo("off-route", goToStatus)
+            } else {
+                val nextTurn = goToRouteTurns.firstOrNull {
+                    it.pointIndex > nearestIndex &&
+                        routeDistanceMeters(point, route[it.pointIndex]) <= 120.0 &&
+                        kotlin.math.abs(it.angleDegrees) >= 30.0
+                }
+                if (nextTurn != null) {
+                    speakGoTo("turn-" + nextTurn.pointIndex, goToStatus)
+                } else if (remaining >= 1000.0) {
+                    speakGoTo(
+                        "remaining-" + (remaining / 1000.0).toInt(),
+                        remainingText + " إلى " + goToTargetName)
+                }
+            }
+        }
         mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
     }
     fun resumeGoTo() {
@@ -1722,10 +1762,20 @@ private fun RoadTrackerApp(
         goToPaused = false
         goToStatus = "استؤنف إرشاد الطريق إلى " + goToTargetName
         locationMessage = goToStatus
-        // Same route continues; if it was never computed, the
-        // next location fix computes it from here.
-        goToLocationPoint?.let { updateGoTo(it) }
-            ?: currentLocationPoint?.let { updateGoTo(it) }
+        speakGoTo("resume", goToStatus, force = true)
+        // Same route continues; the immediate refresh stays written
+        // so resume is not followed by a second announcement, then
+        // travel guidance is armed again. If the route was never
+        // computed, the next location fix computes it from here.
+        val wasArmed = goToVoiceArmed
+        goToVoiceArmed = false
+        goToLocationPoint?.let { updateGoTo(it, initialDraw = true) }
+            ?: currentLocationPoint?.let { updateGoTo(it, initialDraw = true) }
+        if (goToTargetPoint != null && goToRoutePoints.size >= 2) {
+            goToVoiceArmed = true
+        } else {
+            goToVoiceArmed = wasArmed && goToRoutePoints.size >= 2
+        }
     }
     computeGoToRoute = compute@{ from ->
         val target = goToTargetPoint ?: return@compute
@@ -1756,6 +1806,9 @@ private fun RoadTrackerApp(
                         targetName + " في بيانات الطرق المنزّلة. لن أرسم خطًا مخترعًا عبر الصحراء"
                     locationMessage = goToStatus
                     mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
+                    // Written only at drawing; later travel updates
+                    // may speak the general direction.
+                    goToVoiceArmed = true
                 } else {
                     goToNoRoute = false
                     goToRoutePoints = route.points.map {
@@ -1770,7 +1823,12 @@ private fun RoadTrackerApp(
                         goToDistanceText(route.distanceMeters) + " • " + goToRouteKind
                     locationMessage = goToStatus
                     mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
-                    goToLocationPoint?.let { updateGoTo(it) }
+                    // No voice at the beginning of route drawing:
+                    // first guidance refresh is written only, then
+                    // voice is armed for travel from here on.
+                    goToVoiceArmed = false
+                    goToLocationPoint?.let { updateGoTo(it, initialDraw = true) }
+                    if (goToTargetPoint != null) goToVoiceArmed = true
                 }
             }
         }.start()
@@ -4484,7 +4542,7 @@ private fun RoadTrackerApp(
                                         " يعمل مع الإرشاد الصوتي دون إنترنت" },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color(0xFFE65100))
-                                Text("إرشاد الطريق مستقل عن تسجيل الرحلة • الشارع أولًا، وإن لم يوجد فطريق ترابي/مختصر مرسوم وموسوم بوضوح • الإرشاد مكتوب دون صوت في هذه المرحلة",
+                                Text("إرشاد الطريق مستقل عن تسجيل الرحلة • الشارع أولًا، وإن لم يوجد فطريق ترابي/مختصر مرسوم وموسوم بوضوح • دون صوت عند بدء رسم الطريق، ثم الإرشاد الصوتي أثناء السير والمكتوب باقٍ",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFF616161))
                                 Row(
@@ -4496,7 +4554,7 @@ private fun RoadTrackerApp(
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color(0xFFFF6D00),
                                         contentColor = Color.White),
-                                    onClick = { stopGoTo() }) {
+                                    onClick = { stopGoTo(speak = true) }) {
                                     Icon(Icons.Default.Close, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
                                     Text("إيقاف الاتجاه", maxLines = 1)
@@ -6254,7 +6312,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.104.0")
+                        Text("الإصدار 1.105.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -1,4 +1,4 @@
-"""1.104.0: name-manager boxes are compact rectangles fitting their info."""
+"""1.105.0: name-manager boxes are compact rectangles fitting their info."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -26,8 +26,8 @@ class NameManagerCompactCardsTest(unittest.TestCase):
                      "نسخ الإحداثيات", "حذف اسمي", "استعادة الأصلي"):
             self.assertIn(text, seg)
     def test_version(self):
-        self.assertIn("versionCode = 105", GRADLE)
-        self.assertIn('versionName = "1.104.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.104.0")', MAIN)
+        self.assertIn("versionCode = 106", GRADLE)
+        self.assertIn('versionName = "1.105.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.105.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-"""1.104.0 field screenshot: zooming out, a blue board appears then
+"""1.105.0 field screenshot: zooming out, a blue board appears then
 vanishes in all layers.
 
 Cause: the land fill came from the full-resolution GeoJSON world
@@ -25,9 +25,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class BlueBoardZoomOutTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 105", GRADLE)
-        self.assertIn('versionName = "1.104.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.104.0")', MAIN)
+        self.assertIn("versionCode = 106", GRADLE)
+        self.assertIn('versionName = "1.105.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.105.0")', MAIN)
 
     def test_land_fill_low_zoom_source_scales(self):
         self.assertIn('sources.put("world-land-base"', MGR)
@@ -50,11 +50,11 @@ class BlueBoardZoomOutTest(unittest.TestCase):
         self.assertIn('"world-boundaries$suffix"', MGR)
         self.assertIn("MAP_LABEL_RULES_VERSION = 190", MGR)
 
-    def test_routing_and_voice_off_preserved(self):
+    def test_routing_and_voice_start_only_preserved(self):
         self.assertIn("OfflineRoadRouter", MAIN + str(
             list((ROOT / "app/src/main/java/com/samshua"
                   / "offlineroadtracker").glob("OfflineRoadRouter.kt"))))
-        self.assertIn("route voice stopped", MAIN)
+        self.assertIn("دون صوت عند بدء رسم الطريق", MAIN)
 
 
 if __name__ == "__main__":

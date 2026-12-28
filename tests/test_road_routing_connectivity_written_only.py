@@ -1,7 +1,6 @@
-"""1.104.0: street/dirt routing connects (Hilal field failure:
-roads with a street and a dirt track all failed to route), and
-route guidance is written only at this stage (his order), while
-saved-route return voice stays."""
+"""1.105.0: street/dirt routing connects; voice is stopped only
+at the beginning of route drawing (Hilal clarification), then
+guides during travel, while saved-route return voice stays."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text()
@@ -10,9 +9,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class RoadRoutingConnectivityTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.104.0"', GRADLE)
-        self.assertIn("versionCode = 105", GRADLE)
-        self.assertIn('Text("الإصدار 1.104.0")', MAIN)
+        self.assertIn('versionName = "1.105.0"', GRADLE)
+        self.assertIn("versionCode = 106", GRADLE)
+        self.assertIn('Text("الإصدار 1.105.0")', MAIN)
     def test_manifest_asset_is_truth(self):
         self.assertIn('asset.optString("sourceLayer") != "roads"', ROUTER)
         self.assertIn('json.optString("layerType") == "road"', ROUTER)
@@ -38,13 +37,22 @@ class RoadRoutingConnectivityTest(unittest.TestCase):
         self.assertIn("allowDirt = false", ROUTER)
         self.assertIn("allowDirt = true", ROUTER)
         self.assertIn("لا يوجد طريق شارع ولا طريق ترابي/مختصر مرسوم إلى ", MAIN)
-    def test_route_voice_stopped_written_only(self):
-        self.assertNotIn("speakGoTo", MAIN)
-        self.assertNotIn("goToLastSpoken", MAIN)
+    def test_voice_only_stopped_at_route_drawing_start(self):
+        self.assertIn("var goToVoiceArmed", MAIN)
+        self.assertIn("fun speakGoTo(", MAIN)
         start = MAIN.index("fun startGoTo(")
-        end = MAIN.index("fun deleteDisplayedRoute()", start)
-        self.assertNotIn("navigationVoice", MAIN[start:end])
-        self.assertIn("الإرشاد مكتوب دون صوت في هذه المرحلة", MAIN)
+        pause = MAIN.index("fun pauseGoTo()", start)
+        self.assertNotIn("navigationVoice", MAIN[start:pause])
+        self.assertIn("goToVoiceArmed = false", MAIN[start:pause])
+        self.assertIn("دون صوت عند بدء رسم الطريق", MAIN)
+        self.assertIn("updateGoTo(it, initialDraw = true)", MAIN)
+        self.assertIn("if (goToTargetPoint != null) goToVoiceArmed = true", MAIN)
+        self.assertIn('speakGoTo("turn-" + nextTurn.pointIndex', MAIN)
+        self.assertIn('speakGoTo("off-route"', MAIN)
+        self.assertIn("val speakArrival = goToVoiceArmed && !initialDraw", MAIN)
+        self.assertIn('speakGoTo("pause"', MAIN)
+        self.assertIn('speakGoTo("resume"', MAIN)
+        self.assertNotIn("الإرشاد مكتوب دون صوت في هذه المرحلة", MAIN)
         # Saved-route return voice is a separate stage: preserved.
         self.assertIn("الرجوع بالمسار مع الإرشاد الصوتي", MAIN)
         self.assertIn("speakReturnGuidance", MAIN)
