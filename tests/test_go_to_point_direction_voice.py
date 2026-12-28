@@ -42,6 +42,10 @@ class GoToRoadRouteVoiceTest(unittest.TestCase):
         self.assertIn("أنت بعيد عن الطريق", MAIN)
         self.assertIn("وصلت إلى ", MAIN)
         self.assertIn("إيقاف الاتجاه", MAIN)
+        self.assertIn("fun pauseGoTo()", MAIN)
+        self.assertIn("fun resumeGoTo()", MAIN)
+        self.assertIn("إرشاد الطريق موقوف مؤقتًا إلى ", MAIN)
+        self.assertIn("if (goToPaused) return", MAIN)
     def test_preserves_return_and_recording(self):
         self.assertIn("الرجوع بالمسار مع الإرشاد الصوتي", MAIN)
         self.assertNotIn("أوقف التسجيل أولًا لبدء الاتجاه", MAIN)

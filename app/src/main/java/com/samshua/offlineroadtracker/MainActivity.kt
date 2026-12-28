@@ -777,6 +777,7 @@ private fun RoadTrackerApp(
     var goToRouteTurns by remember { mutableStateOf<List<RoadRouteTurn>>(emptyList()) }
     var goToRouteKind by remember { mutableStateOf("") }
     var goToComputing by remember { mutableStateOf(false) }
+    var goToPaused by remember { mutableStateOf(false) }
     var goToNoRoute by remember { mutableStateOf(false) }
     var goToNearestIndex by remember { mutableIntStateOf(0) }
     var goToComputedAt by remember { mutableLongStateOf(0L) }
@@ -1424,6 +1425,7 @@ private fun RoadTrackerApp(
         goToPreviousPoint = null; goToRoutePoints = emptyList()
         goToRouteTurns = emptyList(); goToRouteKind = ""
         goToComputing = false; goToNoRoute = false; goToNearestIndex = 0
+        goToPaused = false
         locationMessage = "أُوقف الاتجاه إلى " + name
         if (speak) navigationVoice("تم إيقاف الاتجاه")
         mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
@@ -1448,6 +1450,7 @@ private fun RoadTrackerApp(
         goToPreviousPoint = null; goToLastSpokenKey = ""; goToLastSpokenAt = 0L
         goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
         goToRouteKind = ""; goToNoRoute = false; goToNearestIndex = 0
+        goToPaused = false
         recordingFollowZoomDone = false; tripPanelExpanded = true
         selectedMapCoordinate = null; offlineSearchResults = emptyList()
         showSavedPlaces = false; showSettings = false
@@ -1465,6 +1468,28 @@ private fun RoadTrackerApp(
             navigationVoice("بدأ الاتجاه إلى " + goToTargetName +
                 ". بانتظار إشارة الموقع لحساب الطريق على الشوارع")
         }
+    }
+    fun pauseGoTo() {
+        if (goToTargetPoint == null || goToPaused) return
+        goToPaused = true
+        goToStatus = "إرشاد الطريق موقوف مؤقتًا إلى " + goToTargetName +
+            " • بقي " + goToDistanceText(goToDistanceMeters.toDouble()) +
+            if (goToRouteKind.isNotBlank()) " • " + goToRouteKind else ""
+        locationMessage = goToStatus
+        navigationVoice("تم إيقاف إرشاد الطريق مؤقتًا")
+    }
+    fun resumeGoTo() {
+        if (goToTargetPoint == null || !goToPaused) return
+        goToPaused = false
+        goToLastSpokenKey = ""; goToLastSpokenAt = 0L
+        goToStatus = "استؤنف إرشاد الطريق إلى " + goToTargetName
+        locationMessage = goToStatus
+        navigationVoice("استؤنف إرشاد الطريق إلى " + goToTargetName +
+            ". بقي " + goToDistanceText(goToDistanceMeters.toDouble()))
+        // Same route continues; if it was never computed, the
+        // next location fix computes it from here.
+        goToLocationPoint?.let { updateGoTo(it) }
+            ?: currentLocationPoint?.let { updateGoTo(it) }
     }
     fun computeGoToRoute(from: LatLng) {
         val target = goToTargetPoint ?: return
@@ -1524,6 +1549,10 @@ private fun RoadTrackerApp(
     fun updateGoTo(point: LatLng) {
         val target = goToTargetPoint ?: return
         currentLocationPoint = point
+        // Paused: voice and distance updates stop, the route line
+        // and target stay, and resume continues the same route.
+        // Separate from recording pause/stop.
+        if (goToPaused) return
         val straightDistance = routeDistanceMeters(point, target)
         val bearing = routeBearingDegrees(point, target)
         goToBearingDegrees = bearing.toFloat()
@@ -4141,7 +4170,11 @@ private fun RoadTrackerApp(
                                 Text("إرشاد الطريق مستقل عن تسجيل الرحلة • الشارع أولًا، وإن لم يوجد فطريق ترابي/مختصر مرسوم وموسوم بوضوح",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFF616161))
-                                Button(modifier = Modifier.fillMaxWidth().height(52.dp),
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                Button(modifier = Modifier.weight(1f).height(52.dp),
                                     shape = RoundedCornerShape(26.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color(0xFFFF6D00),
@@ -4150,6 +4183,24 @@ private fun RoadTrackerApp(
                                     Icon(Icons.Default.Close, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
                                     Text("إيقاف الاتجاه", maxLines = 1)
+                                }
+                                Button(modifier = Modifier.weight(1f).height(52.dp),
+                                    shape = RoundedCornerShape(26.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFF9A825),
+                                        contentColor = Color.White),
+                                    onClick = {
+                                        if (goToPaused) resumeGoTo() else pauseGoTo()
+                                    }) {
+                                    Icon(
+                                        if (goToPaused) Icons.Default.PlayArrow
+                                        else Icons.Default.Pause,
+                                        contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (goToPaused) "استئناف" else "إيقاف مؤقت",
+                                        maxLines = 1)
+                                }
                                 }
                             }
                             // Hilal: pause sits beside stop and appears

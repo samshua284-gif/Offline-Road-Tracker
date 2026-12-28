@@ -57,8 +57,10 @@ class LocationZoomPauseTest(unittest.TestCase):
         self.assertIn("TripTrackingService.ACTION_PAUSE", MAIN)
         self.assertIn("TripTrackingService.ACTION_RESUME", MAIN)
         self.assertIn("Icons.Default.Pause", MAIN)
-        # Pause button comes after the stop/start button in the row.
-        self.assertLess(MAIN.index('"إيقاف" else "يبدأ"'), MAIN.index('"إيقاف مؤقت"'))
+        # Recording pause button comes after the stop/start button
+        # in the row (route-guidance pause is a separate button).
+        self.assertLess(MAIN.index('"إيقاف" else "يبدأ"'),
+                        MAIN.index('TripTrackingService.ACTION_PAUSE'))
 
     def test_pause_freezes_duration_and_distance(self):
         self.assertIn("ACTION_PAUSE", SERVICE)
