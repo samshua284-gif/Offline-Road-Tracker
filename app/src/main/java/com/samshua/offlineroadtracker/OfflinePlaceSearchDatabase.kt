@@ -13,6 +13,12 @@ import java.util.zip.ZipInputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class UserMapName(val name: String, val latitude: Double, val longitude: Double)
+internal data class UserNameOverride(
+    val key: String, val originalName: String, val customName: String,
+    val hidden: Boolean, val latitude: Double, val longitude: Double
+)
+
 internal data class OfflineAlternateName(
     val name: String,
     val language: String = "",
@@ -536,7 +542,42 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
      * place from two sources is drawn once (HOT geometry-backed first).
      * Each feature carries minZoom, priority, textSize and colour.
      */
-    fun mapLabelFeaturesJson(limit: Int = 30000): String {
+    /** Nearest built-in named place to a long-press, for local edit/hide. */
+    fun nearestPlace(latitude: Double, longitude: Double): OfflinePlaceResult? {
+        val lonScale = kotlin.math.cos(Math.toRadians(latitude)).coerceAtLeast(0.2)
+        return runCatching {
+            readableDatabase.rawQuery(
+                """SELECT name, latitude, longitude, category, country_code,
+                          name_ar, name_source, source_id, alternate_names, name_language
+                   FROM places
+                   WHERE latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?
+                   ORDER BY ((latitude - ?) * (latitude - ?)) +
+                            ((longitude - ?) * ? * (longitude - ?) * ?)
+                   LIMIT 1""".trimIndent(),
+                arrayOf(
+                    (latitude - 0.08).toString(), (latitude + 0.08).toString(),
+                    (longitude - 0.08).toString(), (longitude + 0.08).toString(),
+                    latitude.toString(), latitude.toString(),
+                    longitude.toString(), lonScale.toString(),
+                    longitude.toString(), lonScale.toString()
+                )
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else OfflinePlaceResult(
+                    cursor.getString(0) ?: "", cursor.getDouble(1), cursor.getDouble(2),
+                    cursor.getString(3) ?: "", cursor.getString(4) ?: "",
+                    cursor.getString(5)?.takeIf { it.isNotBlank() },
+                    cursor.getString(6) ?: "", cursor.getString(7) ?: "",
+                    cursor.getString(8) ?: "", nameLanguage = cursor.getString(9) ?: ""
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun mapLabelFeaturesJson(
+        limit: Int = 30000,
+        userNames: List<UserMapName> = emptyList(),
+        overrides: List<UserNameOverride> = emptyList()
+    ): String {
         fun nameKey(raw: String): String {
             // One key per real place however sources spell it: Arabic
             // hamza/alef and ya/ta-marbuta variants, diacritics and
@@ -557,13 +598,14 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         }
         data class Row(val name: String, val altName: String, val category: String,
                        val source: String, val lat: Double, val lon: Double,
-                       val alternateNames: List<String> = emptyList())
+                       val alternateNames: List<String> = emptyList(),
+                       val sourceId: String = "")
         val rows = mutableListOf<Row>()
         readableDatabase.rawQuery(
             // Every searchable name also draws on the map in all four
             // layers — names must not live only in search results
             // (field report). No category filter here.
-            """SELECT name, name_ar, latitude, longitude, category, name_source, alternate_names FROM places
+            """SELECT name, name_ar, latitude, longitude, category, name_source, alternate_names, source_id FROM places
                ORDER BY name""".trimIndent(), null
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -583,9 +625,36 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 rows.add(Row(display, cursor.getString(0) ?: "",
                     cursor.getString(4) ?: "", cursor.getString(5) ?: "", lat, lon,
                     (cursor.getString(6) ?: "").split('|')
-                        .map { it.trim() }.filter { it.isNotBlank() }))
+                        .map { it.trim() }.filter { it.isNotBlank() },
+                    cursor.getString(7) ?: ""))
             }
         }
+        // User names win over built-ins at the same spot; overrides
+        // rename/hide built-ins locally only, source rows stay intact
+        // and restore simply removes the override.
+        fun overrideFor(row: Row): UserNameOverride? = overrides.firstOrNull { o ->
+            (o.key.isNotBlank() && o.key == row.source + "|" + row.sourceId) ||
+            (nameKey(o.originalName) in (listOf(row.name, row.altName) + row.alternateNames)
+                .map { nameKey(it) } &&
+                kotlin.math.abs(o.latitude - row.lat) <= 0.30 &&
+                kotlin.math.abs(o.longitude - row.lon) <= 0.30)
+        }
+        val effectiveRows = rows.mapNotNull { row ->
+            val o = overrideFor(row)
+            when {
+                o == null -> row
+                o.hidden -> null
+                o.customName.isNotBlank() -> row.copy(
+                    name = o.customName,
+                    alternateNames = row.alternateNames + row.name + o.originalName)
+                else -> row
+            }
+        }.toMutableList()
+        userNames.filter { it.name.isNotBlank() }.forEach { user ->
+            effectiveRows.add(Row(user.name.trim(), "", "user:place", "user",
+                user.latitude, user.longitude))
+        }
+        rows.clear(); rows.addAll(effectiveRows)
         // HOT waterways already carry line labels in every vector package;
         // remember them only to suppress a duplicate GeoNames point label.
         val vectorWaterwayKeys = rows
@@ -599,6 +668,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         val features = JSONArray()
         val ordered = rows.sortedWith(compareBy<Row> { row ->
             when {
+                row.category == "user:place" -> -1
                 row.category == "place:city" -> 0
                 row.category == "place:town" -> 1
                 row.category.startsWith("mountain:") -> 2
@@ -638,6 +708,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             // enter as the user zooms in, and collision placement
             // (allow-overlap=false) thins the rest by priority.
             val (minZoom, priority, textSize) = when {
+                row.category == "user:place" -> Triple(8, 0, 13.0)
                 row.category == "place:city" -> Triple(5, 1, 15.0)
                 row.category == "place:town" -> Triple(7, 2, 13.0)
                 row.category.startsWith("mountain:") -> Triple(9, 3, 11.5)
@@ -663,9 +734,10 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 row.lat <= 17.2 && row.lon in 52.0..59.9 -> "bottom"
                 else -> "center"
             }
-            val color = when (family) {
-                "waterway", "valley" -> "#1D5F7A"
-                "mountain", "relief" -> "#6B4A2A"
+            val color = when {
+                row.category == "user:place" -> "#6A1B9A"
+                family == "waterway" || family == "valley" -> "#1D5F7A"
+                family == "mountain" || family == "relief" -> "#6B4A2A"
                 else -> "#1F2A33"
             }
             features.put(

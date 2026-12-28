@@ -8,7 +8,7 @@ class MapInterfaceLayoutTest(unittest.TestCase):
         self.assertNotIn('"مسجل الطريق"', MAIN)
     def test_three_controls_only_in_settings(self):
         settings=MAIN.index('Text("الأماكن والمسار"')
-        for label in ['استيراد بيانات الأماكن','الأماكن المحفوظة (${savedPlaces.size})']:
+        for label in ['استيراد بيانات الأماكن','إدارة أسماء الخريطة (${savedPlaces.size + nameOverrides.size})']:
             self.assertEqual(MAIN.count(label),1,label)
             self.assertGreater(MAIN.index(label),settings)
         # hide-track also remains in trip-details dialog, but map copy is gone:
@@ -29,8 +29,8 @@ class MapInterfaceLayoutTest(unittest.TestCase):
         self.assertEqual(MAIN.count('contentColor = Color(0xFF616161)'),5)
         self.assertGreaterEqual(MAIN.count('tint = Color(0xFF616161)'),4)
     def test_version(self):
-        self.assertIn('versionCode = 80',GRADLE); self.assertIn('versionName = "1.79.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.79.0")',MAIN)
+        self.assertIn('versionCode = 81',GRADLE); self.assertIn('versionName = "1.80.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.80.0")',MAIN)
         self.assertIn('contentDescription = "البوصلة"',MAIN)
         self.assertIn('addOnCameraMoveListener',MAIN)
         self.assertIn('.bearing(0.0)',MAIN)

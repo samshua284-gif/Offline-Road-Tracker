@@ -1,4 +1,4 @@
-"""1.79.0: At-Tahayim + census localities + small sites around it,
+"""1.80.0: At-Tahayim + census localities + small sites around it,
 and faster deep-zoom layer switching (Hilal field reports)."""
 import pathlib
 import unittest
@@ -13,9 +13,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class TahayimSupplementDeepZoomSwitchTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 80", GRADLE)
-        self.assertIn('versionName = "1.79.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.79.0")', MAIN)
+        self.assertIn("versionCode = 81", GRADLE)
+        self.assertIn('versionName = "1.80.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.80.0")', MAIN)
 
     def test_tahayim_variants(self):
         for variant in ["الطحايم", "الطحائم", "Tahayem", "Al Tahayem", "Al Tahayam"]:

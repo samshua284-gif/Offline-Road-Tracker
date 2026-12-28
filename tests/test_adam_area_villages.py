@@ -1,4 +1,4 @@
-"""1.79.0: Adam-area villages Hilal could not find, plus the Adam
+"""1.80.0: Adam-area villages Hilal could not find, plus the Adam
 census locality audit (GeoNames CC-BY coordinates/spellings)."""
 import pathlib
 import unittest
@@ -11,9 +11,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class AdamAreaVillagesTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 80", GRADLE)
-        self.assertIn('versionName = "1.79.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.79.0")', MAIN)
+        self.assertIn("versionCode = 81", GRADLE)
+        self.assertIn('versionName = "1.80.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.80.0")', MAIN)
         self.assertIn("PLACES_SEED_VERSION = 124", MAIN)
 
     def test_hilal_villages_with_his_spellings(self):
