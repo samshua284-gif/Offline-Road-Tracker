@@ -1,13 +1,13 @@
-"""1.115.0: written names draw on map; manager show is name plus pin."""
+"""1.116.0: written names draw on map; manager show is name plus pin."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text(encoding='utf-8')
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class WrittenNamesVisibleTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 116',GRADLE)
-        self.assertIn('versionName = "1.115.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.115.0")',MAIN)
+        self.assertIn('versionCode = 117',GRADLE)
+        self.assertIn('versionName = "1.116.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.116.0")',MAIN)
     def test_local_font_and_repair_every_apply(self):
         for text in ('textFont(arrayOf("Noto Sans Regular"))',
                      'style.getLayer("user-names-live-labels") as? SymbolLayer',

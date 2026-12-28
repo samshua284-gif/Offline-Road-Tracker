@@ -1,4 +1,4 @@
-"""1.115.0: layer switching very slow now, sometimes hangs (Hilal).
+"""1.116.0: layer switching very slow now, sometimes hangs (Hilal).
 
 Audit of the recent startup/layers fixes found the causes:
 - prebuilding other layers waited 8 s, spaced builds 750 ms,
@@ -34,9 +34,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class LayerSwitchFastAgainTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 116", GRADLE)
-        self.assertIn('versionName = "1.115.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.115.0")', MAIN)
+        self.assertIn("versionCode = 117", GRADLE)
+        self.assertIn('versionName = "1.116.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.116.0")', MAIN)
 
     def test_prebuild_all_four_without_giving_up(self):
         self.assertIn("delay(250L)", MAIN)
@@ -44,7 +44,7 @@ class LayerSwitchFastAgainTest(unittest.TestCase):
         self.assertIn('installedMapPackages.filter { it.region == "OM" }', MAIN)
         self.assertIn("layerStyleCache.keys.retainAll(currentKeys)", MAIN)
         # The eight second wait survives only as the watchdog.
-        self.assertEqual(MAIN.count("delay(8000L)"), 1)
+        self.assertEqual(MAIN.count("delay(8000L)"), 0)  # false-alarm watchdog removed
         self.assertNotIn("delay(750L)", MAIN)
 
     def test_cache_keys_ignore_status_text(self):

@@ -58,6 +58,8 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -1021,6 +1023,30 @@ private fun RoadTrackerApp(
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var mapStyleReady by remember { mutableStateOf(false) }
     var mapStartupTimedOut by remember { mutableStateOf(false) }
+    // A style build is progress, not a failure. First activation
+    // of a layer after the complete pack legitimately builds its
+    // style and labels, and a transient load failure during the
+    // pack swap rebuilds itself; Hilal saw the delayed-layer card
+    // appear then vanish in both cases. The watchdog therefore
+    // measures from the latest load/rebuild/install change and
+    // only reports a genuine, sustained failure.
+    var mapStyleLoadGeneration by remember { mutableIntStateOf(0) }
+    var mapStyleLoadStartedAt by remember {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
+    var mapStyleLoadInProgress by remember { mutableStateOf(false) }
+    fun beginMapStyleLoad() {
+        mapStyleLoadGeneration++
+        mapStyleLoadStartedAt = System.currentTimeMillis()
+        mapStyleLoadInProgress = true
+        mapStartupTimedOut = false
+    }
+    LaunchedEffect(mapStyleReady) {
+        if (mapStyleReady) {
+            mapStyleLoadInProgress = false
+            mapStartupTimedOut = false
+        }
+    }
     var styleFailureHandledFor by remember { mutableStateOf<String?>(null) }
     var lastAppliedMaxZoom by remember { mutableStateOf<Double?>(null) }
     // Identity of the downloaded-area set: any download, upgrade
@@ -1322,9 +1348,42 @@ private fun RoadTrackerApp(
     }
     // Watchdog: if no style becomes ready, Hilal gets a working
     // retry / layer choice instead of a dead splash or blank map.
-    LaunchedEffect(activeOfflineMapPackageId, clearAreaStyleTick) {
-        delay(8000L)
-        if (!mapStyleReady) mapStartupTimedOut = true
+    // It restarts on every load, rebuild and pack-install change,
+    // stays silent while a download/install is running or a style
+    // is still building within its grace window, and only shows
+    // after 30 seconds with no ready style at all. Eight seconds
+    // from composition was a false alarm on first layer
+    // activation after the complete pack (field report).
+    LaunchedEffect(
+        activeOfflineMapPackageId, clearAreaStyleTick,
+        installedPackagesSignature, mapStyleLoadGeneration
+    ) {
+        val generation = mapStyleLoadGeneration
+        val waitStartedAt = System.currentTimeMillis()
+        while (true) {
+            delay(1000L)
+            if (mapStyleReady) {
+                mapStartupTimedOut = false
+                return@LaunchedEffect
+            }
+            if (generation != mapStyleLoadGeneration) {
+                return@LaunchedEffect
+            }
+            val downloadActive = offlineDownloadWorkInfos.any { workInfo ->
+                workInfo.state == WorkInfo.State.RUNNING ||
+                    workInfo.state == WorkInfo.State.ENQUEUED ||
+                    workInfo.state == WorkInfo.State.BLOCKED
+            }
+            val now = System.currentTimeMillis()
+            if (!downloadActive &&
+                now - waitStartedAt >= 30000L &&
+                now - mapStyleLoadStartedAt >= 30000L
+            ) {
+                mapStyleLoadInProgress = false
+                mapStartupTimedOut = true
+                return@LaunchedEffect
+            }
+        }
     }
     // Zoom never stops by position (Hilal's field order): satellite
     // and hybrid always reach zoom 18, inside or outside a clear
@@ -2564,6 +2623,13 @@ val installed = stream.use {
     // report: switching delayed a little). No time is promised;
     // the removed work is the manifest/overlay/label rebuild.
     val layerStyleCache = remember { mutableMapOf<String, String>() }
+    // One build per layer style at a time: background prewarming
+    // and Hilal's first tap after the complete pack used to build
+    // the same style twice concurrently, doubling the wait that
+    // tripped the delayed-layer card.
+    val layerStyleBuildsInFlight = remember {
+        mutableMapOf<String, CompletableDeferred<String?>>()
+    }
     fun layerStyleCacheKey(
         selectedPackageId: String, areasSignature: String
     ): String {
@@ -2652,6 +2718,45 @@ val installed = stream.use {
         return cached
     }
     suspend fun buildLayerStyle(
+        selectedPackageId: String, areasSignature: String
+    ): String? {
+        val buildKey = layerStyleCacheKey(selectedPackageId, areasSignature)
+        while (true) {
+            val (deferred, owner) = synchronized(layerStyleBuildsInFlight) {
+                layerStyleBuildsInFlight[buildKey]?.let { it to false }
+                    ?: (CompletableDeferred<String?>().also {
+                        layerStyleBuildsInFlight[buildKey] = it
+                    } to true)
+            }
+            if (!owner) {
+                try {
+                    return deferred.await()
+                } catch (cancelled: CancellationException) {
+                    // The building coroutine was restarted (layer
+                    // tap); retry as/for the new build instead of
+                    // failing this activation.
+                    continue
+                }
+            }
+            try {
+                val built = cachedLayerStyle(selectedPackageId, areasSignature)
+                    ?: buildLayerStyleOnce(selectedPackageId, areasSignature)
+                if (built != null) layerStyleCache[buildKey] = built
+                deferred.complete(built)
+                return built
+            } catch (failure: Throwable) {
+                deferred.completeExceptionally(failure)
+                throw failure
+            } finally {
+                synchronized(layerStyleBuildsInFlight) {
+                    if (layerStyleBuildsInFlight[buildKey] === deferred) {
+                        layerStyleBuildsInFlight.remove(buildKey)
+                    }
+                }
+            }
+        }
+    }
+    suspend fun buildLayerStyleOnce(
         selectedPackageId: String, areasSignature: String
     ): String? {
             return withContext(Dispatchers.IO) {
@@ -2786,7 +2891,14 @@ val installed = stream.use {
         delay(250L)
         val packs = installedMapPackages.filter { it.region == "OM" }
             .sortedBy {
-                if (it.packageId == activeOfflineMapPackageId) 1 else 0
+                when {
+                    // First activation after the complete pack is
+                    // usually the road layer: warm it first.
+                    activeOfflineMapPackageId == null &&
+                        it.layerType == "road" -> 0
+                    it.packageId == activeOfflineMapPackageId -> 2
+                    else -> 1
+                }
             }
         val currentKeys = packs.map {
             layerStyleCacheKey(it.packageId, clearAreasSignature)
@@ -2812,6 +2924,7 @@ val installed = stream.use {
         val map = mapInstance ?: return@LaunchedEffect
         val selectedPackageId = activeOfflineMapPackageId
         if (selectedPackageId != null) {
+            beginMapStyleLoad()
             // Package scan is deferred for fast opening. Until it
             // finishes, the restored last layer stays on screen;
             // an empty temporary list must never clear it.
@@ -2874,6 +2987,7 @@ val installed = stream.use {
             return@LaunchedEffect
         }
 
+        beginMapStyleLoad()
         val standaloneAreas = withContext(Dispatchers.IO) {
             clearAreaManager.completeAreas()
         }
@@ -2967,14 +3081,21 @@ val installed = stream.use {
                 val failureKey = (activeOfflineMapPackageId ?: "none") +
                     "|" + clearAreaStyleTick
                 if (styleFailureHandledFor != failureKey) {
+                    // Transient failure while packs/styles swap
+                    // (first activation after the complete pack):
+                    // rebuild silently; the card is only for a
+                    // failure that survives the rebuild.
                     styleFailureHandledFor = failureKey
                     lastAppliedStyleJson = null
                     mapStyleReady = false
-                    mapStartupTimedOut = true
+                    mapStartupTimedOut = false
                     Thread {
                         runCatching { lastLayerStyleFile().delete() }
                     }.start()
                     clearAreaStyleTick++
+                } else if (!mapStyleReady) {
+                    mapStyleLoadInProgress = false
+                    mapStartupTimedOut = true
                 }
             }
             getMapAsync { map ->
@@ -6936,7 +7057,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.115.0")
+                        Text("الإصدار 1.116.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
