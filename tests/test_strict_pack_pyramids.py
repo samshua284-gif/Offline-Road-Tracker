@@ -19,9 +19,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class StrictPackPyramids(unittest.TestCase):
     def test_version_1_25_0(self):
-        self.assertIn("versionCode = 83", GRADLE)
-        self.assertIn('versionName = "1.82.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.82.0")', MAIN)
+        self.assertIn("versionCode = 84", GRADLE)
+        self.assertIn('versionName = "1.83.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.83.0")', MAIN)
 
     def test_terrain_builds_explicit_overview_pyramid_to_zoom0(self):
         # gdal_translate MBTILES alone writes only the base zoom; the

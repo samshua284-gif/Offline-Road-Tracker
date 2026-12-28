@@ -1639,28 +1639,96 @@ private fun RoadTrackerApp(
             searchStatus = "أدخل اسم مكان أو إحداثيات للبحث"
             return
         }
-        val numberPattern = Regex("[+-]?\\d+(?:\\.\\d+)?")
-        val numbers = numberPattern.findAll(query).mapNotNull { it.value.toDoubleOrNull() }.toList()
-        if (numbers.size == 2) {
-            val upper = query.uppercase(Locale.ROOT)
-            var latitude = numbers[0]
-            var longitude = numbers[1]
-            if (upper.contains("S")) latitude = -kotlin.math.abs(latitude)
-            if (upper.contains("N")) latitude = kotlin.math.abs(latitude)
-            if (upper.contains("W")) longitude = -kotlin.math.abs(longitude)
-            if (upper.contains("E")) longitude = kotlin.math.abs(longitude)
-            if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
-                searchStatus = "الإحداثيات خارج النطاق الصحيح"
+        // Coordinate search is one parser for every written form:
+        // Arabic-Indic/Eastern/Western digits, Arabic decimal and
+        // comma separators, either axis order, explicit labels,
+        // hemisphere words/letters, decimal degrees and DMS. The
+        // field fault was Arabic digits falling through to name
+        // search and reporting no local result.
+        when (val coordinate = CoordinateSearch.parse(query)) {
+            is CoordinateSearchResult.Parsed -> {
+                val latitude = coordinate.latitude
+                val longitude = coordinate.longitude
+                val userSnapshot = savedPlaces
+                val overrideSnapshot = nameOverrides
+                Thread {
+                    fun distance2(lat: Double, lon: Double): Double {
+                        val dLat = lat - latitude
+                        val dLon = (lon - longitude) *
+                            kotlin.math.cos(Math.toRadians(latitude))
+                        return dLat * dLat + dLon * dLon
+                    }
+                    val candidates = mutableListOf<Pair<Double, String>>()
+                    userSnapshot.forEach { place ->
+                        candidates += distance2(place.latitude, place.longitude) to place.name
+                    }
+                    overrideSnapshot
+                        .filter { !it.hidden && it.customName.isNotBlank() }
+                        .forEach { o ->
+                            candidates += distance2(o.latitude, o.longitude) to o.customName
+                        }
+                    runCatching {
+                        offlinePlaceDatabase.nearestPlace(latitude, longitude)
+                    }.getOrNull()?.let { builtIn ->
+                        val override = overrideSnapshot.firstOrNull { o ->
+                            (o.key.isNotBlank() &&
+                                o.key == builtIn.nameSource + "|" + builtIn.sourceId) ||
+                                (o.originalName == builtIn.displayName &&
+                                    kotlin.math.abs(o.latitude - builtIn.latitude) <= 0.30 &&
+                                    kotlin.math.abs(o.longitude - builtIn.longitude) <= 0.30)
+                        }
+                        if (override == null) {
+                            candidates += distance2(
+                                builtIn.latitude, builtIn.longitude
+                            ) to builtIn.displayName
+                        }
+                    }
+                    // About 50 km: nearer than that is a useful nearest
+                    // name; farther would mislead more than help.
+                    val nearestName = candidates.minByOrNull { it.first }
+                        ?.takeIf { it.first <= 0.45 * 0.45 }?.second
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (searchText.trim() != query) return@post
+                        val category = nearestName?.let { "أقرب اسم: $it" }
+                            ?: "اضغط للانتقال إلى النقطة"
+                        val result = OfflinePlaceResult(
+                            "الإحداثية المحددة", latitude, longitude,
+                            category, "", "الإحداثية المحددة",
+                            "coordinate", "coordinate")
+                        if (autoSelectSingle) {
+                            val point = LatLng(latitude, longitude)
+                            mapView.getMapAsync { map ->
+                                map.animateCamera(
+                                    org.maplibre.android.camera.CameraUpdateFactory
+                                        .newLatLngZoom(point, 15.0))
+                                showSearchMarker(
+                                    map, point, nearestName ?: "الإحداثية المحددة")
+                                selectedMapCoordinate = null
+                            }
+                            offlineSearchResults = emptyList()
+                            searchStatus = nearestName?.let {
+                                "وصلت إلى الإحداثية • أقرب اسم: $it"
+                            } ?: "وصلت إلى الإحداثية المحددة"
+                        } else {
+                            offlineSearchResults = listOf(result)
+                            searchStatus = nearestName?.let {
+                                "إحداثية صحيحة • أقرب اسم: $it • اضغطها للانتقال"
+                            } ?: "إحداثية صحيحة • اضغطها للانتقال إلى النقطة"
+                        }
+                    }
+                }.start()
                 return
             }
-            val point = LatLng(latitude, longitude)
-            mapView.getMapAsync { map ->
-                map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
-                showSearchMarker(map, point, "الموقع المحدد")
-                selectedMapCoordinate = null
-                searchStatus = ""
+            is CoordinateSearchResult.Invalid -> {
+                searchStatus = if (coordinate.incomplete && !autoSelectSingle) {
+                    "أكمل الإحداثية: خط العرض ثم خط الطول"
+                } else {
+                    "الإحداثيات غير صحيحة. اكتب خط العرض ثم خط الطول " +
+                        "بالأرقام العربية أو الإنجليزية، أو بالدرجات والدقائق والثواني."
+                }
+                return
             }
-            return
+            CoordinateSearchResult.NotCoordinate -> Unit
         }
         searchStatus = "جارٍ البحث في قاعدة الأماكن المحفوظة على الجهاز..."
         Thread {
@@ -4530,7 +4598,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.82.0")
+                        Text("الإصدار 1.83.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
