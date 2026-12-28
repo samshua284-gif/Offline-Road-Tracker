@@ -343,6 +343,25 @@ internal fun arabicCardinalDirection(bearing: Double): String = when {
 
 private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double)
 
+// Legacy saved names could share an id (missing-id fallback was the
+// list index). Give every user name its own id once, preserving all
+// names, so deleting one can never delete a nearby namesake.
+private fun uniqueSavedPlaceIds(items: List<SavedPlace>): List<SavedPlace> {
+    var nextId = maxOf(items.maxOfOrNull { it.id } ?: 0L, 0L)
+    val seen = mutableSetOf<Long>()
+    return items.map { place ->
+        if (place.id > 0L && seen.add(place.id)) place
+        else place.copy(id = ++nextId).also { seen.add(it.id) }
+    }
+}
+
+// Remove exactly the selected occurrence (full identity), never
+// every item that merely shares an id, name or nearby position.
+private fun <T> removeExactlyOne(items: List<T>, target: T): List<T> {
+    val index = items.indexOf(target)
+    return if (index < 0) items else items.filterIndexed { i, _ -> i != index }
+}
+
 // A saved direction: a named target Hilal can reopen and start
 // again. Separate from saved recorded routes and clear areas.
 private data class SavedDirection(
@@ -919,18 +938,30 @@ private fun RoadTrackerApp(
     var savedPlaces by remember {
         mutableStateOf(runCatching {
             val array = JSONArray(savedPlacesPreferences.getString("items", "[]") ?: "[]")
-            (0 until array.length()).mapNotNull { index ->
+            val parsed = (0 until array.length()).mapNotNull { index ->
                 val item = array.optJSONObject(index) ?: return@mapNotNull null
                 val lat = item.optDouble("latitude", Double.NaN)
                 val lon = item.optDouble("longitude", Double.NaN)
                 if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) null
-                else SavedPlace(item.optLong("id", index.toLong()), item.optString("name"), lat, lon)
+                else SavedPlace(if (item.has("id")) item.optLong("id") else 0L,
+                    item.optString("name"), lat, lon)
             }
+            val unique = uniqueSavedPlaceIds(parsed)
+            if (unique != parsed) {
+                val migrated = JSONArray()
+                unique.forEach { place -> migrated.put(JSONObject().apply {
+                    put("id", place.id); put("name", place.name)
+                    put("latitude", place.latitude); put("longitude", place.longitude)
+                }) }
+                savedPlacesPreferences.edit().putString("items", migrated.toString()).apply()
+            }
+            unique
         }.getOrDefault(emptyList()))
     }
     var showSavedPlaces by remember { mutableStateOf(false) }
     var savedPlaceFilter by remember { mutableStateOf("") }
     var savedPlacePendingDelete by remember { mutableStateOf<SavedPlace?>(null) }
+    var lastDeletedSavedPlace by remember { mutableStateOf<SavedPlace?>(null) }
     var overridePendingDelete by remember { mutableStateOf<UserNameOverride?>(null) }
     var overrideBeingEdited by remember { mutableStateOf<UserNameOverride?>(null) }
     var placeNameDraft by remember { mutableStateOf("") }
@@ -3861,6 +3892,21 @@ private fun RoadTrackerApp(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 8.dp))
                     }
+                    lastDeletedSavedPlace?.let { deleted ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("حُذف «" + deleted.name + "» وحده",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 8.dp))
+                            TextButton(onClick = {
+                                var restored = deleted
+                                while (savedPlaces.any { it.id == restored.id })
+                                    restored = restored.copy(id = restored.id + 1)
+                                persistSavedPlaces(savedPlaces + restored)
+                                lastDeletedSavedPlace = null
+                                searchStatus = "استُعيد «" + deleted.name + "»"
+                            }) { Text("تراجع عن الحذف") }
+                        }
+                    }
                     if (offlineSearchResults.isNotEmpty()) {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -4082,8 +4128,7 @@ private fun RoadTrackerApp(
                                     } else {
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             TextButton(onClick = {
-                                                persistNameOverrides(nameOverrides.filterNot {
-                                                    it.key == existing.key })
+                                                persistNameOverrides(removeExactlyOne(nameOverrides, existing))
                                                 searchStatus = "استُعيد الاسم الأصلي: " + line.displayName
                                             }) { Text("استعادة الأصلي", style = MaterialTheme.typography.labelSmall) }
                                             TextButton(onClick = {
@@ -4127,8 +4172,7 @@ private fun RoadTrackerApp(
                                             }) { Text("إخفاء الأصلي فقط", style = MaterialTheme.typography.labelSmall) }
                                         } else {
                                             TextButton(onClick = {
-                                                persistNameOverrides(nameOverrides.filterNot {
-                                                    it.key == existingOverride.key })
+                                                persistNameOverrides(removeExactlyOne(nameOverrides, existingOverride))
                                                 searchStatus = "استُعيد الاسم الأصلي"
                                             }) { Text("استعادة الأصلي", style = MaterialTheme.typography.labelSmall) }
                                             TextButton(onClick = {
@@ -4592,7 +4636,10 @@ private fun RoadTrackerApp(
                                         savedPlaces + SavedPlace(newId, name, point.latitude, point.longitude)
                                     }
                                 } else {
-                                    savedPlaces.map { if (it.id == editing.id) it.copy(name = name) else it }
+                                    savedPlaces.toMutableList().also { list ->
+                                        val index = list.indexOf(editing)
+                                        if (index >= 0) list[index] = editing.copy(name = name)
+                                    }
                                 }
                                 persistSavedPlaces(updated)
                                 showPlaceNameDialog = false
@@ -4614,6 +4661,21 @@ private fun RoadTrackerApp(
                 onDismissRequest = { showSavedPlaces = false },
                 title = { Text("إدارة أسماء الخريطة") },
                 text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    lastDeletedSavedPlace?.let { deleted ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("حُذف «" + deleted.name + "» وحده",
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = {
+                                var restored = deleted
+                                while (savedPlaces.any { it.id == restored.id })
+                                    restored = restored.copy(id = restored.id + 1)
+                                persistSavedPlaces(savedPlaces + restored)
+                                lastDeletedSavedPlace = null
+                                searchStatus = "استُعيد «" + deleted.name + "»"
+                            }) { Text("تراجع عن الحذف") }
+                        }
+                    }
                     if (savedPlaces.isEmpty() && nameOverrides.isEmpty()) {
                         Text("لا توجد أسماء أضفتها أو عدّلتها بعد. اضغط مطوّلًا على الخريطة ثم «إضافة اسم هنا»، أو عدّل أقرب اسم أصلي أو أخفه. كل ذلك يحفظ على جهازك دون إنترنت.")
                     } else {
@@ -4684,7 +4746,7 @@ private fun RoadTrackerApp(
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 TextButton(onClick = {
-                                                    persistNameOverrides(nameOverrides.filterNot { it.key == o.key })
+                                                    persistNameOverrides(removeExactlyOne(nameOverrides, o))
                                                     searchStatus = "استُعيد الاسم الأصلي: " + builtInOriginalDisplay(o)
                                                 }) { Text("استعادة الأصلي") }
                                                 TextButton(onClick = {
@@ -4733,6 +4795,7 @@ private fun RoadTrackerApp(
                             }
                         }
                     }
+                    }
                 },
                 confirmButton = {
                     TextButton(onClick = { showSavedPlaces = false }) { Text("إغلاق") }
@@ -4743,11 +4806,13 @@ private fun RoadTrackerApp(
             AlertDialog(
                 onDismissRequest = { savedPlacePendingDelete = null },
                 title = { Text("حذف الاسم؟") },
-                text = { Text("سيتم حذف \"${place.name}\" من أسمائك على هذا الجهاز والخريطة والبحث.") },
+                text = { Text("سيتم حذف \"${place.name}\" وحده من أسمائك على هذا الجهاز والخريطة والبحث. الأسماء القريبة أو المشابهة تبقى، ويمكنك التراجع بعد الحذف.") },
                 confirmButton = {
                     TextButton(onClick = {
-                        persistSavedPlaces(savedPlaces.filterNot { it.id == place.id })
+                        persistSavedPlaces(removeExactlyOne(savedPlaces, place))
+                        lastDeletedSavedPlace = place
                         savedPlacePendingDelete = null
+                        searchStatus = "حُذف «" + place.name + "» وحده"
                     }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
                 },
                 dismissButton = {
@@ -4767,7 +4832,7 @@ private fun RoadTrackerApp(
                             "\" ويعود الاسم الأصلي. الاسم الذي أضفته أنت لا يُحذف.") },
                 confirmButton = {
                     TextButton(onClick = {
-                        persistNameOverrides(nameOverrides.filterNot { it.key == o.key })
+                        persistNameOverrides(removeExactlyOne(nameOverrides, o))
                         overridePendingDelete = null
                         searchStatus = "حُذف التعديل/الإخفاء واستُعيد الاسم الأصلي: " + builtInOriginalDisplay(o)
                     }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
@@ -5136,8 +5201,9 @@ private fun RoadTrackerApp(
                     TextButton(onClick = {
                         val name = savedDirectionNameDraft.trim()
                         if (name.isNotBlank()) {
-                            persistSavedDirections(savedDirections.map {
-                                if (it.id == direction.id) it.copy(name = name) else it
+                            persistSavedDirections(savedDirections.toMutableList().also { list ->
+                                val index = list.indexOf(direction)
+                                if (index >= 0) list[index] = direction.copy(name = name)
                             })
                         }
                         savedDirectionBeingRenamed = null
@@ -5159,7 +5225,7 @@ private fun RoadTrackerApp(
                 confirmButton = {
                     TextButton(onClick = {
                         persistSavedDirections(
-                            savedDirections.filterNot { it.id == direction.id })
+                            removeExactlyOne(savedDirections, direction))
                         savedDirectionPendingDelete = null
                     }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
                 },
@@ -5964,7 +6030,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.92.0")
+                        Text("الإصدار 1.93.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
