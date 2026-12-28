@@ -1120,7 +1120,7 @@ private fun RoadTrackerApp(
             .firstOrNull { it.packageId == selectedPackageId }?.layerType
         if (layerType in setOf("satellite", "hybrid") &&
             clearAreas.filter { it.complete }.any { area ->
-                ClearAreaImageryManager.featherLayerId(area.id, 0) !in cached
+                ClearAreaImageryManager.featherLayerId(area.id, 12) !in cached
             }
         ) {
             layerStyleCache.remove(key)
@@ -4032,7 +4032,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.74.0")
+                        Text("الإصدار 1.75.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

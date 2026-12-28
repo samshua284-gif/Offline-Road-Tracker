@@ -80,14 +80,18 @@ internal class ClearAreaImageryManager(context: Context) {
         const val MAX_SIDE_KM = 500.0
         const val ATTRIBUTION =
             "Esri, Maxar, Earthstar Geographics, and the GIS User Community"
-        // True per-pixel alpha feather baked into boundary tiles.
-        // The previous inset-source stack did not clip raster tiles
-        // in MapLibre, so every step drew the same rectangle and the
-        // edge stayed hard on Hilal's phone. Feather width is wide:
-        // 18% of the side, at least 0.8 km, at most 4 km.
-        const val FEATHER_VERSION = 2
+        // True per-pixel alpha feather baked into boundary tiles,
+        // per zoom band (version 3). Version 2 feathered only the
+        // outer square, but every deeper band covers a smaller
+        // central rectangle, so its hard edge printed on Hilal's
+        // phone as a pale rectangle inside the map. Each band now
+        // has its own tile tree feathered at that band's own
+        // bounds. Feather width: 25% of the band width, at least
+        // 1 km, at most 5 km, so no edge can read as a rectangle
+        // at any zoom while the centre keeps full clarity.
+        const val FEATHER_VERSION = 3
         fun featherKm(sideKm: Double): Double =
-            (sideKm * 0.18).coerceIn(0.8, 4.0)
+            (sideKm * 0.25).coerceIn(1.0, 5.0)
         private val feathering = mutableSetOf<String>()
         // Per-area ids: every downloaded clear area is drawn at
         // once, with no enable toggle (Hilal's order), so each
@@ -358,10 +362,8 @@ internal class ClearAreaImageryManager(context: Context) {
      * smoothly with linear interpolation. Medium-distance
      * appearance is unchanged.
      */
-    fun sourceJson(area: ClearAreaInfo, bandZoom: Int = area.maxZoom): JSONObject {
-        val areaDir = File(root, area.id)
-        val feathered = File(areaDir, "feathered")
-        val dir = if (File(feathered, ".ready-$FEATHER_VERSION").isFile) feathered else areaDir
+    // Geographic bounds one zoom band really covers.
+    fun bandBounds(area: ClearAreaInfo, bandZoom: Int): DoubleArray {
         val raw = if (area.east > area.west && area.north > area.south) {
             doubleArrayOf(area.west, area.south, area.east, area.north)
         } else bounds(area.centerLat, area.centerLon, area.radiusKm)
@@ -373,10 +375,34 @@ internal class ClearAreaImageryManager(context: Context) {
         val centerLat = (raw[1] + raw[3]) / 2.0
         val halfLon = (raw[2] - raw[0]) / 2.0 * fraction
         val halfLat = (raw[3] - raw[1]) / 2.0 * fraction
-        val b = doubleArrayOf(
+        return doubleArrayOf(
             centerLon - halfLon, centerLat - halfLat,
             centerLon + halfLon, centerLat + halfLat
         )
+    }
+
+    /**
+     * Tile tree for one band: the migrated per-band feathered
+     * tree once ready; until then the previous feathered tree
+     * (never a fall back to opaque originals while migrating an
+     * existing area), and only a brand-new area with no feather
+     * yet draws its originals until the background build lands.
+     */
+    private fun featherDir(area: ClearAreaInfo, bandZoom: Int): File {
+        val areaDir = File(root, area.id)
+        val v3 = File(areaDir, "feathered-v$FEATHER_VERSION")
+        if (File(v3, ".ready-$FEATHER_VERSION").isFile) {
+            return File(v3, "band$bandZoom")
+        }
+        val old = File(areaDir, "feathered")
+        val oldReady = old.listFiles().orEmpty()
+            .any { it.name.startsWith(".ready-") }
+        return if (oldReady) old else areaDir
+    }
+
+    fun sourceJson(area: ClearAreaInfo, bandZoom: Int = area.maxZoom): JSONObject {
+        val dir = featherDir(area, bandZoom)
+        val b = bandBounds(area, bandZoom)
         return JSONObject()
             .put("type", "raster")
             .put(
@@ -401,10 +427,8 @@ internal class ClearAreaImageryManager(context: Context) {
      * Boundary tiles carry a real alpha gradient (see
      * ensureFeatheredAsync), so no rectangle edge can appear at
      * any zoom; the core is full clarity and labels inserted
-     * after it stay above. Colour is graded darker/less saturated
-     * than the base: measured on Hilal's screenshot the clear
-     * imagery read about 8% lighter and redder than the
-     * surrounding base desert.
+     * after it stay above. Colour tracks the base grade with
+     * only a small sensor correction (see layerJson).
      */
     fun sourcesJson(area: ClearAreaInfo): JSONObject {
         val sources = JSONObject()
@@ -429,7 +453,7 @@ internal class ClearAreaImageryManager(context: Context) {
     fun layersJson(layerType: String?, area: ClearAreaInfo): List<JSONObject> =
         bandZooms(area).map { band ->
             layerJson(
-                opacity = if (layerType == "hybrid") 0.97 else 1.0,
+                opacity = if (layerType == "hybrid") 0.94 else 1.0,
                 layerType = layerType,
                 id = featherLayerId(area.id, band),
                 source = featherSourceId(area.id, band),
@@ -449,23 +473,28 @@ internal class ClearAreaImageryManager(context: Context) {
         source: String = "clear-area-imagery",
         bandZoom: Int = MAX_ZOOM
     ): JSONObject {
-        // Medium distance keeps the exact proven grade. Only when
-        // a band is overzoomed deep past its real tiles do
-        // contrast/saturation taper, so interpolation stays smooth
-        // instead of blurry squares; real zoom-18 tiles keep full
-        // detail and contrast in the centre.
-        val taperStart = maxOf(bandZoom, 15).toDouble()
-        val contrast: Any = if (bandZoom >= MAX_ZOOM) 0.02 else
-            JSONArray().put("interpolate")
-                .put(JSONArray().put("linear"))
-                .put(JSONArray().put("zoom"))
-                .put(taperStart).put(0.02).put(18.0).put(-0.20)
-        val baseSaturation = if (layerType == "hybrid") -0.18 else -0.14
-        val saturation: Any = if (bandZoom >= MAX_ZOOM) baseSaturation else
-            JSONArray().put("interpolate")
-                .put(JSONArray().put("linear"))
-                .put(JSONArray().put("zoom"))
-                .put(taperStart).put(baseSaturation).put(18.0).put(-0.30)
+        // Colour graded to sit on the base imagery, not beside
+        // it: the previous grade (brightness-max 0.72/0.74,
+        // saturation -0.18/-0.14, hue -4) overcorrected and the
+        // downloaded square read grey-brown against the orange
+        // desert around it on Hilal's phone (2026-12-28). The
+        // clear grade now tracks the base grade (brightness-max
+        // 0.80/0.82, saturation -0.08/-0.04, contrast 0.06) with
+        // only a small correction for the different sensor, and
+        // the same deep-zoom taper as the base so interpolation
+        // stays smooth instead of blurry squares. Centre detail
+        // and contrast stay full at real zoom-18 tiles.
+        val contrast: Any = JSONArray().put("interpolate")
+            .put(JSONArray().put("linear"))
+            .put(JSONArray().put("zoom"))
+            .put(14.0).put(0.04).put(18.0).put(-0.22)
+        val saturation: Any = JSONArray().put("interpolate")
+            .put(JSONArray().put("linear"))
+            .put(JSONArray().put("zoom"))
+            .put(14.0)
+            .put(if (layerType == "hybrid") -0.10 else -0.06)
+            .put(18.0)
+            .put(if (layerType == "hybrid") -0.28 else -0.24)
         return JSONObject()
             .put("id", id)
             .put("type", "raster")
@@ -481,25 +510,34 @@ internal class ClearAreaImageryManager(context: Context) {
                     .put("raster-brightness-min", 0.0)
                     .put(
                         "raster-brightness-max",
-                        if (layerType == "hybrid") 0.72 else 0.74
+                        if (layerType == "hybrid") 0.79 else 0.81
                     )
-                    .put("raster-hue-rotate", -4.0)
+                    .put("raster-hue-rotate", -2.0)
             )
     }
 
     /**
-     * Build the alpha-feathered tile tree for existing and new
-     * areas in the background, once per area. Boundary tiles are
-     * re-encoded as PNG data (the native tile decoder sniffs the
-     * format) with per-pixel alpha rising smoothly from 0 at the
-     * rectangle edge to 1 a feather-width inside; interior tiles
-     * are hard-linked unchanged, so storage barely grows and the
-     * core keeps full clarity. Originals stay untouched.
+     * Build the per-band alpha-feathered tile trees for existing
+     * and new areas in the background, once per area. Existing
+     * areas migrate automatically: the old shared feathered tree
+     * keeps drawing until the per-band tree is verified ready,
+     * then the style rebuilds and the old tree is deleted.
+     * Boundary tiles are re-encoded as PNG data (the native tile
+     * decoder sniffs the format) with per-pixel alpha rising
+     * smoothly from 0 at that band's rectangle edge to 1 a
+     * feather-width inside; interior tiles are hard-linked
+     * unchanged, so storage barely grows and the core keeps full
+     * clarity. Originals stay untouched. A failed build retries
+     * in the same run and never writes the ready marker, so a
+     * half-migrated area can never be served as finished.
      */
     fun ensureFeatheredAsync(areas: List<ClearAreaInfo>, onReady: () -> Unit) {
         val todo = areas.filter { area ->
             area.complete && area.east > area.west && area.north > area.south &&
-                !File(root, area.id + "/feathered/.ready-$FEATHER_VERSION").isFile
+                !File(
+                    root,
+                    area.id + "/feathered-v$FEATHER_VERSION/.ready-$FEATHER_VERSION"
+                ).isFile
         }
         if (todo.isEmpty()) return
         synchronized(feathering) {
@@ -508,7 +546,14 @@ internal class ClearAreaImageryManager(context: Context) {
             Thread {
                 var changed = false
                 fresh.forEach { area ->
-                    runCatching { buildFeathered(area); changed = true }
+                    var done = false
+                    for (attempt in 1..3) {
+                        if (runCatching { buildFeathered(area) }.isSuccess) {
+                            done = true; break
+                        }
+                        if (attempt < 3) Thread.sleep(2000L * attempt)
+                    }
+                    if (done) changed = true
                     synchronized(feathering) { feathering.remove(area.id) }
                 }
                 if (changed) Handler(Looper.getMainLooper()).post { onReady() }
@@ -518,16 +563,15 @@ internal class ClearAreaImageryManager(context: Context) {
 
     private fun buildFeathered(area: ClearAreaInfo) {
         val areaDir = File(root, area.id)
-        val outRoot = File(areaDir, "feathered")
+        val outRoot = File(areaDir, "feathered-v$FEATHER_VERSION")
         val sideKm = if (area.widthKm > 0) area.widthKm else area.radiusKm * 2
-        val feather = featherKm(sideKm)
         val kmPerLon = 111.32 * cos(Math.toRadians(area.centerLat)).coerceAtLeast(0.2)
-        val featherLon = feather / kmPerLon
-        val featherLat = feather / 110.57
+        // Every source tile, grouped by zoom.
+        val byZoom = sortedMapOf<Int, MutableList<Triple<Int, Int, File>>>()
         areaDir.listFiles().orEmpty()
-            .filter { it.isDirectory && it.name != "feathered" }
+            .filter { it.isDirectory && it.name.toIntOrNull() != null }
             .forEach { zoomDir ->
-                val z = zoomDir.name.toIntOrNull() ?: return@forEach
+                val z = zoomDir.name.toInt()
                 zoomDir.listFiles().orEmpty().filter { it.isDirectory }.forEach { xDir ->
                     val x = xDir.name.toIntOrNull() ?: return@forEach
                     xDir.listFiles().orEmpty()
@@ -535,54 +579,83 @@ internal class ClearAreaImageryManager(context: Context) {
                         .forEach { tileFile ->
                             val y = tileFile.name.removeSuffix(".jpg")
                                 .toIntOrNull() ?: return@forEach
-                            val out = File(outRoot, "$z/$x/${tileFile.name}")
-                            if (out.isFile && out.length() > 100) return@forEach
-                            out.parentFile?.mkdirs()
-                            val n = 2.0.pow(z)
-                            val tileWest = x / n * 360.0 - 180.0
-                            val tileEast = (x + 1) / n * 360.0 - 180.0
-                            fun latOf(yy: Double) = Math.toDegrees(
-                                kotlin.math.atan(kotlin.math.sinh(PI * (1 - 2 * yy / n)))
-                            )
-                            val tileNorth = latOf(y.toDouble())
-                            val tileSouth = latOf(y + 1.0)
-                            val interior =
-                                tileWest >= area.west + featherLon &&
-                                tileEast <= area.east - featherLon &&
-                                tileSouth >= area.south + featherLat &&
-                                tileNorth <= area.north - featherLat
-                            if (interior) {
-                                runCatching { Os.link(tileFile.absolutePath, out.absolutePath) }
-                                    .onFailure { tileFile.copyTo(out, overwrite = true) }
-                            } else {
-                                maskTile(
-                                    tileFile, out, area, feather,
-                                    tileWest, tileEast, tileSouth, tileNorth, kmPerLon
-                                )
-                            }
+                            byZoom.getOrPut(z) { mutableListOf() }
+                                .add(Triple(x, y, tileFile))
                         }
                 }
             }
+        if (byZoom.isEmpty()) error("no tiles to feather")
+        var expected = 0
+        var written = 0
+        bandZooms(area).forEach { band ->
+            val b = bandBounds(area, band)
+            val feather = featherKm(deepWidthKm(sideKm, band))
+            val featherLon = feather / kmPerLon
+            val featherLat = feather / 110.57
+            byZoom.forEach { (z, tiles) ->
+                if (z > band) return@forEach
+                val n = 2.0.pow(z)
+                tiles.forEach { (x, y, tileFile) ->
+                    expected++
+                    val out = File(outRoot, "band$band/$z/$x/${tileFile.name}")
+                    if (out.isFile && out.length() > 100) { written++; return@forEach }
+                    out.parentFile?.mkdirs()
+                    val tileWest = x / n * 360.0 - 180.0
+                    val tileEast = (x + 1) / n * 360.0 - 180.0
+                    fun latOf(yy: Double) = Math.toDegrees(
+                        kotlin.math.atan(kotlin.math.sinh(PI * (1 - 2 * yy / n)))
+                    )
+                    val tileNorth = latOf(y.toDouble())
+                    val tileSouth = latOf(y + 1.0)
+                    val interior =
+                        tileWest >= b[0] + featherLon &&
+                        tileEast <= b[2] - featherLon &&
+                        tileSouth >= b[1] + featherLat &&
+                        tileNorth <= b[3] - featherLat
+                    if (interior) {
+                        val tmp = File(out.parentFile, out.name + ".tmp")
+                        if (tmp.exists()) tmp.delete()
+                        runCatching { Os.link(tileFile.absolutePath, tmp.absolutePath) }
+                            .onFailure { tileFile.copyTo(tmp, overwrite = true) }
+                        if (out.exists()) out.delete()
+                        check(tmp.renameTo(out)) { "tile link failed" }
+                    } else {
+                        maskTile(
+                            tileFile, out, b, feather,
+                            tileWest, tileEast, tileSouth, tileNorth, kmPerLon
+                        )
+                    }
+                    check(out.isFile && out.length() > 0) { "tile missing after write" }
+                    written++
+                }
+            }
+        }
+        check(written == expected && expected > 0) {
+            "feather incomplete: $written of $expected"
+        }
+        outRoot.mkdirs()
         File(outRoot, ".ready-$FEATHER_VERSION").writeText("ok")
+        // Migration finished and verified: the old shared tree
+        // (outer-square feather only) is no longer served.
+        File(areaDir, "feathered").deleteRecursively()
     }
 
     private fun maskTile(
-        src: File, out: File, area: ClearAreaInfo, featherKm: Double,
+        src: File, out: File, b: DoubleArray, featherKm: Double,
         tileWest: Double, tileEast: Double,
         tileSouth: Double, tileNorth: Double, kmPerLon: Double
     ) {
-        val decoded = BitmapFactory.decodeFile(src.absolutePath) ?: run {
-            src.copyTo(out, overwrite = true); return
-        }
+        val decoded = BitmapFactory.decodeFile(src.absolutePath)
+            ?: error("tile decode failed")
         val w = decoded.width; val h = decoded.height
         val pixels = IntArray(w * h)
         decoded.getPixels(pixels, 0, w, 0, 0, w, h)
         for (row in 0 until h) {
             val lat = tileNorth - (row + 0.5) / h * (tileNorth - tileSouth)
-            val dLatKm = minOf(lat - area.south, area.north - lat) * 110.57
+            val dLatKm = minOf(lat - b[1], b[3] - lat) * 110.57
             for (col in 0 until w) {
                 val lon = tileWest + (col + 0.5) / w * (tileEast - tileWest)
-                val dLonKm = minOf(lon - area.west, area.east - lon) * kmPerLon
+                val dLonKm = minOf(lon - b[0], b[2] - lon) * kmPerLon
                 val d = minOf(dLatKm, dLonKm)
                 val t = (d / featherKm).coerceIn(0.0, 1.0)
                 val alpha = (t * t * (3 - 2 * t) * 255).toInt()
@@ -600,7 +673,7 @@ internal class ClearAreaImageryManager(context: Context) {
             masked.compress(Bitmap.CompressFormat.PNG, 100, stream)
         }
         if (out.exists()) out.delete()
-        tmp.renameTo(out)
+        check(tmp.renameTo(out)) { "masked tile rename failed" }
         decoded.recycle(); masked.recycle()
     }
 
