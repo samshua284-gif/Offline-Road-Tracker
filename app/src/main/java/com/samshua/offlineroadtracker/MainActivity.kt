@@ -2554,7 +2554,6 @@ val installed = stream.use {
     var backupReplaceConfirm by remember { mutableStateOf(false) }
     var pendingDriveAction by remember { mutableStateOf("") }
     var showFirstOpenRestorePrompt by remember { mutableStateOf(false) }
-    var showDriveOwnerSetup by remember { mutableStateOf(false) }
     // Display only: the last Google account that successfully saved or
     // restored. It is never put in a backup file and grants no access;
     // clearing it only hides the line, the next Drive operation shows
@@ -7178,56 +7177,6 @@ val installed = stream.use {
                             Text(backupStatus,
                                 style = MaterialTheme.typography.bodySmall)
                         }
-                        TextButton(
-                            onClick = {
-                                showDriveOwnerSetup = !showDriveOwnerSetup
-                            }
-                        ) {
-                            Text(
-                                if (showDriveOwnerSetup) {
-                                    "إخفاء إعداد Google Drive للمالك"
-                                } else {
-                                    "إعداد Google Drive للمالك"
-                                }
-                            )
-                        }
-                        if (showDriveOwnerSetup) {
-                            val signingSha1 = remember(context) {
-                                googleDriveBackupClient.signingSha1()
-                            }
-                            Text(
-                                "حتى يعمل Google Drive على النسخ الموزعة، يحتاج " +
-                                    "المالك مرة واحدة إلى: مشروع Google Cloud، " +
-                                    "تفعيل Google Drive API، شاشة موافقة OAuth " +
-                                    "بنطاق drive.appdata فقط، وعميل OAuth لأندرويد " +
-                                    "بالحزمة " + context.packageName +
-                                    " وبصمة SHA-1 المعروضة أدناه. " +
-                                    "شهادة التوقيع ثابتة من هذه النسخة، فالبصمة " +
-                                    "لا تتغير في النسخ التالية؛ أنشئ العميل بها. " +
-                                    "لا يوجد أي سر داخل التطبيق.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            SelectionContainer {
-                                Text(
-                                    "SHA-1 لهذه النسخة: $signingSha1",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    val clipboard = context.getSystemService(
-                                        android.content.ClipboardManager::class.java
-                                    )
-                                    clipboard?.setPrimaryClip(
-                                        android.content.ClipData.newPlainText(
-                                            "SHA-1", signingSha1
-                                        )
-                                    )
-                                    backupStatus = "نُسخت بصمة SHA-1 لهذه النسخة"
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("نسخ بصمة SHA-1") }
-                        }
                         Divider()
                         Text("اتجاهات محفوظة (${savedDirections.size})",
                             style = MaterialTheme.typography.titleMedium)
@@ -8001,7 +7950,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.124.0")
+                        Text("الإصدار 1.125.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

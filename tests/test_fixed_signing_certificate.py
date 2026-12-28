@@ -13,10 +13,10 @@ GITIGNORE = (ROOT / ".gitignore").read_text(encoding="utf-8")
 
 class FixedSigningCertificateTest(unittest.TestCase):
     def test_version_and_android6_preserved(self):
-        self.assertIn("versionCode = 125", GRADLE)
-        self.assertIn('versionName = "1.124.0"', GRADLE)
+        self.assertIn("versionCode = 126", GRADLE)
+        self.assertIn('versionName = "1.125.0"', GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.124.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.125.0")', MAIN)
 
     def test_signing_script_uses_external_keystore_only(self):
         self.assertIn("offline-road-tracker-signing", SCRIPT)
@@ -35,11 +35,11 @@ class FixedSigningCertificateTest(unittest.TestCase):
                     path.suffix, {".jks", ".keystore"}, str(path)
                 )
 
-    def test_owner_setup_says_certificate_is_fixed(self):
-        self.assertIn("شهادة التوقيع ثابتة من هذه النسخة", MAIN)
-        self.assertIn("نسخ بصمة SHA-1", MAIN)
-        self.assertNotIn("ثبّت شهادة التوقيع أولًا", MAIN)
-
+    def test_owner_setup_section_removed(self):
+        self.assertNotIn("إعداد Google Drive للمالك", MAIN)
+        self.assertNotIn("للمالك", MAIN)
+        self.assertNotIn("نسخ بصمة SHA-1", MAIN)
+        self.assertNotIn("showDriveOwnerSetup", MAIN)
 
 if __name__ == "__main__":
     unittest.main()

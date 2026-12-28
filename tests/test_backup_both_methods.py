@@ -29,8 +29,8 @@ def canonical(value):
 
 class BackupBothMethodsTest(unittest.TestCase):
     def test_version_bumped(self):
-        self.assertIn('versionName = "1.124.0"', GRADLE)
-        self.assertIn("versionCode = 125", GRADLE)
+        self.assertIn('versionName = "1.125.0"', GRADLE)
+        self.assertIn("versionCode = 126", GRADLE)
 
     def test_file_backup_is_versioned_validated_and_checksummed(self):
         for token in [
@@ -126,8 +126,9 @@ class BackupBothMethodsTest(unittest.TestCase):
         self.assertNotRegex(DRIVE, r"client_secret|CLIENT_SECRET|api[_-]?key")
         self.assertIn("حفظ نسخة في Google Drive", MAIN)
         self.assertIn("استعادة نسخة من Google Drive", MAIN)
-        self.assertIn("إعداد Google Drive للمالك", MAIN)
-        self.assertIn("شهادة التوقيع ثابتة من هذه النسخة", MAIN)
+        self.assertNotIn("إعداد Google Drive للمالك", MAIN)
+        self.assertNotIn("للمالك", MAIN)
+        self.assertNotIn("showDriveOwnerSetup", MAIN)
 
     def test_restore_applies_names_all_four_layers_immediately(self):
         self.assertIn("refreshAfterBackupRestore", MAIN)

@@ -4,8 +4,6 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
@@ -16,7 +14,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
@@ -259,34 +256,6 @@ internal class GoogleDriveBackupClient(context: Context) {
     }
 
     fun setupMessage(): String =
-        "Google Drive غير مهيأ بعد لهذا التوقيع. يحتاج مالك التطبيق إلى " +
-            "تفعيل Drive API وإنشاء عميل OAuth لأندرويد بالحزمة " +
-            appContext.packageName +
-            " وبصمة SHA-1 لشهادة التوقيع الثابتة، مع نطاق drive.appdata فقط. " +
+        "تعذر الاتصال بـGoogle Drive لهذا التوقيع. " +
             "النسخ بملف يعمل الآن دون حساب."
-
-    fun signingSha1(): String = runCatching {
-        val packageManager = appContext.packageManager
-        val signatureBytes: ByteArray = if (Build.VERSION.SDK_INT >= 28) {
-            val info = packageManager.getPackageInfo(
-                appContext.packageName,
-                PackageManager.GET_SIGNING_CERTIFICATES
-            )
-            info.signingInfo?.apkContentsSigners
-                ?.firstOrNull()?.toByteArray()
-                ?: throw IllegalStateException("لا توجد شهادة توقيع")
-        } else {
-            @Suppress("DEPRECATION")
-            val info = packageManager.getPackageInfo(
-                appContext.packageName,
-                PackageManager.GET_SIGNATURES
-            )
-            @Suppress("DEPRECATION")
-            info.signatures?.firstOrNull()?.toByteArray()
-                ?: throw IllegalStateException("لا توجد شهادة توقيع")
-        }
-        MessageDigest.getInstance("SHA-1")
-            .digest(signatureBytes)
-            .joinToString(":") { "%02X".format(it) }
-    }.getOrDefault("غير متاحة")
 }
