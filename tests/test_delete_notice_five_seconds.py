@@ -1,4 +1,4 @@
-"""1.103.0: delete notice/undo auto-dismiss after exactly 5 seconds."""
+"""1.104.0: delete notice/undo auto-dismiss after exactly 5 seconds."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -19,8 +19,8 @@ class DeleteNoticeFiveSecondsTest(unittest.TestCase):
         for text in ("الاتجاه إلى هنا", "الإرشاد مكتوب دون صوت", "وادي"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 104", GRADLE)
-        self.assertIn('versionName = "1.103.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.103.0")', MAIN)
+        self.assertIn("versionCode = 105", GRADLE)
+        self.assertIn('versionName = "1.104.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.104.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

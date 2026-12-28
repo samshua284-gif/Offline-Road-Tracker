@@ -84,6 +84,9 @@ class OfflineAssetDownloadWorker(
             var speedSampleTimeMs = 0L
             var speedSampleBytes = 0L
             var measuredSpeedBps = 0L
+            var lastNotifiedPercent = -1
+            var lastNotifiedMs = 0L
+            val progressLock = Any()
             setProgress(
                 Data.Builder()
                     .putString(KEY_PROGRESS_STAGE, STAGE_DOWNLOADING)
@@ -99,6 +102,7 @@ class OfflineAssetDownloadWorker(
                 maxBytes = if (isCountryBundle) MAX_COUNTRY_DOWNLOAD_BYTES else MAX_DOWNLOAD_BYTES,
                 shouldContinue = { !isStopped },
                 onProgress = { downloadedBytes, totalBytes ->
+                  synchronized(progressLock) {
                     val now = android.os.SystemClock.elapsedRealtime()
                     val timeElapsed = now - lastProgressTimeMs >= PROGRESS_MIN_INTERVAL_MS
                     val bytesAdvanced = downloadedBytes - lastProgressBytes >= PROGRESS_MIN_BYTES
@@ -112,10 +116,32 @@ class OfflineAssetDownloadWorker(
                         }
                         speedSampleTimeMs = now
                         speedSampleBytes = downloadedBytes
-                        if (!finished) runCatching {
-                            setForegroundAsync(
-                                foregroundInfo(downloadedBytes, totalBytes, STAGE_DOWNLOADING)
-                            )
+                        // Hilal: the top notification counter did not
+                        // advance. Updating through setForegroundAsync
+                        // on every callback re-entered WorkManager's
+                        // foreground service each time and the excess
+                        // updates were dropped, freezing the counter.
+                        // The foreground notification is now updated
+                        // directly, at most once a second and whenever
+                        // the percent changes, so the bar and the
+                        // counter always move together.
+                        val percent = if (totalBytes > 0) {
+                            (downloadedBytes * 100 / totalBytes).toInt()
+                        } else -1
+                        if (!finished && (percent != lastNotifiedPercent ||
+                                now - lastNotifiedMs >= NOTIFICATION_MIN_INTERVAL_MS ||
+                                downloadComplete)) {
+                            lastNotifiedPercent = percent
+                            lastNotifiedMs = now
+                            runCatching {
+                                NotificationManagerCompat.from(applicationContext).notify(
+                                    NOTIFICATION_ID,
+                                    buildNotification(
+                                        downloadedBytes, totalBytes,
+                                        STAGE_DOWNLOADING, measuredSpeedBps
+                                    )
+                                )
+                            }
                         }
                         setProgressAsync(
                             Data.Builder()
@@ -129,12 +155,24 @@ class OfflineAssetDownloadWorker(
                         lastProgressTimeMs = now
                         lastProgressBytes = downloadedBytes
                     }
+                  }
                 }
             )
             // A downloaded map-package ZIP is validated and installed in this same
             // work request. The package manager stages, verifies and atomically activates
             // it; the previously installed layer remains available if validation fails.
             val installedPackages = if (relativePath.endsWith(".zip", ignoreCase = true)) {
+                // The notification must not sit frozen at the last
+                // download percent while the package installs.
+                if (!finished) runCatching {
+                    NotificationManagerCompat.from(applicationContext).notify(
+                        NOTIFICATION_ID,
+                        buildNotification(
+                            downloaded.bytesDownloaded, downloaded.bytesDownloaded,
+                            STAGE_INSTALLING, 0L
+                        )
+                    )
+                }
                 setProgress(
                     Data.Builder()
                         .putString(KEY_PROGRESS_STAGE, STAGE_INSTALLING)
@@ -213,6 +251,20 @@ class OfflineAssetDownloadWorker(
         foregroundInfo(0, -1, STAGE_DOWNLOADING)
 
     private fun foregroundInfo(bytes: Long, total: Long, stage: String): ForegroundInfo {
+        val notification = buildNotification(bytes, total, stage, 0L)
+        return if (Build.VERSION.SDK_INT >= 34) {
+            ForegroundInfo(
+                NOTIFICATION_ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            ForegroundInfo(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun buildNotification(
+        bytes: Long, total: Long, stage: String, speedBps: Long
+    ): android.app.Notification {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
@@ -223,10 +275,13 @@ class OfflineAssetDownloadWorker(
             )
         }
         val percent = if (total > 0) (bytes * 100 / total).toInt() else 0
+        val speedText = if (speedBps > 0) {
+            " • ${"%.1f".format(speedBps / 1048576.0)} MB/s"
+        } else ""
         val text = if (stage == STAGE_INSTALLING) {
-            "جارٍ تثبيت الحزمة والتحقق منها..."
+            "اكتمل التنزيل • جارٍ تثبيت الحزمة والتحقق منها..."
         } else if (total > 0) {
-            "تم تنزيل ${bytes / (1024 * 1024)} من ${total / (1024 * 1024)} MB • $percent%"
+            "تم تنزيل ${bytes / (1024 * 1024)} من ${total / (1024 * 1024)} MB • $percent%$speedText"
         } else {
             "جارٍ تنزيل الحزمة في الخلفية..."
         }
@@ -243,26 +298,26 @@ class OfflineAssetDownloadWorker(
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+        return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("مسجل الطريق • حزمة خرائط")
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSubText(if (total > 0 && stage != STAGE_INSTALLING) "$percent%" else null)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setShowWhen(false)
             .setContentIntent(openIntent)
-            .setOngoing(true).setOnlyAlertOnce(true)
-            .setProgress(100, percent.coerceIn(0, 100), total <= 0)
+            .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
+            .setProgress(
+                100, percent.coerceIn(0, 100),
+                total <= 0 || stage == STAGE_INSTALLING
+            )
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 "إلغاء التنزيل", cancelIntent
             )
             .build()
-        return if (Build.VERSION.SDK_INT >= 34) {
-            ForegroundInfo(
-                NOTIFICATION_ID, notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            ForegroundInfo(NOTIFICATION_ID, notification)
-        }
     }
 
     companion object {
@@ -311,6 +366,7 @@ class OfflineAssetDownloadWorker(
         private val SUPPORTED_PACKAGE_LAYERS = setOf("road", "satellite", "hybrid", "terrain")
         private const val PROGRESS_MIN_INTERVAL_MS = 250L
         private const val PROGRESS_MIN_BYTES = 256L * 1024L
+        private const val NOTIFICATION_MIN_INTERVAL_MS = 1_000L
 
         private fun isSafeHttpsSourceUrl(value: String): Boolean =
             runCatching {

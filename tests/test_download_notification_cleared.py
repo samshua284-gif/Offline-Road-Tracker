@@ -18,7 +18,7 @@ class DownloadNotificationCleared(unittest.TestCase):
         self.assertNotIn('override fun onStopped()',s)
         self.assertIn('} finally {',s)
         self.assertIn('finished = true',s)
-        self.assertIn('if (!finished) runCatching',s)
+        self.assertIn('if (!finished &&',s)
         self.assertIn('fun clearNotification(context: Context)',s)
         self.assertIn('NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)',s)
     def test_ui_clears_pack_notification_on_terminal_states(self):

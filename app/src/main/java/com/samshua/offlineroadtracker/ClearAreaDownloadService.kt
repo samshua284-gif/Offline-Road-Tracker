@@ -32,6 +32,9 @@ class ClearAreaDownloadService : Service() {
     private var retryRunnable: Runnable? = null
     private var active = false
     @Volatile private var terminal = false
+    private val notifyLock = Any()
+    private var lastNotifiedPercent = -1
+    private var lastNotifiedMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -93,10 +96,25 @@ class ClearAreaDownloadService : Service() {
             west = west, south = south, east = east, north = north,
             cameraZoom = zoom.takeUnless { it.isNaN() },
             onProgress = { done, total, bytes, speed ->
+                // Same counter freeze as the pack notification:
+                // tile threads reported together and Android dropped
+                // the excess updates. At most one update a second,
+                // and whenever the percent changes, with the percent
+                // written in the text beside the counter.
                 val percent = if (total > 0) done * 100 / total else 0
-                notify(
+                val now = android.os.SystemClock.elapsedRealtime()
+                val shouldNotify = synchronized(notifyLock) {
+                    if (percent != lastNotifiedPercent ||
+                        now - lastNotifiedMs >= 1_000L ||
+                        (total > 0 && done >= total)) {
+                        lastNotifiedPercent = percent
+                        lastNotifiedMs = now
+                        true
+                    } else false
+                }
+                if (shouldNotify) notify(
                     buildNotification(
-                        "تم تنزيل $done من $total بلاطة • " +
+                        "تم تنزيل $done من $total بلاطة • $percent% • " +
                             "${bytes / (1024 * 1024)} MB • " +
                             "${"%.1f".format(speed / 1048576.0)} MB/s",
                         percent, true
@@ -202,9 +220,14 @@ class ClearAreaDownloadService : Service() {
             .setContentTitle("مسجل الطريق • منطقة واضحة")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSubText("$percent%")
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setShowWhen(false)
             .setContentIntent(openIntent)
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setProgress(100, percent.coerceIn(0, 100), false)
         if (ongoing) {
             val cancelIntent = PendingIntent.getService(

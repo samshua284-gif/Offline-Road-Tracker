@@ -158,17 +158,35 @@ object AtomicFileDownloader {
         private val onProgress: ((Long, Long) -> Unit)?
     ) {
         private val done = AtomicLong(0L)
-        @Volatile private var lastSentMs = 0L
+        private val lock = Any()
+        private var lastSentMs = 0L
+        private var lastSentValue = -1L
         fun add(bytes: Long) {
-            val now = System.currentTimeMillis()
+            // Hilal: the top notification counter did not advance.
+            // Eight segment threads raced this throttle unsynchronised,
+            // so bursts of callbacks passed together, Android dropped
+            // the excess notification updates, and an older value could
+            // overwrite a newer one, freezing the counter. One lock,
+            // one monotonic value, at most one callback per interval.
             val value = done.addAndGet(bytes)
-            if (onProgress != null && (now - lastSentMs >= PROGRESS_MIN_INTERVAL_MS ||
-                    (total > 0 && value >= total))) {
-                lastSentMs = now
-                onProgress.invoke(value.coerceAtMost(if (total > 0) total else value), total)
+            synchronized(lock) {
+                val now = System.currentTimeMillis()
+                val shown = value.coerceAtMost(if (total > 0) total else value)
+                if (onProgress != null && shown > lastSentValue &&
+                    (now - lastSentMs >= PROGRESS_MIN_INTERVAL_MS ||
+                        (total > 0 && value >= total))) {
+                    lastSentMs = now
+                    lastSentValue = shown
+                    onProgress.invoke(shown, total)
+                }
             }
         }
-        fun finish(written: Long) { onProgress?.invoke(written, if (total > 0) total else written) }
+        fun finish(written: Long) {
+            synchronized(lock) {
+                lastSentValue = written
+                onProgress?.invoke(written, if (total > 0) total else written)
+            }
+        }
     }
 
     private fun downloadSegment(

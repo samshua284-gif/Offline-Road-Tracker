@@ -31,9 +31,9 @@ class ClearAreaNameReturnTest(unittest.TestCase):
         self.assertIn("if (area.complete) {", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 104", GRADLE)
-        self.assertIn('versionName = "1.103.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.103.0")', MAIN)
+        self.assertIn("versionCode = 105", GRADLE)
+        self.assertIn('versionName = "1.104.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.104.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()
