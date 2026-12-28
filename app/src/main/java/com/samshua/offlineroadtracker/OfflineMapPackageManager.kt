@@ -32,6 +32,13 @@ internal class OfflineMapPackageManager(context: Context) {
     // little). The key carries every installed pack id and version,
     // so a pack update can never serve a stale style.
     private val styleCache = ConcurrentHashMap<String, String>()
+    // One lock per style key, never one lock for every layer:
+    // background prewarming of one layer used to hold the package
+    // lock for its whole build, so Hilal's tap on another layer
+    // queued behind it and the map hung, then opened (field
+    // report). Different layers now build in parallel; the same
+    // layer still builds once.
+    private val styleBuildLocks = ConcurrentHashMap<String, Any>()
     @Volatile private var glyphsDirectoryCache: File? = null
     @Volatile private var worldBaseFile: File? = null
 
@@ -534,10 +541,32 @@ internal class OfflineMapPackageManager(context: Context) {
     fun buildOfflineStyleJson(packageId: String): String? {
         val key = packageId + "|" + installedStamp()
         styleCache[key]?.let { return it }
-        return synchronized(packageLock) {
-            val lockedKey = packageId + "|" + installedStamp()
-            styleCache[lockedKey] ?: buildOfflineStyleJsonLocked(packageId)
-                ?.also { styleCache[lockedKey] = it }
+        // While an install transaction is swapping pack
+        // directories, readers take the package lock so they can
+        // never see a half-installed pack. Otherwise builds run
+        // in parallel per layer and a tap never queues behind
+        // background prewarming of a different layer.
+        val installInFlight = root.listFiles()?.any {
+            it.isDirectory && it.name.startsWith(".")
+        } == true
+        if (installInFlight) {
+            return synchronized(packageLock) {
+                val lockedKey = packageId + "|" + installedStamp()
+                styleCache[lockedKey] ?: buildOfflineStyleJsonLocked(packageId)
+                    ?.also { styleCache[lockedKey] = it }
+            }
+        }
+        val lock = styleBuildLocks.computeIfAbsent(key) { Any() }
+        return synchronized(lock) {
+            styleCache[key]?.let { return@synchronized it }
+            val built = buildOfflineStyleJsonLocked(packageId)
+            // Cache only if no pack changed under the build.
+            if (built != null &&
+                key == packageId + "|" + installedStamp()
+            ) {
+                styleCache[key] = built
+            }
+            built
         }
     }
 

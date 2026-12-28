@@ -60,6 +60,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -1035,6 +1038,7 @@ private fun RoadTrackerApp(
         mutableLongStateOf(System.currentTimeMillis())
     }
     var mapStyleLoadInProgress by remember { mutableStateOf(false) }
+    var mapStyleEverReady by remember { mutableStateOf(false) }
     fun beginMapStyleLoad() {
         mapStyleLoadGeneration++
         mapStyleLoadStartedAt = System.currentTimeMillis()
@@ -1043,6 +1047,7 @@ private fun RoadTrackerApp(
     }
     LaunchedEffect(mapStyleReady) {
         if (mapStyleReady) {
+            mapStyleEverReady = true
             mapStyleLoadInProgress = false
             mapStartupTimedOut = false
         }
@@ -1362,7 +1367,7 @@ private fun RoadTrackerApp(
         val waitStartedAt = System.currentTimeMillis()
         while (true) {
             delay(1000L)
-            if (mapStyleReady) {
+            if (mapStyleReady && !mapStyleLoadInProgress) {
                 mapStartupTimedOut = false
                 return@LaunchedEffect
             }
@@ -2717,6 +2722,46 @@ val installed = stream.use {
         }
         return cached
     }
+    // Built styles survive restarts and pack installs on disk,
+    // keyed by pack set, areas, labels and label-rules version:
+    // the first tap on a layer reads its ready style instead of
+    // rebuilding it while the map hangs.
+    fun diskLayerStyleFile(buildKey: String): java.io.File =
+        java.io.File(
+            context.cacheDir,
+            "layer-style-" +
+                (buildKey + "|" + MAP_LABEL_RULES_VERSION)
+                    .hashCode().toUInt().toString(16) + ".json"
+        )
+    suspend fun readDiskLayerStyle(buildKey: String): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val file = diskLayerStyleFile(buildKey)
+                if (!file.isFile || file.length() !in 1_000..8_000_000) {
+                    null
+                } else {
+                    file.readText(Charsets.UTF_8).takeIf {
+                        it.contains("\"version\":8") &&
+                            it.contains("\"sources\"") &&
+                            it.contains("\"layers\"")
+                    }
+                }
+            }.getOrNull()
+        }
+    suspend fun writeDiskLayerStyle(buildKey: String, styleJson: String) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val file = diskLayerStyleFile(buildKey)
+                val tmp = java.io.File(
+                    context.cacheDir, file.name + ".tmp"
+                )
+                tmp.writeText(styleJson, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) {
+                    tmp.copyTo(file, overwrite = true); tmp.delete()
+                }
+            }
+        }
+    }
     suspend fun buildLayerStyle(
         selectedPackageId: String, areasSignature: String
     ): String? {
@@ -2740,7 +2785,9 @@ val installed = stream.use {
             }
             try {
                 val built = cachedLayerStyle(selectedPackageId, areasSignature)
+                    ?: readDiskLayerStyle(buildKey)
                     ?: buildLayerStyleOnce(selectedPackageId, areasSignature)
+                        ?.also { writeDiskLayerStyle(buildKey, it) }
                 if (built != null) layerStyleCache[buildKey] = built
                 deferred.complete(built)
                 return built
@@ -2904,14 +2951,25 @@ val installed = stream.use {
             layerStyleCacheKey(it.packageId, clearAreasSignature)
         }.toSet()
         layerStyleCache.keys.retainAll(currentKeys)
-        for (pack in packs) {
-            while (!appResumed || !mapStyleReady) delay(200L)
-            val key = layerStyleCacheKey(pack.packageId, clearAreasSignature)
-            if (cachedLayerStyle(pack.packageId, clearAreasSignature) == null) {
-                buildLayerStyle(pack.packageId, clearAreasSignature)
-                    ?.let { layerStyleCache[key] = it }
-                delay(120L)
-            }
+        // All four layers warm in parallel, not one after
+        // another: sequential warming left the last layer
+        // unbuilt for seconds and its first tap hung.
+        while (!appResumed || !mapStyleReady) delay(200L)
+        coroutineScope {
+            packs.map { pack ->
+                async(Dispatchers.IO) {
+                    val key = layerStyleCacheKey(
+                        pack.packageId, clearAreasSignature
+                    )
+                    if (cachedLayerStyle(
+                            pack.packageId, clearAreasSignature
+                        ) == null
+                    ) {
+                        buildLayerStyle(pack.packageId, clearAreasSignature)
+                            ?.let { layerStyleCache[key] = it }
+                    }
+                }
+            }.awaitAll()
         }
     }
 
@@ -2970,10 +3028,15 @@ val installed = stream.use {
                 }
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
                 mapStyleReady = true
+                mapStyleLoadInProgress = false
                 mapStartupTimedOut = false
                 return@LaunchedEffect
             }
-            mapStyleReady = false
+            // Keep the visible map alive and interactive while
+            // the next layer loads: marking not-ready cancelled
+            // prewarming and froze overlays until the new style
+            // landed (map hangs, then opens).
+            if (!mapStyleEverReady) mapStyleReady = false
             map.setStyle(Style.Builder().fromJson(offlineStyleJson)) { style ->
                 lastAppliedStyleJson = offlineStyleJson
                 persistLastLayerStyle(selectedPackageId, offlineStyleJson)
@@ -2982,6 +3045,7 @@ val installed = stream.use {
                 mapStyleTick++
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
                 mapStyleReady = true
+                mapStyleLoadInProgress = false
                 mapStartupTimedOut = false
             }
             return@LaunchedEffect
@@ -3016,6 +3080,7 @@ val installed = stream.use {
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapStyleTick++
                 mapStyleReady = true
+                mapStyleLoadInProgress = false
                 mapStartupTimedOut = false
                 mapPackageStatus = "المناطق الواضحة المنزّلة تعمل دون إنترنت • " +
                     ClearAreaImageryManager.ATTRIBUTION
@@ -3059,6 +3124,7 @@ val installed = stream.use {
                     currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                     mapStyleTick++
                     mapStyleReady = true
+                    mapStyleLoadInProgress = false
                     mapStartupTimedOut = false
                 }
                 lastAppliedStyle = styleUrl
@@ -3130,6 +3196,7 @@ val installed = stream.use {
                         currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                         mapStyleTick++
                         mapStyleReady = true
+                        mapStyleLoadInProgress = false
                         mapStartupTimedOut = false
                     }
                 }
@@ -4164,7 +4231,7 @@ val installed = stream.use {
         Scaffold { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
-                if (mapStartupTimedOut && !mapStyleReady) {
+                if (mapStartupTimedOut) {
                     Card(
                         modifier = Modifier.align(Alignment.Center)
                             .padding(24.dp).fillMaxWidth()
@@ -6712,7 +6779,7 @@ val installed = stream.use {
                                         if (satellitePack != null) {
                                             activeOfflineMapPackageId = satellitePack.packageId
                                             activeOfflineLayerType = satellitePack.layerType
-                                            mapStyleReady = false
+                                            if (!mapStyleEverReady) mapStyleReady = false
                                             mapStartupTimedOut = false
                                             appPreferences.edit()
                                                 .putString(
@@ -7057,7 +7124,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.116.0")
+                        Text("الإصدار 1.117.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
@@ -7106,7 +7173,7 @@ val installed = stream.use {
                                         if (pack != null) {
                                             activeOfflineMapPackageId = pack.packageId
                                             activeOfflineLayerType = pack.layerType
-                                            mapStyleReady = false
+                                            if (!mapStyleEverReady) mapStyleReady = false
                                             mapStartupTimedOut = false
                                             styleFailureHandledFor = null
                                             appPreferences.edit()
@@ -7149,7 +7216,7 @@ val installed = stream.use {
                     TextButton(onClick = {
                         activeOfflineMapPackageId = null
                         activeOfflineLayerType = null
-                        mapStyleReady = false
+                        if (!mapStyleEverReady) mapStyleReady = false
                         mapStartupTimedOut = false
                         appPreferences.edit()
                             .remove("active_offline_map_package")
