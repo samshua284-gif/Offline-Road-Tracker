@@ -112,6 +112,11 @@ import org.maplibre.android.style.layers.PropertyFactory.textAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.textIgnorePlacement
 import org.maplibre.android.style.layers.PropertyFactory.textField
 import org.maplibre.android.style.layers.PropertyFactory.textSize
+import org.maplibre.android.style.layers.PropertyFactory.textFont
+import org.maplibre.android.style.layers.PropertyFactory.textAnchor
+import org.maplibre.android.style.layers.PropertyFactory.textOffset
+import org.maplibre.android.style.layers.PropertyFactory.textMaxWidth
+import org.maplibre.android.style.layers.PropertyFactory.symbolSortKey
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
@@ -1941,23 +1946,39 @@ private fun RoadTrackerApp(
             existingOverlay.setGeoJson(collection)
         } else {
             style.addSource(GeoJsonSource("user-names-live", collection))
-            val overlay = SymbolLayer("user-names-live-labels", "user-names-live")
-                .withProperties(
-                    textField(Expression.get("name")),
-                    textSize(13f),
-                    textColor(Expression.get("color")),
-                    textHaloColor("#FFFFFF"),
-                    textHaloWidth(2f),
-                    textAllowOverlap(true),
-                    textIgnorePlacement(true)
-                )
-            overlay.minZoom = 8f
-            if (style.getLayer("current-location-glow") != null) {
-                style.addLayerBelow(overlay, "current-location-glow")
-            } else {
-                style.addLayer(overlay)
-            }
         }
+        // Field fault: written names never drew and manager show
+        // left only the red pin. This layer named no font, so
+        // MapLibre asked the offline glyphs for its default font
+        // stack, which the packs do not carry; every other label
+        // layer names the local Noto Sans Regular. Name it here,
+        // and repair/recreate the layer on every apply so a style
+        // reload or layer switch can never leave source without
+        // its label layer, at any zoom, above baked labels.
+        val overlay = (style.getLayer("user-names-live-labels") as? SymbolLayer)
+            ?: SymbolLayer("user-names-live-labels", "user-names-live").also { layer ->
+                if (style.getLayer("current-location-glow") != null) {
+                    style.addLayerBelow(layer, "current-location-glow")
+                } else {
+                    style.addLayer(layer)
+                }
+            }
+        overlay.minZoom = 0f
+        overlay.maxZoom = 24f
+        overlay.setProperties(
+            textField(Expression.get("name")),
+            textFont(arrayOf("Noto Sans Regular")),
+            textSize(14f),
+            textColor(Expression.get("color")),
+            textHaloColor("#FFFFFF"),
+            textHaloWidth(2.5f),
+            textAnchor("bottom"),
+            textOffset(arrayOf(0f, -0.7f)),
+            textMaxWidth(12f),
+            textAllowOverlap(true),
+            textIgnorePlacement(true),
+            symbolSortKey(0f)
+        )
         // Hidden or edited originals leave the baked place labels
         // at once; restoring removes the filter and the original
         // is back in the same frame.
@@ -3118,6 +3139,9 @@ private fun RoadTrackerApp(
     fun openSavedPlace(place: SavedPlace) {
         val point = LatLng(place.latitude, place.longitude)
         mapView.getMapAsync { map ->
+            // Manager show displays the written name itself with
+            // the pin, not the pin alone (field report).
+            map.style?.let { applyLiveNames(it) }
             map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
             showSearchMarker(map, point, place.name)
             selectedMapCoordinate = null
@@ -6365,7 +6389,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.108.0")
+                        Text("الإصدار 1.109.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
