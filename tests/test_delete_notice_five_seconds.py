@@ -19,8 +19,8 @@ class DeleteNoticeFiveSecondsTest(unittest.TestCase):
         for text in ("الاتجاه إلى هنا", "دون صوت عند بدء رسم الطريق", "وادي"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 124", GRADLE)
-        self.assertIn('versionName = "1.123.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.123.0")', MAIN)
+        self.assertIn("versionCode = 125", GRADLE)
+        self.assertIn('versionName = "1.124.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.124.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

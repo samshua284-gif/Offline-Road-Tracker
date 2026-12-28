@@ -63,6 +63,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -3182,7 +3184,14 @@ val installed = stream.use {
     // rebuilding labels and overlay geometry every switch (field
     // report: switching delayed a little). No time is promised;
     // the removed work is the manifest/overlay/label rebuild.
-    val layerStyleCache = remember { mutableMapOf<String, String>() }
+    // ConcurrentHashMap, never a plain HashMap: background
+    // prewarming writes styles from IO threads while the UI
+    // reads and prunes the same map; a plain HashMap under that
+    // race can corrupt and spin forever (app hangs after the
+    // complete pack, when all four layers build at once).
+    val layerStyleCache = remember {
+        java.util.concurrent.ConcurrentHashMap<String, String>()
+    }
     // One build per layer style at a time: background prewarming
     // and Hilal's first tap after the complete pack used to build
     // the same style twice concurrently, doubling the wait that
@@ -3210,10 +3219,20 @@ val installed = stream.use {
     // (Hilal: switching is delayed); the style now carries only
     // the file path, and the database scan/dedupe runs once.
     val placeLabelsFileCache = remember { arrayOfNulls<String>(2) }
-    fun placeLabelsFileUrl(): String? {
+    val placeLabelsFileLock = remember { Any() }
+    fun placeLabelsFileUrl(): String? = synchronized(placeLabelsFileLock) {
+        // The labels file depends on the places database alone,
+        // never on which map packs are installed. Carrying the
+        // installed-pack signature in this key invalidated the
+        // remembered file the moment the complete pack finished,
+        // and all four parallel layer builds then rescanned and
+        // re-deduped the whole places database at the same time
+        // (field report: app hangs after the complete pack and
+        // switching layers). The lock makes the scan run once
+        // however many layers ask together.
         val key = placeLabelsVersion.toString() + "|" +
-            PLACES_SEED_VERSION + "|" + installedPackagesSignature
-        if (placeLabelsFileCache[0] == key) return placeLabelsFileCache[1]
+            PLACES_SEED_VERSION
+        if (placeLabelsFileCache[0] == key) return@synchronized placeLabelsFileCache[1]
         // Across restarts too: the labels file for this exact data
         // version is remembered, so the first layer switch after
         // reopening does not rescan the whole places database.
@@ -3224,7 +3243,7 @@ val installed = stream.use {
         ) {
             placeLabelsFileCache[0] = key
             placeLabelsFileCache[1] = remembered
-            return remembered
+            return@synchronized remembered
         }
         // Originals only, computed once: written/edited/hidden
         // names live in a live overlay updated in place, so adding
@@ -3233,7 +3252,7 @@ val installed = stream.use {
         val featuresJson = offlinePlaceDatabase.mapLabelFeaturesJson()
         if (!featuresJson.contains("\"features\":[{")) {
             placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = null
-            return null
+            return@synchronized null
         }
         val file = java.io.File(
             context.cacheDir,
@@ -3251,7 +3270,7 @@ val installed = stream.use {
         placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = url
         appPreferences.edit().putString("place_labels_file", url)
             .putString("place_labels_file_key", key).apply()
-        return url
+        return@synchronized url
     }
     // A cached satellite/hybrid style built before an area was
     // downloaded lacks that area's clear layers; never serve it
@@ -3511,6 +3530,13 @@ val installed = stream.use {
         // another: sequential warming left the last layer
         // unbuilt for seconds and its first tap hung.
         while (!appResumed || !mapStyleReady) delay(200L)
+        // At most two background builds at once, and never while
+        // a switch Hilal asked for is loading: four heavy builds
+        // plus MapLibre tile loading right after the complete
+        // pack starved the phone and the app hung. The tapped
+        // layer builds through buildLayerStyle's own dedupe, so
+        // yielding here never delays his switch.
+        val prewarmGate = Semaphore(2)
         coroutineScope {
             packs.map { pack ->
                 async(Dispatchers.IO) {
@@ -3521,8 +3547,14 @@ val installed = stream.use {
                             pack.packageId, clearAreasSignature
                         ) == null
                     ) {
-                        buildLayerStyle(pack.packageId, clearAreasSignature)
-                            ?.let { layerStyleCache[key] = it }
+                        while (mapStyleLoadInProgress &&
+                            pack.packageId != activeOfflineMapPackageId
+                        ) delay(150L)
+                        prewarmGate.withPermit {
+                            buildLayerStyle(
+                                pack.packageId, clearAreasSignature
+                            )?.let { layerStyleCache[key] = it }
+                        }
                     }
                 }
             }.awaitAll()
@@ -7969,7 +8001,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.123.0")
+                        Text("الإصدار 1.124.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

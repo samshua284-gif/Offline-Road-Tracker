@@ -16,5 +16,5 @@ class SquaresTest(unittest.TestCase):
   self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.22)',KT)
   self.assertIn('.put("raster-resampling", "linear")',KT)
  def test_version(self):
-  self.assertIn("versionCode = 124",GRADLE);self.assertIn('versionName = "1.123.0"',GRADLE)
+  self.assertIn("versionCode = 125",GRADLE);self.assertIn('versionName = "1.124.0"',GRADLE)
 if __name__=="__main__":unittest.main()

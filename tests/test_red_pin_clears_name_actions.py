@@ -6,9 +6,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class RedPinClearsNameActions(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 124", GRADLE)
-        self.assertIn('versionName = "1.123.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.123.0")', MAIN)
+        self.assertIn("versionCode = 125", GRADLE)
+        self.assertIn('versionName = "1.124.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.124.0")', MAIN)
 
     def test_one_owner_and_timer(self):
         self.assertIn("fun clearSearchPin()", MAIN)
