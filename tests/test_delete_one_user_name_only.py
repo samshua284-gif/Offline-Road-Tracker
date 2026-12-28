@@ -1,4 +1,4 @@
-"""1.96.0: deleting a user name removes exactly that name; nearby/similar stay, undo restores."""
+"""1.97.0: deleting a user name removes exactly that name; nearby/similar stay, undo restores."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -30,8 +30,8 @@ class DeleteOneUserNameOnlyTest(unittest.TestCase):
         for text in ("الاتجاه إلى هنا", "اتجاهات محفوظة", "إيقاف مؤقت"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 97", GRADLE)
-        self.assertIn('versionName = "1.96.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.96.0")', MAIN)
+        self.assertIn("versionCode = 98", GRADLE)
+        self.assertIn('versionName = "1.97.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.97.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

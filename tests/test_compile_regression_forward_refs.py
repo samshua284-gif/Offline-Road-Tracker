@@ -1,13 +1,13 @@
-"""1.96.0: no local-function forward references in MainActivity."""
+"""1.97.0: no local-function forward references in MainActivity."""
 import pathlib, re, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text()
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class ForwardReferenceCompileRegression(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 97',GRADLE)
-        self.assertIn('versionName = "1.96.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.96.0")',MAIN)
+        self.assertIn('versionCode = 98',GRADLE)
+        self.assertIn('versionName = "1.97.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.97.0")',MAIN)
     def test_pin_and_goto_declared_before_users(self):
         self.assertLess(MAIN.index('fun clearSearchPin()'),MAIN.index('fun startGoTo('))
         self.assertLess(MAIN.index('fun showSearchMarker('),MAIN.index('fun startGoTo('))

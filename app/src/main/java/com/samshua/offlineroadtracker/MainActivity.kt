@@ -3614,6 +3614,13 @@ private fun RoadTrackerApp(
                                         }) { Text("إلغاء التنزيل") }
                                     }
                                 }
+                                if (!selectionPanelExpanded) {
+                                    Text(
+                                        "هذا التنزيل لزيادة وضوح الخرائط الهجينة وخرائط الأقمار",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 if (!selectionPanelExpanded && clearAreaRunning) {
                                     LinearProgressIndicator(
                                         progress = { clearAreaProgress },
@@ -3757,6 +3764,11 @@ private fun RoadTrackerApp(
                                 if (!clearAreaRunning && clearAreaStatus.isNotBlank()) {
                                     Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
                                 }
+                                Text(
+                                    "هذا التنزيل لزيادة وضوح الخرائط الهجينة وخرائط الأقمار",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                                 }
                             }
                         }
@@ -6055,7 +6067,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.96.0")
+                        Text("الإصدار 1.97.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

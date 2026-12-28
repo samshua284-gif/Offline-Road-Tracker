@@ -6,9 +6,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class GoToRoadRouteVoiceTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.96.0"', GRADLE)
-        self.assertIn("versionCode = 97", GRADLE)
-        self.assertIn('Text("الإصدار 1.96.0")', MAIN)
+        self.assertIn('versionName = "1.97.0"', GRADLE)
+        self.assertIn("versionCode = 98", GRADLE)
+        self.assertIn('Text("الإصدار 1.97.0")', MAIN)
     def test_entry_points(self):
         self.assertGreaterEqual(MAIN.count("الاتجاه إلى هنا"), 4)
         self.assertIn("startGoTo(place.displayName", MAIN)
