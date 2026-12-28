@@ -446,6 +446,94 @@ private fun RoadTrackerApp(
     val appPreferences = remember {
         context.getSharedPreferences("app_settings", android.content.Context.MODE_PRIVATE)
     }
+    // Hilal: closing the app must reopen on the same layer and the
+    // same place, with no delayed layer and no jump to a default
+    // view. Camera and layer are therefore saved immediately while
+    // moving, committed when movement settles and again on pause,
+    // and the last applied offline style is kept on disk so the
+    // first frame after reopening is already that layer. A missing
+    // or corrupt record falls back safely to the Oman view.
+    var lastAppliedStyleJson by remember { mutableStateOf<String?>(null) }
+    var lastCameraSaveAt by remember { mutableLongStateOf(0L) }
+    fun persistLastMapView(map: MapLibreMap, commitNow: Boolean = false) {
+        val camera = map.cameraPosition
+        val target = camera.target ?: return
+        if (!target.latitude.isFinite() || !target.longitude.isFinite() ||
+            target.latitude !in -90.0..90.0 ||
+            target.longitude !in -180.0..180.0 ||
+            !camera.zoom.isFinite() || !camera.bearing.isFinite() ||
+            !camera.tilt.isFinite()
+        ) return
+        val editor = appPreferences.edit()
+            .putLong("last_map_latitude_bits", target.latitude.toBits())
+            .putLong("last_map_longitude_bits", target.longitude.toBits())
+            .putLong("last_map_zoom_bits", camera.zoom.coerceIn(0.0, 20.0).toBits())
+            .putLong("last_map_bearing_bits", camera.bearing.toBits())
+            .putLong("last_map_tilt_bits", camera.tilt.coerceIn(0.0, 60.0).toBits())
+        if (commitNow) editor.commit() else editor.apply()
+    }
+    fun restoredLastCamera(): CameraPosition {
+        val latitude = Double.fromBits(
+            appPreferences.getLong("last_map_latitude_bits", Double.NaN.toBits())
+        )
+        val longitude = Double.fromBits(
+            appPreferences.getLong("last_map_longitude_bits", Double.NaN.toBits())
+        )
+        val zoom = Double.fromBits(
+            appPreferences.getLong("last_map_zoom_bits", Double.NaN.toBits())
+        )
+        val bearing = Double.fromBits(
+            appPreferences.getLong("last_map_bearing_bits", 0.0.toBits())
+        )
+        val tilt = Double.fromBits(
+            appPreferences.getLong("last_map_tilt_bits", 0.0.toBits())
+        )
+        return if (latitude.isFinite() && longitude.isFinite() && zoom.isFinite() &&
+            latitude in -90.0..90.0 && longitude in -180.0..180.0
+        ) {
+            CameraPosition.Builder()
+                .target(LatLng(latitude, longitude))
+                .zoom(zoom.coerceIn(0.0, 20.0))
+                .bearing(if (bearing.isFinite()) bearing else 0.0)
+                .tilt(if (tilt.isFinite()) tilt.coerceIn(0.0, 60.0) else 0.0)
+                .build()
+        } else {
+            CameraPosition.Builder()
+                .target(LatLng(23.5880, 58.3829))
+                .zoom(6.0)
+                .build()
+        }
+    }
+    fun lastLayerStyleFile(): java.io.File =
+        java.io.File(context.filesDir, "last-offline-layer-style.json")
+    fun readLastLayerStyle(packageId: String?): String? {
+        if (packageId.isNullOrBlank() ||
+            appPreferences.getString("last_layer_style_package", null) != packageId
+        ) return null
+        return runCatching {
+            val json = lastLayerStyleFile().readText(Charsets.UTF_8)
+            val style = JSONObject(json)
+            if (style.optInt("version") == 8 &&
+                style.has("sources") && style.has("layers")
+            ) json else null
+        }.getOrNull()
+    }
+    fun persistLastLayerStyle(packageId: String, styleJson: String) {
+        Thread {
+            runCatching {
+                val file = lastLayerStyleFile()
+                val tmp = java.io.File(context.filesDir, file.name + ".tmp")
+                tmp.writeText(styleJson, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) {
+                    tmp.copyTo(file, overwrite = true)
+                    tmp.delete()
+                }
+                appPreferences.edit()
+                    .putString("last_layer_style_package", packageId)
+                    .commit()
+            }
+        }.start()
+    }
     // Downloaded clear areas always work in satellite/hybrid with
     // no enable toggle (Hilal's order): «عرض المنطقة» only moves
     // the map to the area. The old single active-area preference
@@ -607,8 +695,18 @@ private fun RoadTrackerApp(
             val listener = MapLibreMap.OnCameraMoveListener {
                 mapBearing = map.cameraPosition.bearing
                 cameraTick++
+                val now = System.currentTimeMillis()
+                if (now - lastCameraSaveAt >= 250L) {
+                    lastCameraSaveAt = now
+                    persistLastMapView(map)
+                }
             }
             map.addOnCameraMoveListener(listener)
+            val idleListener = MapLibreMap.OnCameraIdleListener {
+                lastCameraSaveAt = System.currentTimeMillis()
+                persistLastMapView(map, commitNow = true)
+            }
+            map.addOnCameraIdleListener(idleListener)
             val gestureListener = MapLibreMap.OnCameraMoveStartedListener { reason ->
                 if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                     locationUserMovedMap = true
@@ -617,6 +715,7 @@ private fun RoadTrackerApp(
             map.addOnCameraMoveStartedListener(gestureListener)
             onDispose {
                 map.removeOnCameraMoveListener(listener)
+                map.removeOnCameraIdleListener(idleListener)
                 map.removeOnCameraMoveStartedListener(gestureListener)
             }
         }
@@ -1444,11 +1543,15 @@ private fun RoadTrackerApp(
             }
     }
     LaunchedEffect(installedMapPackages, clearAreasSignature, clearAreaStyleTick, userNamesTick) {
-        // No waiting delay and the active layer first: all four
-        // styles are ready before Hilal taps another layer, so a
-        // switch never waits for a rebuild (field report).
-        installedMapPackages.filter { it.region == "OM" }
-            .sortedBy { if (it.packageId == activeOfflineMapPackageId) 0 else 1 }
+        // The layer Hilal closed on is restored from its saved
+        // style on the first frame and rebuilt by the effect below;
+        // prebuilding the other layers must not compete with it at
+        // startup and delay that first layer (field report). They
+        // are prepared just after, still before a layer tap.
+        delay(1200L)
+        installedMapPackages.filter {
+            it.region == "OM" && it.packageId != activeOfflineMapPackageId
+        }
             .forEach { pack ->
             val key = layerStyleCacheKey(pack.packageId, clearAreasSignature)
             if (cachedLayerStyle(pack.packageId, clearAreasSignature) == null) {
@@ -1468,7 +1571,7 @@ private fun RoadTrackerApp(
                     ?.also { layerStyleCache[cacheKey] = it }
             if (offlineStyleJson == null) {
                 activeOfflineMapPackageId = null
-                appPreferences.edit().remove("active_offline_map_package").apply()
+                appPreferences.edit().remove("active_offline_map_package").commit()
                 mapPackageStatus = "تعذر قراءة الحزمة المحلية؛ لم يتم عرض طبقة غير مكتملة"
                 return@LaunchedEffect
             }
@@ -1484,7 +1587,20 @@ private fun RoadTrackerApp(
             )
             lastAppliedMaxZoom =
                 if (activeLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
+            if (offlineStyleJson == lastAppliedStyleJson) {
+                // Already on screen from the saved first frame:
+                // reloading the identical style would only delay
+                // and flash the layer Hilal closed on.
+                map.style?.let { style ->
+                    addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
+                    currentLocationPoint?.let { addCurrentLocationDot(style, it) }
+                }
+                mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
+                return@LaunchedEffect
+            }
             map.setStyle(Style.Builder().fromJson(offlineStyleJson)) { style ->
+                lastAppliedStyleJson = offlineStyleJson
+                persistLastLayerStyle(selectedPackageId, offlineStyleJson)
                 addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapStyleTick++
@@ -1576,8 +1692,34 @@ private fun RoadTrackerApp(
                 // Built-in MapLibre compass sits top-left behind the location
                 // button; our own N compass under Layers is the only compass.
                 map.uiSettings.isCompassEnabled = false
+                // First frame is the last place on the last layer:
+                // restore the camera before any style is shown and
+                // hand MapLibre the saved offline style at once,
+                // instead of an empty style over a default view
+                // while the layer rebuilds (field report).
+                map.cameraPosition = restoredLastCamera()
+                val restoredPackageId = activeOfflineMapPackageId
+                    ?.takeIf { id ->
+                        installedMapPackages.any { it.packageId == id }
+                    }
+                val restoredLayerType = installedMapPackages
+                    .firstOrNull { it.packageId == restoredPackageId }?.layerType
+                map.setMaxZoomPreference(
+                    if (restoredLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
+                )
+                val restoredStyleJson = readLastLayerStyle(restoredPackageId)
                 val emptyStyle = """{"version":8,"sources":{},"layers":[{"id":"offline-empty-background","type":"background","paint":{"background-color":"#E9E6DF"}}]}"""
-                map.setStyle(Style.Builder().fromJson(emptyStyle)) { mapInstance = map }
+                map.setStyle(
+                    Style.Builder().fromJson(restoredStyleJson ?: emptyStyle)
+                ) { style ->
+                    if (restoredStyleJson != null) {
+                        lastAppliedStyleJson = restoredStyleJson
+                        addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
+                        currentLocationPoint?.let { addCurrentLocationDot(style, it) }
+                        mapStyleTick++
+                    }
+                    mapInstance = map
+                }
                 // Simple tap does nothing; a slightly long press opens the
                 // small save/copy coordinates box.
                 map.addOnMapLongClickListener { coordinate ->
@@ -1596,10 +1738,6 @@ private fun RoadTrackerApp(
                     }.start()
                     true
                 }
-                map.cameraPosition = CameraPosition.Builder()
-                    .target(LatLng(23.5880, 58.3829))
-                    .zoom(6.0)
-                    .build()
             }
         }
     }
@@ -2216,8 +2354,14 @@ private fun RoadTrackerApp(
             when (event) {
                 Lifecycle.Event.ON_START -> mapView.onStart()
                 Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                Lifecycle.Event.ON_PAUSE -> {
+                    mapInstance?.let { persistLastMapView(it, commitNow = true) }
+                    mapView.onPause()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    mapInstance?.let { persistLastMapView(it, commitNow = true) }
+                    mapView.onStop()
+                }
                 Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
                 else -> Unit
             }
@@ -2225,6 +2369,7 @@ private fun RoadTrackerApp(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            mapInstance?.let { persistLastMapView(it, commitNow = true) }
             mapView.onPause()
             mapView.onStop()
             mapView.onDestroy()
@@ -4301,7 +4446,7 @@ private fun RoadTrackerApp(
                                             appPreferences.edit().putString(
                                                 "active_offline_map_package",
                                                 satellitePack.packageId
-                                            ).apply()
+                                            ).commit()
                                         }
                                         mapInstance?.animateCamera(
                                             org.maplibre.android.camera.CameraUpdateFactory
@@ -4635,7 +4780,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.84.0")
+                        Text("الإصدار 1.85.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
@@ -4683,7 +4828,7 @@ private fun RoadTrackerApp(
                                         if (pack != null) {
                                             activeOfflineMapPackageId = pack.packageId
                                             appPreferences.edit()
-                                                .putString("active_offline_map_package", pack.packageId).apply()
+                                                .putString("active_offline_map_package", pack.packageId).commit()
                                             mapPackageStatus = "تم عرض $label دون إنترنت"
                                             showLayers = false
                                         } else {
@@ -4719,7 +4864,7 @@ private fun RoadTrackerApp(
                     ) { Text("تنزيل الخرائط والحزم في الإعدادات") }
                     TextButton(onClick = {
                         activeOfflineMapPackageId = null
-                        appPreferences.edit().remove("active_offline_map_package").apply()
+                        appPreferences.edit().remove("active_offline_map_package").commit()
                         mapPackageStatus = "تم الرجوع إلى خريطة الإنترنت"
                         showLayers = false
                     }) { Text("العودة إلى خريطة الإنترنت") }

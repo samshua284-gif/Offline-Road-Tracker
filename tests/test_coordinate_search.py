@@ -1,4 +1,4 @@
-"""1.84.0: coordinate search in Arabic/Western digits and DMS.
+"""1.85.0: coordinate search in Arabic/Western digits and DMS.
 
 Field fault: an Arabic-Indic coordinate with the Arabic decimal
 separator fell through to name search and showed no result.
@@ -32,8 +32,8 @@ class CoordinateSearchTest(unittest.TestCase):
         for text in ("اسم عدّلته • الأصلي: ", "حذف اسمي", "إخفاء الأصلي فقط"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 85", GRADLE)
-        self.assertIn('versionName = "1.84.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.84.0")', MAIN)
+        self.assertIn("versionCode = 86", GRADLE)
+        self.assertIn('versionName = "1.85.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.85.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()
