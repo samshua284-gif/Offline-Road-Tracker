@@ -343,6 +343,14 @@ internal fun arabicCardinalDirection(bearing: Double): String = when {
 
 private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double)
 
+// A saved direction: a named target Hilal can reopen and start
+// again. Separate from saved recorded routes and clear areas.
+private data class SavedDirection(
+    val id: Long, val name: String,
+    val latitude: Double, val longitude: Double,
+    val routeKind: String = "", val distanceMeters: Float = 0f
+)
+
 private data class TripSummary(
     val durationSeconds: Int,
     val distanceMeters: Float,
@@ -778,6 +786,55 @@ private fun RoadTrackerApp(
     var goToRouteKind by remember { mutableStateOf("") }
     var goToComputing by remember { mutableStateOf(false) }
     var goToPaused by remember { mutableStateOf(false) }
+    val savedDirectionsPreferences = remember {
+        context.getSharedPreferences("saved_directions", android.content.Context.MODE_PRIVATE)
+    }
+    var savedDirections by remember {
+        mutableStateOf(runCatching {
+            val array = JSONArray(savedDirectionsPreferences.getString("items", "[]") ?: "[]")
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val lat = item.optDouble("latitude", Double.NaN)
+                val lon = item.optDouble("longitude", Double.NaN)
+                if (!lat.isFinite() || !lon.isFinite()) null else SavedDirection(
+                    item.optLong("id", index.toLong()), item.optString("name"),
+                    lat, lon, item.optString("routeKind"),
+                    item.optDouble("distanceMeters", 0.0).toFloat())
+            }
+        }.getOrDefault(emptyList()))
+    }
+    var savedDirectionBeingRenamed by remember { mutableStateOf<SavedDirection?>(null) }
+    var savedDirectionNameDraft by remember { mutableStateOf("") }
+    var savedDirectionPendingDelete by remember { mutableStateOf<SavedDirection?>(null) }
+    fun persistSavedDirections(items: List<SavedDirection>) {
+        val array = JSONArray()
+        items.forEach { item ->
+            array.put(JSONObject().apply {
+                put("id", item.id); put("name", item.name)
+                put("latitude", item.latitude); put("longitude", item.longitude)
+                put("routeKind", item.routeKind)
+                put("distanceMeters", item.distanceMeters.toDouble())
+            })
+        }
+        savedDirectionsPreferences.edit().putString("items", array.toString()).apply()
+        savedDirections = items
+    }
+    fun saveCurrentDirection() {
+        val target = goToTargetPoint ?: return
+        val item = SavedDirection(
+            System.currentTimeMillis(), goToTargetName,
+            target.latitude, target.longitude,
+            goToRouteKind, goToDistanceMeters)
+        persistSavedDirections(
+            savedDirections.filterNot {
+                it.name == item.name &&
+                    kotlin.math.abs(it.latitude - item.latitude) < 0.0001 &&
+                    kotlin.math.abs(it.longitude - item.longitude) < 0.0001
+            } + item)
+        locationMessage = "حُفظ الاتجاه إلى " + item.name +
+            " في «اتجاهات محفوظة» بالإعدادات"
+        navigationVoice("تم حفظ الاتجاه")
+    }
     var goToNoRoute by remember { mutableStateOf(false) }
     var goToNearestIndex by remember { mutableIntStateOf(0) }
     var goToComputedAt by remember { mutableLongStateOf(0L) }
@@ -4203,6 +4260,16 @@ private fun RoadTrackerApp(
                                 }
                                 }
                             }
+                            if (goToTargetPoint != null) {
+                                OutlinedButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { saveCurrentDirection() }
+                                ) {
+                                    Icon(Icons.Default.Bookmark, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("حفظ هذا الاتجاه", maxLines = 1)
+                                }
+                            }
                             // Hilal: pause sits beside stop and appears
                             // only after recording starts; before that
                             // the start button alone fills the row.
@@ -5050,6 +5117,56 @@ private fun RoadTrackerApp(
                 }
             }
         }
+        savedDirectionBeingRenamed?.let { direction ->
+            AlertDialog(
+                onDismissRequest = { savedDirectionBeingRenamed = null },
+                title = { Text("إعادة تسمية الاتجاه") },
+                text = {
+                    OutlinedTextField(
+                        value = savedDirectionNameDraft,
+                        onValueChange = { savedDirectionNameDraft = it },
+                        singleLine = true,
+                        label = { Text("اسم الاتجاه") }
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val name = savedDirectionNameDraft.trim()
+                        if (name.isNotBlank()) {
+                            persistSavedDirections(savedDirections.map {
+                                if (it.id == direction.id) it.copy(name = name) else it
+                            })
+                        }
+                        savedDirectionBeingRenamed = null
+                    }) { Text("حفظ") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { savedDirectionBeingRenamed = null }) {
+                        Text("إلغاء")
+                    }
+                }
+            )
+        }
+        savedDirectionPendingDelete?.let { direction ->
+            AlertDialog(
+                onDismissRequest = { savedDirectionPendingDelete = null },
+                title = { Text("حذف الاتجاه المحفوظ؟") },
+                text = { Text("سيُحذف اتجاه \"" + direction.name +
+                    "\" من «اتجاهات محفوظة». الطرق المسجلة والمناطق الواضحة لا تُمس.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        persistSavedDirections(
+                            savedDirections.filterNot { it.id == direction.id })
+                        savedDirectionPendingDelete = null
+                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { savedDirectionPendingDelete = null }) {
+                        Text("إلغاء")
+                    }
+                }
+            )
+        }
         if (showSettings) {
             Dialog(
                 onDismissRequest = { showSettings = false },
@@ -5087,6 +5204,65 @@ private fun RoadTrackerApp(
                             onClick = { savedPlaceFilter = ""; showSettings = false; showSavedPlaces = true },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("إدارة أسماء الخريطة (${savedPlaces.size + nameOverrides.size})") }
+                        Divider()
+                        Text("اتجاهات محفوظة (${savedDirections.size})",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text("اتجاهات حفظتها بنفسك لتبدأها من جديد، منفصلة عن الطرق المسجلة والمناطق الواضحة.",
+                            style = MaterialTheme.typography.bodySmall)
+                        if (savedDirections.isEmpty()) {
+                            Text("لا توجد اتجاهات محفوظة بعد. ابدأ اتجاهًا إلى مكان ثم اضغط «حفظ هذا الاتجاه».",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        savedDirections.forEach { direction ->
+                            Card {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(direction.name,
+                                        style = MaterialTheme.typography.titleSmall)
+                                    val detail = listOf(
+                                        direction.routeKind,
+                                        if (direction.distanceMeters > 0f)
+                                            goToDistanceText(direction.distanceMeters.toDouble())
+                                        else ""
+                                    ).filter { it.isNotBlank() }.joinToString(" • ")
+                                    if (detail.isNotBlank()) {
+                                        Text(detail, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        TextButton(onClick = {
+                                            val point = LatLng(
+                                                direction.latitude, direction.longitude)
+                                            showSettings = false
+                                            mapView.getMapAsync { map ->
+                                                map.animateCamera(
+                                                    org.maplibre.android.camera
+                                                        .CameraUpdateFactory
+                                                        .newLatLngZoom(point, 15.0))
+                                                showSearchMarker(map, point, direction.name)
+                                            }
+                                        }) { Text("فتح") }
+                                        TextButton(onClick = {
+                                            startGoTo(direction.name, LatLng(
+                                                direction.latitude, direction.longitude))
+                                        }) { Text("بدء الاتجاه") }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        TextButton(onClick = {
+                                            savedDirectionBeingRenamed = direction
+                                            savedDirectionNameDraft = direction.name
+                                        }) { Text("إعادة تسمية") }
+                                        TextButton(onClick = {
+                                            savedDirectionPendingDelete = direction
+                                        }) {
+                                            Text("حذف",
+                                                color = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         OutlinedButton(
                             enabled = routePoints.size >= 2,
                             onClick = {

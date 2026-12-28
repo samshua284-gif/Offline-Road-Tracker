@@ -46,6 +46,13 @@ class GoToRoadRouteVoiceTest(unittest.TestCase):
         self.assertIn("fun resumeGoTo()", MAIN)
         self.assertIn("إرشاد الطريق موقوف مؤقتًا إلى ", MAIN)
         self.assertIn("if (goToPaused) return", MAIN)
+    def test_saved_directions_section(self):
+        self.assertIn("اتجاهات محفوظة (", MAIN)
+        self.assertIn("حفظ هذا الاتجاه", MAIN)
+        self.assertIn("بدء الاتجاه", MAIN)
+        self.assertIn("إعادة تسمية الاتجاه", MAIN)
+        self.assertIn("حذف الاتجاه المحفوظ؟", MAIN)
+        self.assertIn('"saved_directions"', MAIN)
     def test_preserves_return_and_recording(self):
         self.assertIn("الرجوع بالمسار مع الإرشاد الصوتي", MAIN)
         self.assertNotIn("أوقف التسجيل أولًا لبدء الاتجاه", MAIN)
