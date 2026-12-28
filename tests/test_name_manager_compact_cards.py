@@ -11,14 +11,14 @@ class NameManagerCompactCardsTest(unittest.TestCase):
         return MAIN[start:end]
     def test_cards_wrap_content_no_huge_box(self):
         seg = self.manager()
-        self.assertEqual(seg.count("wrapContentHeight().heightIn(max = 176.dp)"), 2)
+        self.assertEqual(seg.count("wrapContentHeight().heightIn(max = 248.dp)"), 2)
         self.assertIn("Compact rectangle fitting its info", seg)
         self.assertIn("Compact rectangle fitting name/coords/buttons", seg)
-        self.assertIn("verticalArrangement = Arrangement.spacedBy(2.dp)", seg)
-        self.assertIn("padding(horizontal = 8.dp, vertical = 6.dp)", seg)
+        self.assertIn("verticalArrangement = Arrangement.spacedBy(1.dp)", seg)
+        self.assertIn("padding(horizontal = 6.dp, vertical = 4.dp)", seg)
     def test_compact_buttons_and_scroll_all_names(self):
         seg = self.manager()
-        self.assertGreaterEqual(seg.count("heightIn(min = 36.dp)"), 10)
+        self.assertGreaterEqual(seg.count("heightIn(min = 30.dp)"), 10)
         self.assertIn("verticalScroll(rememberScrollState())", seg)
         self.assertIn("visiblePlaces.forEach", seg)
         self.assertIn("visibleOverrides.forEach", seg)
@@ -26,8 +26,8 @@ class NameManagerCompactCardsTest(unittest.TestCase):
                      "نسخ الإحداثيات", "حذف اسمي", "استعادة الأصلي"):
             self.assertIn(text, seg)
     def test_version(self):
-        self.assertIn("versionCode = 126", GRADLE)
-        self.assertIn('versionName = "1.125.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.125.0")', MAIN)
+        self.assertIn("versionCode = 127", GRADLE)
+        self.assertIn('versionName = "1.126.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.126.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

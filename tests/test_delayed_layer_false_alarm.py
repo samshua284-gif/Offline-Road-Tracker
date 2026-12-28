@@ -4,9 +4,9 @@ MAIN=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").r
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class DelayedLayerFalseAlarmTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.125.0"',GRADLE)
-        self.assertIn("versionCode = 126",GRADLE)
-        self.assertIn("الإصدار 1.125.0",MAIN)
+        self.assertIn('versionName = "1.126.0"',GRADLE)
+        self.assertIn("versionCode = 127",GRADLE)
+        self.assertIn("الإصدار 1.126.0",MAIN)
     def test_watchdog_not_eight_seconds_from_composition(self):
         self.assertNotIn("delay(8000L)\n        if (!mapStyleReady) mapStartupTimedOut = true",MAIN)
         self.assertIn("installedPackagesSignature, mapStyleLoadGeneration",MAIN)

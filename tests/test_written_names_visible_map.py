@@ -1,13 +1,13 @@
-"""1.125.0: written names draw on map; manager show is name plus pin."""
+"""1.126.0: written names draw on map; manager show is name plus pin."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text(encoding='utf-8')
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class WrittenNamesVisibleTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 126',GRADLE)
-        self.assertIn('versionName = "1.125.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.125.0")',MAIN)
+        self.assertIn('versionCode = 127',GRADLE)
+        self.assertIn('versionName = "1.126.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.126.0")',MAIN)
     def test_local_font_and_repair_every_apply(self):
         for text in ('textFont(arrayOf("Noto Sans Regular"))',
                      'style.getLayer("user-names-live-labels") as? SymbolLayer',
@@ -22,7 +22,7 @@ class WrittenNamesVisibleTest(unittest.TestCase):
         self.assertIn('showSearchMarker(map, point, place.name)',block)
         self.assertLess(block.index('applyLiveNames'),block.index('showSearchMarker'))
     def test_preserved(self):
-        for text in ('delay(5000)','heightIn(max = 176.dp)','حذف المسار',
+        for text in ('delay(5000)','heightIn(max = 248.dp)','حذف المسار',
                      'دون صوت عند بدء رسم الطريق','طريق جبرين'):
             self.assertIn(text,MAIN)
 if __name__=='__main__': unittest.main()

@@ -1,13 +1,13 @@
-"""1.125.0: written name visible all layers unless Hilal hides it."""
+"""1.126.0: written name visible all layers unless Hilal hides it."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text(encoding='utf-8')
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class WrittenNameHideShowTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 126',GRADLE)
-        self.assertIn('versionName = "1.125.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.125.0")',MAIN)
+        self.assertIn('versionCode = 127',GRADLE)
+        self.assertIn('versionName = "1.126.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.126.0")',MAIN)
     def test_default_visible_persisted_choice(self):
         for text in ('val hidden: Boolean = false','optBoolean("hidden", false)',
                      'put("hidden", place.hidden)','fun setSavedPlaceHidden',
@@ -19,6 +19,6 @@ class WrittenNameHideShowTest(unittest.TestCase):
         self.assertIn('.filter { !it.hidden && nameMatches(it.name) }',MAIN)
         self.assertIn('textFont(arrayOf("Noto Sans Regular"))',MAIN)
     def test_preserved(self):
-        for text in ('delay(5000)','heightIn(max = 176.dp)','حذف اسمي','تعديل اسمي'):
+        for text in ('delay(5000)','heightIn(max = 248.dp)','حذف اسمي','تعديل اسمي'):
             self.assertIn(text,MAIN)
 if __name__=='__main__': unittest.main()

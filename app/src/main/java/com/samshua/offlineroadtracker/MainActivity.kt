@@ -79,6 +79,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -404,7 +406,23 @@ internal fun arabicCardinalDirection(bearing: Double): String = when {
     else -> "شمال غرب"
 }
 
-private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double, val hidden: Boolean = false)
+// Hilal: each written name carries its own font size and colour,
+// chosen in the name manager. Defaults are exactly the previous
+// look (14, deep purple), so existing names do not change until
+// he chooses otherwise.
+private val WRITTEN_NAME_SIZES = listOf(14f, 18f, 22f, 28f)
+private val WRITTEN_NAME_COLORS = listOf(
+    "#4A148C" to "بنفسجي", "#B71C1C" to "أحمر", "#0D47A1" to "أزرق",
+    "#1B5E20" to "أخضر", "#E65100" to "برتقالي", "#1F2A33" to "أسود")
+private fun validWrittenNameSize(value: Double): Float =
+    WRITTEN_NAME_SIZES.minByOrNull { kotlin.math.abs(it - value) } ?: 14f
+private fun validWrittenNameColor(value: String): String =
+    WRITTEN_NAME_COLORS.firstOrNull { it.first.equals(value, ignoreCase = true) }?.first
+        ?: "#4A148C"
+private data class SavedPlace(
+    val id: Long, val name: String, val latitude: Double, val longitude: Double,
+    val hidden: Boolean = false, val textSizeSp: Float = 14f,
+    val colorHex: String = "#4A148C")
 
 // Legacy saved names could share an id (missing-id fallback was the
 // list index). Give every user name its own id once, preserving all
@@ -1175,7 +1193,9 @@ private fun RoadTrackerApp(
             if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) null
             else SavedPlace(if (item.has("id")) item.optLong("id") else 0L,
                 item.optString("name"), lat, lon,
-                item.optBoolean("hidden", false))
+                item.optBoolean("hidden", false),
+                validWrittenNameSize(item.optDouble("textSizeSp", 14.0)),
+                validWrittenNameColor(item.optString("colorHex", "#4A148C")))
         }
         val unique = uniqueSavedPlaceIds(parsed)
         if (unique != parsed) {
@@ -1184,6 +1204,8 @@ private fun RoadTrackerApp(
                 put("id", place.id); put("name", place.name)
                 put("latitude", place.latitude); put("longitude", place.longitude)
                 put("hidden", place.hidden)
+                put("textSizeSp", place.textSizeSp.toDouble())
+                put("colorHex", place.colorHex)
             }) }
             savedPlacesPreferences.edit().putString("items", migrated.toString()).apply()
         }
@@ -1229,7 +1251,8 @@ private fun RoadTrackerApp(
     var builtInBeingEdited by remember { mutableStateOf<OfflinePlaceResult?>(null) }
     var userNamesTick by remember { mutableStateOf(0) }
     fun userNamesSignature(): String =
-        (savedPlaces.joinToString(";") { it.id.toString() + it.name } +
+        (savedPlaces.joinToString(";") {
+            it.id.toString() + it.name + it.textSizeSp + it.colorHex } +
             nameOverrides.joinToString(";") {
                 it.key + it.customName + it.hidden + it.sourceLayer + it.scope + it.featureId
             }).hashCode().toString()
@@ -2334,7 +2357,8 @@ val installed = stream.use {
         // changes or a new style arrives; unchanged repeats are free.
         val signature = savedPlaces.joinToString(";") {
             it.id.toString() + "|" + it.name + "|" + it.hidden + "|" +
-                it.latitude + "|" + it.longitude
+                it.latitude + "|" + it.longitude + "|" +
+                it.textSizeSp + "|" + it.colorHex
         } + "#" + nameOverrides.joinToString(";") {
             it.key + "|" + it.originalName + "|" + it.customName + "|" +
                 it.hidden + "|" + it.latitude + "|" + it.longitude + "|" +
@@ -2366,7 +2390,8 @@ val installed = stream.use {
                 org.maplibre.geojson.Point.fromLngLat(
                     place.longitude, place.latitude)).apply {
                 addStringProperty("name", place.name.trim())
-                addStringProperty("color", "#4A148C")
+                addStringProperty("color", place.colorHex)
+                addNumberProperty("textSize", place.textSizeSp)
             })
         }
         nameOverrides.filter {
@@ -2377,6 +2402,7 @@ val installed = stream.use {
                     o.longitude, o.latitude)).apply {
                 addStringProperty("name", o.customName)
                 addStringProperty("color", "#1F2A33")
+                addNumberProperty("textSize", 14f)
             })
         }
         val collection =
@@ -2408,7 +2434,7 @@ val installed = stream.use {
         overlay.setProperties(
             textField(Expression.get("name")),
             textFont(arrayOf("Noto Sans Regular")),
-            textSize(14f),
+            textSize(Expression.get("textSize")),
             textColor(Expression.get("color")),
             // Hilal: written name without the white shadow/halo,
             // in all four layers. Zero width and zero blur, set
@@ -4272,6 +4298,8 @@ val installed = stream.use {
                 put("latitude", place.latitude)
                 put("longitude", place.longitude)
                 put("hidden", place.hidden)
+                put("textSizeSp", place.textSizeSp.toDouble())
+                put("colorHex", place.colorHex)
             })
         }
         savedPlacesPreferences.edit().putString("items", array.toString()).apply()
@@ -4290,6 +4318,15 @@ val installed = stream.use {
         })
         searchStatus = if (hidden) "أُخفي الاسم المكتوب: " + place.name
             else "أُظهر الاسم المكتوب: " + place.name
+    }
+    fun setSavedPlaceStyle(place: SavedPlace, textSizeSp: Float, colorHex: String) {
+        val index = savedPlaces.indexOf(place)
+        if (index < 0) return
+        persistSavedPlaces(savedPlaces.toMutableList().also {
+            it[index] = place.copy(
+                textSizeSp = validWrittenNameSize(textSizeSp.toDouble()),
+                colorHex = validWrittenNameColor(colorHex))
+        })
     }
     fun persistNameOverrides(items: List<UserNameOverride>) {
         val safeItems = if (userNamesLoaded) items else {
@@ -6309,7 +6346,7 @@ val installed = stream.use {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("حُذف «" + deleted.name + "» وحده",
                                 style = MaterialTheme.typography.bodySmall)
-                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                            TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = {
                                 var restored = deleted
                                 while (savedPlaces.any { it.id == restored.id })
                                     restored = restored.copy(id = restored.id + 1)
@@ -6354,11 +6391,11 @@ val installed = stream.use {
                                     style = MaterialTheme.typography.titleSmall)
                                 visibleOverrides.forEach { o ->
                                     // Compact rectangle fitting its info: no huge empty box.
-                                    Card(modifier = Modifier.fillMaxWidth().wrapContentHeight().heightIn(max = 176.dp)) {
+                                    Card(modifier = Modifier.fillMaxWidth().wrapContentHeight().heightIn(max = 248.dp)) {
                                         Column(
                                             Modifier.fillMaxWidth().wrapContentHeight()
-                                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
                                         ) {
                                             Text(
                                                 (if (o.hidden) builtInOriginalDisplay(o) + " (مخفي)"
@@ -6371,33 +6408,33 @@ val installed = stream.use {
                                                     },
                                                 style = MaterialTheme.typography.titleSmall)
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                                                TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = {
                                                     openSavedPlace(SavedPlace(0L,
                                                         if (o.hidden) builtInOriginalDisplay(o)
                                                         else o.customName,
                                                         o.latitude, o.longitude))
-                                                }) { Text("عرض على الخريطة") }
-                                                TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                                                }) { Text("عرض على الخريطة", style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                                                TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = {
                                                     startGoTo(
                                                         if (o.hidden) builtInOriginalDisplay(o)
                                                         else o.customName,
                                                         LatLng(o.latitude, o.longitude))
-                                                }) { Text("الاتجاه إلى هنا") }
-                                                TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                                                }) { Text("الاتجاه إلى هنا", style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                                                TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = {
                                                     overrideBeingEdited = o
                                                     placeNameDraft =
                                                         if (o.hidden) builtInOriginalDisplay(o)
                                                             .takeUnless { it == "اسم مجرى عام" } ?: ""
                                                         else o.customName
                                                     showPlaceNameDialog = true
-                                                }) { Text("تعديل الاسم") }
+                                                }) { Text("تعديل الاسم", style = MaterialTheme.typography.bodySmall, maxLines = 1) }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                                                TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = {
                                                     persistNameOverrides(removeExactlyOne(nameOverrides, o))
                                                     searchStatus = "استُعيد الاسم الأصلي: " + builtInOriginalDisplay(o)
-                                                }) { Text("استعادة الأصلي") }
-                                                TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                                                }) { Text("استعادة الأصلي", style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                                                TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = {
                                                     overridePendingDelete = o
                                                 }) { Text(if (o.hidden) "حذف الإخفاء" else "حذف التعديل",
                                                     color = MaterialTheme.colorScheme.error) }
@@ -6409,41 +6446,84 @@ val installed = stream.use {
                             }
                             visiblePlaces.forEach { place ->
                                 // Compact rectangle fitting name/coords/buttons.
-                                Card(modifier = Modifier.fillMaxWidth().wrapContentHeight().heightIn(max = 176.dp)) {
+                                Card(modifier = Modifier.fillMaxWidth().wrapContentHeight().heightIn(max = 248.dp)) {
                                     Column(
                                         Modifier.fillMaxWidth().wrapContentHeight()
-                                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
                                     ) {
-                                        Text(place.name + if (place.hidden) " (مخفي)" else "", style = MaterialTheme.typography.titleSmall)
+                                        Text(place.name + if (place.hidden) " (مخفي)" else "",
+                                            fontSize = place.textSizeSp.sp,
+                                            color = Color(android.graphics.Color.parseColor(place.colorHex)),
+                                            maxLines = 1)
                                         Text(
                                             String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude),
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = { openSavedPlace(place) }) { Text("عرض على الخريطة") }
-                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                                            TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = { openSavedPlace(place) }) { Text("عرض على الخريطة", style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                                            TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = {
                                                 startGoTo(place.name,
                                                     LatLng(place.latitude, place.longitude))
-                                            }) { Text("الاتجاه إلى هنا") }
-                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                                            }) { Text("الاتجاه إلى هنا", style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                                            TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = {
                                                 placeBeingEdited = place
                                                 placeNameDraft = place.name
                                                 showPlaceNameDialog = true
-                                            }) { Text("تعديل الاسم") }
+                                            }) { Text("تعديل الاسم", style = MaterialTheme.typography.bodySmall, maxLines = 1) }
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                                            TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = {
                                                 setSavedPlaceHidden(place, !place.hidden)
                                             }) { Text(if (place.hidden) "إظهار اسمي" else "إخفاء اسمي") }
-                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                                            TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = {
                                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                                 val coordinates = String.format(Locale.US, "%.6f, %.6f", place.latitude, place.longitude)
                                                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText(place.name, coordinates))
                                                 searchStatus = "تم نسخ إحداثيات ${place.name}"
-                                            }) { Text("نسخ الإحداثيات") }
-                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = { savedPlacePendingDelete = place }) {
-                                                Text("حذف اسمي", color = MaterialTheme.colorScheme.error)
+                                            }) { Text("نسخ الإحداثيات", style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                                            TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = { savedPlacePendingDelete = place }) {
+                                                Text("حذف اسمي", style = MaterialTheme.typography.bodySmall, maxLines = 1, color = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("حجم الخط:", style = MaterialTheme.typography.bodySmall)
+                                            WRITTEN_NAME_SIZES.forEach { size ->
+                                                TextButton(
+                                                    modifier = Modifier.heightIn(min = 28.dp),
+                                                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
+                                                    onClick = { setSavedPlaceStyle(place, size, place.colorHex) }
+                                                ) {
+                                                    Text(size.toInt().toString(),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = if (place.textSizeSp == size)
+                                                            androidx.compose.ui.text.font.FontWeight.Bold else null,
+                                                        color = if (place.textSizeSp == size)
+                                                            MaterialTheme.colorScheme.primary
+                                                        else MaterialTheme.colorScheme.onSurface)
+                                                }
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text("لون الاسم:", style = MaterialTheme.typography.bodySmall)
+                                            WRITTEN_NAME_COLORS.forEach { (hex, label) ->
+                                                Box(
+                                                    modifier = Modifier.size(24.dp)
+                                                        .background(
+                                                            Color(android.graphics.Color.parseColor(hex)),
+                                                            CircleShape)
+                                                        .border(
+                                                            if (place.colorHex == hex) 3.dp else 1.dp,
+                                                            if (place.colorHex == hex)
+                                                                MaterialTheme.colorScheme.primary
+                                                            else MaterialTheme.colorScheme.outline,
+                                                            CircleShape)
+                                                        .clickable {
+                                                            setSavedPlaceStyle(place, place.textSizeSp, hex)
+                                                        }
+                                                )
                                             }
                                         }
                                     }
@@ -6454,7 +6534,7 @@ val installed = stream.use {
                     }
                 },
                 confirmButton = {
-                    TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = { showSavedPlaces = false }) { Text("إغلاق") }
+                    TextButton(modifier = Modifier.heightIn(min = 30.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 1.dp), onClick = { showSavedPlaces = false }) { Text("إغلاق") }
                 }
             )
         }
@@ -7950,7 +8030,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.125.0")
+                        Text("الإصدار 1.126.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

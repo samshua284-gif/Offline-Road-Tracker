@@ -276,9 +276,27 @@ internal class BackupManager(context: Context) {
                     .put("latitude", latitude(item, "latitude"))
                     .put("longitude", longitude(item, "longitude"))
                     .put("hidden", booleanValue(item, "hidden", false))
+                    // Per-name font size/colour chosen in the name
+                    // manager ride the backup; old backups without
+                    // them restore the previous default look.
+                    .put("textSizeSp", writtenNameSize(item))
+                    .put("colorHex", writtenNameColor(item))
             )
         }
         return out
+    }
+
+    private fun writtenNameSize(item: JSONObject): Double {
+        val value = doubleValue(item, "textSizeSp", 14.0)
+        return listOf(14.0, 18.0, 22.0, 28.0)
+            .minByOrNull { kotlin.math.abs(it - value) } ?: 14.0
+    }
+
+    private fun writtenNameColor(item: JSONObject): String {
+        val value = stringValue(item, "colorHex", 20)
+        return listOf("#4A148C", "#B71C1C", "#0D47A1",
+            "#1B5E20", "#E65100", "#1F2A33")
+            .firstOrNull { it.equals(value, ignoreCase = true) } ?: "#4A148C"
     }
 
     private fun sanitizeOverrides(raw: JSONArray): JSONArray {

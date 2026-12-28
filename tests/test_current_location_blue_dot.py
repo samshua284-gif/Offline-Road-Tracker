@@ -11,9 +11,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class CurrentLocationBlueDot(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 126", GRADLE)
-        self.assertIn('versionName = "1.125.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.125.0")', MAIN)
+        self.assertIn("versionCode = 127", GRADLE)
+        self.assertIn('versionName = "1.126.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.126.0")', MAIN)
 
     def test_smaller_luminous_dot_white_ring_drawn(self):
         self.assertIn("fun addCurrentLocationDot(style: Style, point: LatLng)", MAIN)

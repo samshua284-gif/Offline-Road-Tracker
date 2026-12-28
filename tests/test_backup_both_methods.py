@@ -29,8 +29,8 @@ def canonical(value):
 
 class BackupBothMethodsTest(unittest.TestCase):
     def test_version_bumped(self):
-        self.assertIn('versionName = "1.125.0"', GRADLE)
-        self.assertIn("versionCode = 126", GRADLE)
+        self.assertIn('versionName = "1.126.0"', GRADLE)
+        self.assertIn("versionCode = 127", GRADLE)
 
     def test_file_backup_is_versioned_validated_and_checksummed(self):
         for token in [

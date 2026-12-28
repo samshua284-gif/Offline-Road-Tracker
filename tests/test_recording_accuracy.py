@@ -18,9 +18,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class RecordingAccuracyTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 126", GRADLE)
-        self.assertIn('versionName = "1.125.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.125.0")', MAIN)
+        self.assertIn("versionCode = 127", GRADLE)
+        self.assertIn('versionName = "1.126.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.126.0")', MAIN)
 
     def test_profile_numbers_are_the_shown_numbers(self):
         self.assertIn('HIGH("high", 3_000L, 5f, 25f)', PROFILE)
