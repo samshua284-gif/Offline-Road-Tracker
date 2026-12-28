@@ -65,6 +65,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -519,6 +521,7 @@ private fun RoadTrackerApp(
     var showSettings by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
     var voiceEnabled by remember {
         mutableStateOf(appPreferences.getBoolean("voice_enabled", true))
     }
@@ -1811,6 +1814,7 @@ private fun RoadTrackerApp(
                 }
                 .take(10)
             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (searchText.trim() != query) return@post
                 offlineSearchResults = matches
                 when (matches.size) {
                     0 -> searchStatus = "لا توجد نتيجة محلية لهذا الاسم. نزّل حزمة بيانات الأماكن أولاً أو جرّب اسماً آخر."
@@ -2231,6 +2235,23 @@ private fun RoadTrackerApp(
         showSearch = false
         offlineSearchResults = emptyList()
         searchStatus = ""
+    }
+    // Hilal: one press on the clear mark at the edge of the search
+    // box deletes the writing/coordinate at once, with its results
+    // and red pin; the box stays open and focused for new writing.
+    fun clearSearchWriting() {
+        searchText = ""
+        offlineSearchResults = emptyList()
+        searchStatus = ""
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        searchMarkerRemoval?.let { handler.removeCallbacks(it) }
+        searchMarkerRemoval = null
+        val marker = searchMarker
+        searchMarker = null
+        if (marker != null) {
+            mapView.getMapAsync { map -> map.removeMarker(marker) }
+        }
+        runCatching { searchFocusRequester.requestFocus() }
     }
     // Back closes the open panel/search first; it exits the app only at
     // the root map with nothing open.
@@ -2724,8 +2745,15 @@ private fun RoadTrackerApp(
                         // the search.
                         OutlinedTextField(
                             value = searchText,
-                            onValueChange = { searchText = it },
-                            modifier = Modifier.fillMaxWidth(0.92f).align(Alignment.CenterHorizontally),
+                            onValueChange = {
+                                searchText = it
+                                if (it.isBlank()) {
+                                    offlineSearchResults = emptyList()
+                                    searchStatus = ""
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(0.92f).align(Alignment.CenterHorizontally)
+                                .focusRequester(searchFocusRequester),
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium,
                             placeholder = { Text("بحث محلي: اسم مكان أو إحداثيات",
@@ -2734,9 +2762,18 @@ private fun RoadTrackerApp(
                             keyboardActions = KeyboardActions(
                                 onSearch = { searchMapLocation() },
                                 onDone = { searchMapLocation() }),
+                            // Clear mark at the edge of the box, shown
+                            // only while writing/coordinate is in it;
+                            // one press deletes it all (Hilal). The
+                            // empty spacer keeps the text from jumping.
                             leadingIcon = {
-                                IconButton(onClick = { hideSearch() }) {
-                                    Icon(Icons.Default.Close, contentDescription = "إخفاء البحث")
+                                if (searchText.isNotEmpty()) {
+                                    IconButton(onClick = { clearSearchWriting() }) {
+                                        Icon(Icons.Default.Close,
+                                            contentDescription = "حذف الكتابة من البحث")
+                                    }
+                                } else {
+                                    Box(Modifier.size(48.dp))
                                 }
                             },
                         )
@@ -4598,7 +4635,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.83.0")
+                        Text("الإصدار 1.84.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
