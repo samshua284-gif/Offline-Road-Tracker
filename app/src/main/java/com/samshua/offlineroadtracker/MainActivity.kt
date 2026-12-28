@@ -181,6 +181,52 @@ internal fun locationZoomTarget(
     return minOf(desired, maxFitZoom).coerceIn(2.0, 20.0)
 }
 
+
+// Return guidance follows a saved route in reverse, entirely offline.
+internal fun routeDistanceMeters(a: LatLng, b: LatLng): Double {
+    val earth = 6371000.0
+    val dLat = Math.toRadians(b.latitude - a.latitude)
+    val dLon = Math.toRadians(b.longitude - a.longitude)
+    val lat1 = Math.toRadians(a.latitude)
+    val lat2 = Math.toRadians(b.latitude)
+    val h = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+        kotlin.math.cos(lat1) * kotlin.math.cos(lat2) *
+        kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
+    return 2 * earth * kotlin.math.asin(kotlin.math.sqrt(h).coerceIn(0.0, 1.0))
+}
+internal fun routeBearingDegrees(a: LatLng, b: LatLng): Double {
+    val lat1 = Math.toRadians(a.latitude); val lat2 = Math.toRadians(b.latitude)
+    val dLon = Math.toRadians(b.longitude - a.longitude)
+    val y = kotlin.math.sin(dLon) * kotlin.math.cos(lat2)
+    val x = kotlin.math.cos(lat1) * kotlin.math.sin(lat2) -
+        kotlin.math.sin(lat1) * kotlin.math.cos(lat2) * kotlin.math.cos(dLon)
+    return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
+}
+internal fun routeAngleDifference(from: Double, to: Double): Double =
+    ((to - from + 540.0) % 360.0) - 180.0
+internal fun returnRouteWaypoints(points: List<LatLng>): List<LatLng> {
+    val reversed = points.asReversed()
+    if (reversed.size <= 2) return reversed
+    val kept = mutableListOf(reversed.first())
+    for (index in 1 until reversed.lastIndex) {
+        val point = reversed[index]
+        val fromKept = routeDistanceMeters(kept.last(), point)
+        val turn = kotlin.math.abs(routeAngleDifference(
+            routeBearingDegrees(reversed[index - 1], point),
+            routeBearingDegrees(point, reversed[index + 1])))
+        if (fromKept >= 25.0 || (fromKept >= 8.0 && turn >= 35.0)) kept.add(point)
+    }
+    if (kept.last() != reversed.last()) kept.add(reversed.last())
+    return kept
+}
+internal fun arabicCardinalDirection(bearing: Double): String = when {
+    bearing < 22.5 || bearing >= 337.5 -> "شمالًا"
+    bearing < 67.5 -> "شمال شرق"; bearing < 112.5 -> "شرقًا"
+    bearing < 157.5 -> "جنوب شرق"; bearing < 202.5 -> "جنوبًا"
+    bearing < 247.5 -> "جنوب غرب"; bearing < 292.5 -> "غربًا"
+    else -> "شمال غرب"
+}
+
 private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double)
 
 private data class TripSummary(
@@ -499,6 +545,16 @@ private fun RoadTrackerApp(
     var tripPaused by remember { mutableStateOf(false) }
     var showRouteNameDialog by remember { mutableStateOf(false) }
     var displayedSavedTrip by remember { mutableStateOf<TripSummary?>(null) }
+    var returnGuidanceTrip by remember { mutableStateOf<TripSummary?>(null) }
+    var returnFullRoutePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+    var returnWaypoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+    var returnWaypointIndex by remember { mutableIntStateOf(0) }
+    var returnNearestIndex by remember { mutableIntStateOf(0) }
+    var returnStatus by remember { mutableStateOf("") }
+    var returnRemainingMeters by remember { mutableFloatStateOf(0f) }
+    var returnLocationPoint by remember { mutableStateOf<LatLng?>(null) }
+    var returnLastSpokenKey by remember { mutableStateOf("") }
+    var returnLastSpokenAt by remember { mutableLongStateOf(0L) }
     var tripPendingDelete by remember { mutableStateOf<TripSummary?>(null) }
     var showDeleteRouteDialog by remember { mutableStateOf(false) }
     var showSavedTrips by remember { mutableStateOf(false) }
@@ -904,7 +960,117 @@ private fun RoadTrackerApp(
         showSavedTrips = false
         selectedTrip = item
     }
+    fun speakReturnGuidance(key: String, message: String) {
+        val now = System.currentTimeMillis()
+        if (key == returnLastSpokenKey && now - returnLastSpokenAt < 30_000L) return
+        returnLastSpokenKey = key; returnLastSpokenAt = now
+        navigationVoice(message)
+    }
+    fun stopReturnGuidance(speak: Boolean = true) {
+        if (returnGuidanceTrip == null) return
+        returnGuidanceTrip = null; returnFullRoutePoints = emptyList()
+        returnWaypoints = emptyList(); returnWaypointIndex = 0
+        returnNearestIndex = 0; returnStatus = ""; returnRemainingMeters = 0f
+        returnLocationPoint = null; locationMessage = "أُوقف الرجوع بالمسار"
+        if (speak) navigationVoice("تم إيقاف الرجوع بالمسار")
+    }
+    fun startReturnGuidance(trip: TripSummary) {
+        val points = trip.routePoints.ifEmpty { routePoints }
+        if (tripRecording) { locationMessage = "أوقف التسجيل أولًا لبدء الرجوع بالمسار"; return }
+        if (points.size < 2) {
+            locationMessage = "هذا الطريق المحفوظ بلا نقاط مسار"; selectedTrip = null; return
+        }
+        val fine = ContextCompat.checkSelfPermission(context,
+            Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context,
+            Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            locationMessage = "اضغط موقعي وامنح إذن الموقع قبل الرجوع بالمسار"
+            selectedTrip = null; return
+        }
+        voiceEnabled = true
+        appPreferences.edit().putBoolean("voice_enabled", true).apply()
+        displayedSavedTrip = trip; routePoints = points; routeVisible = true
+        appPreferences.edit().putBoolean("route_visible", true).apply()
+        returnGuidanceTrip = trip; returnFullRoutePoints = points.asReversed()
+        returnWaypoints = returnRouteWaypoints(points)
+        returnWaypointIndex = if (returnWaypoints.size > 1) 1 else 0
+        returnNearestIndex = 0; returnLastSpokenKey = ""; returnLastSpokenAt = 0L
+        recordingFollowZoomDone = false; tripPanelExpanded = true; selectedTrip = null
+        returnStatus = if (voiceAvailable)
+            "الرجوع بالمسار يعمل دون إنترنت، بانتظار إشارة الموقع"
+        else "الرجوع بالمسار يعمل دون إنترنت، والصوت العربي غير جاهز على الجهاز"
+        locationMessage = returnStatus
+        navigationVoice("بدأ الرجوع بالمسار المحفوظ مع الإرشاد الصوتي")
+        currentLocationPoint?.let { returnLocationPoint = it }
+    }
+    fun updateReturnGuidance(point: LatLng) {
+        if (returnGuidanceTrip == null) return
+        val full = returnFullRoutePoints; val waypoints = returnWaypoints
+        if (full.size < 2 || waypoints.size < 2) return
+        currentLocationPoint = point
+        val start = (returnNearestIndex - 25).coerceAtLeast(0)
+        val end = (returnNearestIndex + 250).coerceAtMost(full.lastIndex)
+        var nearestIndex = start; var nearestDistance = Double.MAX_VALUE
+        for (index in start..end) {
+            val d = routeDistanceMeters(point, full[index])
+            if (d < nearestDistance) { nearestDistance = d; nearestIndex = index }
+        }
+        if (returnNearestIndex == 0 && nearestDistance > 100.0) {
+            for (index in full.indices) {
+                val d = routeDistanceMeters(point, full[index])
+                if (d < nearestDistance) { nearestDistance = d; nearestIndex = index }
+            }
+        }
+        returnNearestIndex = nearestIndex
+        var remaining = nearestDistance
+        for (index in nearestIndex until full.lastIndex)
+            remaining += routeDistanceMeters(full[index], full[index + 1])
+        returnRemainingMeters = remaining.toFloat()
+        if (routeDistanceMeters(point, full.last()) <= 25.0 || remaining <= 25.0) {
+            navigationVoice("وصلت إلى بداية المسار المحفوظ")
+            stopReturnGuidance(speak = false)
+            locationMessage = "وصلت إلى بداية المسار المحفوظ"; return
+        }
+        var targetIndex = returnWaypointIndex.coerceIn(1, waypoints.lastIndex)
+        while (targetIndex < waypoints.lastIndex &&
+            routeDistanceMeters(point, waypoints[targetIndex]) <= 30.0) targetIndex++
+        returnWaypointIndex = targetIndex
+        val target = waypoints[targetIndex]
+        val targetDistance = routeDistanceMeters(point, target)
+        val direction = arabicCardinalDirection(routeBearingDegrees(point, target))
+        val remainingText = if (remaining >= 1000.0)
+            String.format(Locale.US, "بقي %.1f كيلومتر", remaining / 1000.0)
+        else String.format(Locale.US, "بقي %.0f متر", remaining)
+        if (nearestDistance > 60.0) {
+            val back = arabicCardinalDirection(routeBearingDegrees(point, full[nearestIndex]))
+            returnStatus = String.format(Locale.US,
+                "أنت بعيد عن المسار %.0f متر، اتجه %s نحو الخط. %s",
+                nearestDistance, back, remainingText)
+            speakReturnGuidance("off-route", String.format(Locale.US,
+                "أنت بعيد عن المسار %.0f متر. اتجه %s نحو خط المسار",
+                nearestDistance, back))
+        } else if (targetIndex < waypoints.lastIndex && targetDistance <= 120.0) {
+            val turn = routeAngleDifference(
+                routeBearingDegrees(waypoints[targetIndex - 1], target),
+                routeBearingDegrees(target, waypoints[targetIndex + 1]))
+            if (kotlin.math.abs(turn) >= 30.0) {
+                val side = if (turn > 0) "يمينًا" else "يسارًا"
+                val sharp = if (kotlin.math.abs(turn) >= 110.0) "انعطف بشدة " else "انعطف "
+                returnStatus = String.format(Locale.US,
+                    "بعد %.0f متر %s%s. %s", targetDistance, sharp, side, remainingText)
+                speakReturnGuidance("turn-$targetIndex", String.format(Locale.US,
+                    "بعد %.0f متر %s%s", targetDistance, sharp, side))
+            } else returnStatus = "تابع على المسار $direction. $remainingText"
+        } else {
+            returnStatus = "تابع على المسار $direction. $remainingText"
+            if (remaining >= 1000.0)
+                speakReturnGuidance("remaining-${(remaining / 1000.0).toInt()}", remainingText)
+        }
+        locationMessage = returnStatus
+    }
     fun deleteDisplayedRoute() {
+        stopReturnGuidance(speak = false)
         val saved = tripPendingDelete ?: displayedSavedTrip
         if (saved != null) {
             persistTripHistory(tripHistory.filterNot {
@@ -1281,7 +1447,7 @@ private fun RoadTrackerApp(
             lastAppliedMaxZoom =
                 if (activeLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
             map.setStyle(Style.Builder().fromJson(offlineStyleJson)) { style ->
-                addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording)
+                addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapStyleTick++
                 mapPackageStatus = "الخريطة المحلية مفعّلة دون طلب بلاطات من الإنترنت"
@@ -1313,7 +1479,7 @@ private fun RoadTrackerApp(
             map.setMaxZoomPreference(18.0)
             lastAppliedMaxZoom = 18.0
             map.setStyle(Style.Builder().fromJson(styleJson)) { style ->
-                addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording)
+                addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
                 currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                 mapStyleTick++
                 mapPackageStatus = "المناطق الواضحة المنزّلة تعمل دون إنترنت • " +
@@ -1354,7 +1520,7 @@ private fun RoadTrackerApp(
             if (styleUrl != lastAppliedStyle) {
                 map.setStyle(styleUrl) { style ->
                     applyMapLabelContrast(style, effectiveAppearance == "night")
-                    addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording)
+                    addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
                     currentLocationPoint?.let { addCurrentLocationDot(style, it) }
                     mapStyleTick++
                 }
@@ -1544,7 +1710,7 @@ private fun RoadTrackerApp(
                     // exactly on the point and above every layer.
                     map.style?.let { style ->
                         addRecordingRouteLine(
-                            style, displayedRoutePoints(), routeVisible || tripRecording
+                            style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null
                         )
                         addCurrentLocationDot(style, point)
                     }
@@ -1658,6 +1824,33 @@ private fun RoadTrackerApp(
         }
     }
 
+    DisposableEffect(returnGuidanceTrip) {
+        if (returnGuidanceTrip == null) { onDispose { } } else {
+            val manager = context.getSystemService(LocationManager::class.java)
+            val listener = android.location.LocationListener { location ->
+                if (location.latitude.isFinite() && location.longitude.isFinite())
+                    returnLocationPoint = LatLng(location.latitude, location.longitude)
+            }
+            val providers = mutableListOf(LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER)
+            if (android.os.Build.VERSION.SDK_INT >= 31)
+                providers.add(LocationManager.FUSED_PROVIDER)
+            providers.filter { provider ->
+                runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+            }.ifEmpty { providers }.forEach { provider ->
+                runCatching { manager.requestLocationUpdates(provider, 1000L, 2f,
+                    listener, android.os.Looper.getMainLooper()) }
+                runCatching { manager.getLastKnownLocation(provider)?.let {
+                    returnLocationPoint = LatLng(it.latitude, it.longitude) } }
+            }
+            onDispose { runCatching { manager.removeUpdates(listener) } }
+        }
+    }
+    LaunchedEffect(returnLocationPoint, returnGuidanceTrip) {
+        val point = returnLocationPoint ?: return@LaunchedEffect
+        if (returnGuidanceTrip != null) updateReturnGuidance(point)
+    }
+
     LaunchedEffect(Unit) {
         val live = context.getSharedPreferences("trip_live", android.content.Context.MODE_PRIVATE)
         while (true) {
@@ -1725,7 +1918,7 @@ private fun RoadTrackerApp(
         val map = mapInstance ?: return@LaunchedEffect
         map.style?.let { style ->
             addRecordingRouteLine(
-                style, displayedRoutePoints(), routeVisible || tripRecording
+                style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null
             )
             currentLocationPoint?.let { addCurrentLocationDot(style, it) }
         }
@@ -1735,14 +1928,14 @@ private fun RoadTrackerApp(
     // on screen above the trip panel. First fix centres and zooms
     // to the place; afterwards the camera moves only when the dot
     // nears a screen edge, preserving Hilal's zoom and bearing.
-    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints) {
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
         map.style?.let { style ->
             addRecordingRouteLine(style, displayedRoutePoints(), true)
             addCurrentLocationDot(style, point)
         }
-        if (!tripRecording || tripPaused || map.width <= 0 || map.height <= 0) {
+        if ((!tripRecording && returnGuidanceTrip == null) || tripPaused || map.width <= 0 || map.height <= 0) {
             return@LaunchedEffect
         }
         if (!recordingFollowZoomDone) {
@@ -2591,6 +2784,22 @@ private fun RoadTrackerApp(
                                     )
                                 }
                             }
+                            if (returnGuidanceTrip != null) {
+                                Text(returnStatus.ifBlank {
+                                    "الرجوع بالمسار يعمل مع الإرشاد الصوتي دون إنترنت" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFF1565C0))
+                                Button(modifier = Modifier.fillMaxWidth().height(52.dp),
+                                    shape = RoundedCornerShape(26.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF1565C0),
+                                        contentColor = Color.White),
+                                    onClick = { stopReturnGuidance() }) {
+                                    Icon(Icons.Default.Close, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("إيقاف الرجوع", maxLines = 1)
+                                }
+                            }
                             // Hilal: pause sits beside stop and appears
                             // only after recording starts; before that
                             // the start button alone fills the row.
@@ -2621,6 +2830,7 @@ private fun RoadTrackerApp(
                                             context, Manifest.permission.ACCESS_COARSE_LOCATION
                                         ) == PackageManager.PERMISSION_GRANTED
                                         if (fine || coarse) {
+                                            stopReturnGuidance(speak = false)
                                             displayedSavedTrip = null
                                             routeVisible = true
                                             appPreferences.edit()
@@ -2685,7 +2895,7 @@ private fun RoadTrackerApp(
                                 }
                             }
                             }
-                            if (!tripRecording && routePoints.size >= 2) {
+                            if (!tripRecording && returnGuidanceTrip == null && routePoints.size >= 2) {
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -3031,6 +3241,7 @@ private fun RoadTrackerApp(
                 onDismissRequest = { selectedTrip = null },
                 title = { Text(trip.name.ifBlank { "تفاصيل الرحلة المحفوظة" }) },
                 text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         String.format(
                             Locale.US,
@@ -3043,6 +3254,15 @@ private fun RoadTrackerApp(
                             trip.averageSpeedKmh
                         )
                     )
+                                        Button(modifier = Modifier.fillMaxWidth(),
+                            onClick = { startReturnGuidance(trip) }) {
+                            Icon(Icons.Default.Navigation, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("الرجوع بالمسار مع الإرشاد الصوتي", maxLines = 1)
+                        }
+                        Text("يرشدك صوتيًا دون إنترنت على خط المسار نفسه حتى بدايته.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                 },
                 confirmButton = {
                     Row(
@@ -4032,7 +4252,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.75.0")
+                        Text("الإصدار 1.76.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
