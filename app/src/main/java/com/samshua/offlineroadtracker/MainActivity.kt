@@ -116,8 +116,23 @@ import java.util.Locale
 
 private data class LineLabelChoice(
     val sourceLayer: String, val featureId: String, val originalName: String,
-    val latitude: Double, val longitude: Double
+    val latitude: Double, val longitude: Double,
+    // What Hilal sees: قنات cleaned to وادي + proper name, while
+    // originalName stays the raw tile name override matching needs.
+    val displayName: String = originalName
 )
+
+/** Built-in original name as shown to Hilal, قنات already removed. */
+private fun builtInOriginalDisplay(o: UserNameOverride): String {
+    val category = when (o.sourceLayer) {
+        "waterways" -> "waterway:canal"
+        "roads" -> "road:"
+        "railways" -> "railway:"
+        else -> ""
+    }
+    return cleanBuiltInMapName(o.originalName, category)
+        .ifBlank { "اسم مجرى عام" }
+}
 
 /**
  * Apply the user's hide/edit choices to line labels drawn from the
@@ -604,7 +619,9 @@ private fun RoadTrackerApp(
             val json = lastLayerStyleFile().readText(Charsets.UTF_8)
             val style = JSONObject(json)
             if (style.optInt("version") == 8 &&
-                style.has("sources") && style.has("layers")
+                style.has("sources") && style.has("layers") &&
+                style.optJSONObject("metadata")
+                    ?.optInt("mapLabelRulesVersion") == MAP_LABEL_RULES_VERSION
             ) json else null
         }.getOrNull()
     }
@@ -1866,8 +1883,22 @@ private fun RoadTrackerApp(
                                     val featureId = feature.getStringProperty("id")
                                         ?: feature.getNumberProperty("id")
                                             ?.toLong()?.toString() ?: ""
+                                    val classificationValue = classification?.let {
+                                        feature.getStringProperty(it)
+                                    } ?: ""
+                                    val category = when (sourceLayer) {
+                                        "waterways" -> "waterway:$classificationValue"
+                                        "roads" -> "road:$classificationValue"
+                                        else -> "railway:$classificationValue"
+                                    }
+                                    val displayName =
+                                        cleanBuiltInMapName(name, category)
+                                    if (displayName.isBlank()) {
+                                        return@firstNotNullOfOrNull null
+                                    }
                                     LineLabelChoice(sourceLayer, featureId, name,
-                                        coordinate.latitude, coordinate.longitude)
+                                        coordinate.latitude, coordinate.longitude,
+                                        displayName)
                                 }
                         }
                     }.getOrNull()
@@ -2068,7 +2099,7 @@ private fun RoadTrackerApp(
                     o.hidden -> null
                     o.customName.isNotBlank() -> place.copy(
                         name = o.customName, nameArabic = o.customName,
-                        category = "اسم عدّلته • الأصلي: " + o.originalName,
+                        category = "اسم عدّلته • الأصلي: " + builtInOriginalDisplay(o),
                         alternateNames = o.originalName,
                         alternateNameRecords = emptyList())
                     else -> place
@@ -2082,7 +2113,7 @@ private fun RoadTrackerApp(
                 .filter { !it.hidden && it.customName.isNotBlank() &&
                     (nameMatches(it.customName) || nameMatches(it.originalName)) }
                 .map { OfflinePlaceResult(it.customName, it.latitude, it.longitude,
-                    "اسم عدّلته • الأصلي: " + it.originalName, "",
+                    "اسم عدّلته • الأصلي: " + builtInOriginalDisplay(it), "",
                     it.customName, "user-override", it.key) }
             // Changed/user names first, clearly labelled; the same
             // place arriving again as a built-in row (old name) is
@@ -3355,7 +3386,7 @@ private fun RoadTrackerApp(
                                         else -> "اسم سكة على الخريطة: "
                                     }
                                     Text(
-                                        kind + line.originalName +
+                                        kind + line.displayName +
                                             if (existing?.hidden == true)
                                                 if (existing.scope == "all-name")
                                                     " (أخفيت كل مقاطعه)"
@@ -3371,12 +3402,12 @@ private fun RoadTrackerApp(
                                                 lineEditAllMatching = false
                                                 placeBeingEdited = null
                                                 builtInBeingEdited = null
-                                                placeNameDraft = line.originalName
+                                                placeNameDraft = line.displayName
                                                 showPlaceNameDialog = true
                                             }) { Text("تعديل هذا المقطع", style = MaterialTheme.typography.labelSmall) }
                                             TextButton(onClick = {
                                                 setLineLabelOverride(line, "", true, false)
-                                                searchStatus = "أُخفي هذا المقطع من «" + line.originalName + "»"
+                                                searchStatus = "أُخفي هذا المقطع من «" + line.displayName + "»"
                                             }) { Text("إخفاء هذا المقطع", style = MaterialTheme.typography.labelSmall) }
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -3385,12 +3416,12 @@ private fun RoadTrackerApp(
                                                 lineEditAllMatching = true
                                                 placeBeingEdited = null
                                                 builtInBeingEdited = null
-                                                placeNameDraft = line.originalName
+                                                placeNameDraft = line.displayName
                                                 showPlaceNameDialog = true
                                             }) { Text("تعديل كل الاسم", style = MaterialTheme.typography.labelSmall) }
                                             TextButton(onClick = {
                                                 setLineLabelOverride(line, "", true, true)
-                                                searchStatus = "أُخفي كل «" + line.originalName + "» من الخريطة والبحث"
+                                                searchStatus = "أُخفي كل «" + line.displayName + "» من الخريطة والبحث"
                                             }) { Text("إخفاء كل الاسم", style = MaterialTheme.typography.labelSmall) }
                                         }
                                     } else {
@@ -3398,7 +3429,7 @@ private fun RoadTrackerApp(
                                             TextButton(onClick = {
                                                 persistNameOverrides(nameOverrides.filterNot {
                                                     it.key == existing.key })
-                                                searchStatus = "استُعيد الاسم الأصلي: " + line.originalName
+                                                searchStatus = "استُعيد الاسم الأصلي: " + line.displayName
                                             }) { Text("استعادة الأصلي", style = MaterialTheme.typography.labelSmall) }
                                             TextButton(onClick = {
                                                 overridePendingDelete = existing
@@ -3414,7 +3445,7 @@ private fun RoadTrackerApp(
                                     nearestLineLabel == null ||
                                         OfflinePlaceSearchDatabase.normalize(builtIn.displayName) !=
                                         OfflinePlaceSearchDatabase.normalize(
-                                            nearestLineLabel!!.originalName)
+                                            nearestLineLabel!!.displayName)
                                 }?.let { builtIn ->
                                     val existingOverride = nameOverrides.firstOrNull {
                                         it.key == overrideKeyFor(builtIn)
@@ -3911,8 +3942,9 @@ private fun RoadTrackerApp(
                                     Card {
                                         Column(Modifier.fillMaxWidth().padding(8.dp)) {
                                             Text(
-                                                (if (o.hidden) o.originalName + " (مخفي)"
-                                                else o.customName + " (الأصلي: " + o.originalName + ")") +
+                                                (if (o.hidden) builtInOriginalDisplay(o) + " (مخفي)"
+                                                else o.customName + " (الأصلي: " +
+                                                    builtInOriginalDisplay(o) + ")") +
                                                     when (o.scope) {
                                                         "all-name" -> " • كل المقاطع"
                                                         "feature" -> " • مقطع واحد"
@@ -3922,20 +3954,23 @@ private fun RoadTrackerApp(
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 TextButton(onClick = {
                                                     openSavedPlace(SavedPlace(0L,
-                                                        if (o.hidden) o.originalName else o.customName,
+                                                        if (o.hidden) builtInOriginalDisplay(o)
+                                                        else o.customName,
                                                         o.latitude, o.longitude))
                                                 }) { Text("عرض على الخريطة") }
                                                 TextButton(onClick = {
                                                     overrideBeingEdited = o
                                                     placeNameDraft =
-                                                        if (o.hidden) o.originalName else o.customName
+                                                        if (o.hidden) builtInOriginalDisplay(o)
+                                                            .takeUnless { it == "اسم مجرى عام" } ?: ""
+                                                        else o.customName
                                                     showPlaceNameDialog = true
                                                 }) { Text("تعديل الاسم") }
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 TextButton(onClick = {
                                                     persistNameOverrides(nameOverrides.filterNot { it.key == o.key })
-                                                    searchStatus = "استُعيد الاسم الأصلي: " + o.originalName
+                                                    searchStatus = "استُعيد الاسم الأصلي: " + builtInOriginalDisplay(o)
                                                 }) { Text("استعادة الأصلي") }
                                                 TextButton(onClick = {
                                                     overridePendingDelete = o
@@ -4007,15 +4042,15 @@ private fun RoadTrackerApp(
                 title = { Text(if (o.hidden) "حذف الإخفاء؟" else "حذف التعديل؟") },
                 text = { Text(
                     if (o.hidden)
-                        "سيُحذف إخفاء \"" + o.originalName + "\" ويعود الاسم الأصلي إلى الخريطة والبحث. الاسم الذي أضفته أنت لا يُحذف."
+                        "سيُحذف إخفاء \"" + builtInOriginalDisplay(o) + "\" ويعود الاسم الأصلي إلى الخريطة والبحث. الاسم الذي أضفته أنت لا يُحذف."
                     else
-                        "سيُحذف تعديل \"" + o.originalName + "\" إلى \"" + o.customName +
+                        "سيُحذف تعديل \"" + builtInOriginalDisplay(o) + "\" إلى \"" + o.customName +
                             "\" ويعود الاسم الأصلي. الاسم الذي أضفته أنت لا يُحذف.") },
                 confirmButton = {
                     TextButton(onClick = {
                         persistNameOverrides(nameOverrides.filterNot { it.key == o.key })
                         overridePendingDelete = null
-                        searchStatus = "حُذف التعديل/الإخفاء واستُعيد الاسم الأصلي: " + o.originalName
+                        searchStatus = "حُذف التعديل/الإخفاء واستُعيد الاسم الأصلي: " + builtInOriginalDisplay(o)
                     }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
                 },
                 dismissButton = {
@@ -5097,7 +5132,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.87.0")
+                        Text("الإصدار 1.88.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

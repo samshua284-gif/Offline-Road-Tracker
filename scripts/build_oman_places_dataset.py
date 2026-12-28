@@ -43,6 +43,51 @@ def _has_arabic(value: str) -> bool:
     return any("\u0600" <= char <= "\u06ff" for char in value)
 
 
+def clean_builtin_name(value: str, category: str = "") -> str:
+    """قنات/قناة (Qanat) is generic, never a wadi name.
+
+    Bare generic labels are dropped; قنات بهلاء becomes وادي بهلاء;
+    a documented river/wadi lacking the generic gains وادي beside
+    its proper name. No proper name is invented.
+    """
+    name = _clean(value)
+    generic = ("قنات", "قناة", "qanat")
+    if name.casefold() in generic:
+        return ""
+    had_qanat = False
+    for word in generic:
+        lower = name.casefold()
+        if lower.startswith(word + " "):
+            name = name[len(word):].strip(); had_qanat = True
+        elif lower.endswith(" " + word):
+            name = name[:-len(word)].strip(); had_qanat = True
+        elif f" {word} " in lower:
+            index = lower.index(f" {word} ")
+            name = _clean(name[:index] + " " + name[index + len(word) + 2:])
+            had_qanat = True
+        if had_qanat:
+            break
+    if not name or name.casefold() in generic:
+        return ""
+    lower = name.casefold()
+    for prefix in ("wadi ", "wady ", "wādī ", "wadi-"):
+        if lower.startswith(prefix):
+            proper = name[len(prefix):].strip()
+            return f"وادي {proper}" if proper else ""
+    if (had_qanat and category.startswith("waterway")) or category in {
+            "waterway:wadi", "waterway:river"}:
+        starters = (
+            "وادي ", "الوادي ", "شعب ", "شعبة ", "عين ", "فلج ",
+            "سد ", "خور ", "بطحاء ", "سيح ", "طوي ", "حبل ",
+            "جبل ", "رملة ", "بندر ", "رأس ", "جزيرة ",
+            "ain ", "falaj ", "jabal ", "bandar ", "khawr ",
+            "sayh ", "tawi ", "sadd ", "dam ",
+        )
+        if not lower.startswith(starters):
+            return f"وادي {name}"
+    return name
+
+
 def _search_point(wkb: bytes):
     from shapely import wkb as shapely_wkb
     geometry = shapely_wkb.loads(wkb)
@@ -89,11 +134,13 @@ def records_to_rows(records: list[dict[str, Any]], boundary=None, source_id: str
             continue
         seen_features.add(identity)
 
-        name = _clean(record.get("name"))
-        name_en = _clean(record.get("name_en"))
-        name_ar_raw = _clean(record.get("name_ar"))
+        category_value = _clean(record.get(classification_field))
+        category = category_prefix + ":" + category_value if category_value else category_prefix
+        name = clean_builtin_name(record.get("name"), category)
+        name_en = clean_builtin_name(record.get("name_en"), category)
+        name_ar_raw = clean_builtin_name(record.get("name_ar"), category)
         name_ar = name_ar_raw if _has_arabic(name_ar_raw) else (name if _has_arabic(name) else "")
-        name_latin = _clean(record.get("name_latin"))
+        name_latin = clean_builtin_name(record.get("name_latin"), category)
         primary = name_en or name or name_latin or name_ar
         if not primary:
             # Unnamed water features remain visible in the map geometry but do
@@ -145,8 +192,6 @@ def records_to_rows(records: list[dict[str, Any]], boundary=None, source_id: str
                 "name": alias, "language": language, "type": "other",
                 "source": source_id, "sourceId": feature_id,
             })
-        category_value = _clean(record.get(classification_field))
-        category = category_prefix + ":" + category_value if category_value else category_prefix
         name_language = "en" if primary == name_en or primary == name_latin else ""
         row = [
             str(place_id), primary, format(lat, ".8f"), format(lon, ".8f"),

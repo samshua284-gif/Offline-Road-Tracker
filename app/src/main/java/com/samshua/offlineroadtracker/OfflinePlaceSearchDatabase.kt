@@ -16,8 +16,82 @@ import org.json.JSONObject
 internal data class UserMapName(val name: String, val latitude: Double, val longitude: Double)
 internal data class UserNameOverride(
     val key: String, val originalName: String, val customName: String,
-    val hidden: Boolean, val latitude: Double, val longitude: Double
+    val hidden: Boolean, val latitude: Double, val longitude: Double,
+    // Line labels (waterway/road/railway names drawn along geometry in
+    // the vector packs) need their own identity: sourceLayer plus either
+    // one featureId (chosen segment) or scope=all-name (every matching
+    // segment). Blank fields are legacy place overrides; a legacy
+    // waterway/road key still carries its feature id and is honoured.
+    val sourceLayer: String = "", val scope: String = "",
+    val featureId: String = ""
 )
+
+
+/**
+ * Hilal's correction: the built-in generic word قنات/قناة (Qanat) is
+ * not a wadi name and must not appear anywhere on the map. A compound
+ * such as قنات بهلاء becomes وادي بهلاء; a bare generic label is
+ * dropped rather than inventing a proper name. A documented wadi
+ * whose source name lacks the generic keeps its proper name with
+ * وادي beside it (وادي بهلاء، وادي عندام). User-added and
+ * user-edited names are never passed through this cleaner.
+ */
+internal fun isWadiCategory(category: String): Boolean =
+    category in setOf(
+        "waterway:wadi", "waterway:river",
+        "waterway:H.WAD", "waterway:H.WADX",
+        "waterway:H.WADJ", "waterway:H.WADM", "waterway:H.WADB"
+    )
+
+internal fun cleanBuiltInMapName(raw: String, category: String = ""): String {
+    var name = raw.replace(Regex("\\s+"), " ").trim()
+    if (name.isEmpty()) return ""
+    val generic = listOf("قنات", "قناة", "qanat")
+    if (name.lowercase(java.util.Locale.ROOT) in generic) return ""
+    var hadQanat = false
+    for (word in generic) {
+        val lower = name.lowercase(java.util.Locale.ROOT)
+        when {
+            lower.startsWith("$word ") -> {
+                name = name.substring(word.length).trim(); hadQanat = true
+            }
+            lower.endsWith(" $word") -> {
+                name = name.dropLast(word.length).trim(); hadQanat = true
+            }
+            lower.contains(" $word ") -> {
+                val index = lower.indexOf(" $word ")
+                name = (name.substring(0, index) + " " +
+                    name.substring(index + word.length + 2))
+                    .replace(Regex("\\s+"), " ").trim()
+                hadQanat = true
+            }
+        }
+        if (hadQanat) break
+    }
+    if (name.isEmpty() ||
+        name.lowercase(java.util.Locale.ROOT) in generic) return ""
+    val lower = name.lowercase(java.util.Locale.ROOT)
+    for (prefix in listOf("wadi ", "wady ", "wādī ", "wadi-")) {
+        if (lower.startsWith(prefix)) {
+            val proper = name.substring(prefix.length).trim()
+            return if (proper.isEmpty()) "" else "وادي $proper"
+        }
+    }
+    val waterway = category.startsWith("waterway")
+    if ((hadQanat && waterway) || isWadiCategory(category)) {
+        val genericStarters = listOf(
+            "وادي ", "الوادي ", "شعب ", "شعبة ", "عين ", "فلج ",
+            "سد ", "خور ", "بطحاء ", "سيح ", "طوي ", "حبل ",
+            "جبل ", "رملة ", "بندر ", "رأس ", "جزيرة ",
+            "ain ", "falaj ", "jabal ", "bandar ", "khawr ",
+            "sayh ", "tawi ", "sadd ", "dam "
+        )
+        if (genericStarters.none { lower.startsWith(it) }) {
+            return "وادي $name"
+        }
+    }
+    return name
+}
 
 internal data class OfflineAlternateName(
     val name: String,
@@ -57,16 +131,31 @@ internal data class OfflinePlaceResult(
                     .map { it.name }
                     .firstOrNull { it.isNotBlank() }
 
-            if (deviceLanguage == "ar") {
-                return nameArabic?.takeIf { it.isNotBlank() }
+            val chosen = if (deviceLanguage == "ar") {
+                nameArabic?.takeIf { it.isNotBlank() }
                     ?: preferredAlias("ar")
+                    // A documented Arabic alternate is the wadi's
+                    // real name even when the source marks it
+                    // "other"; it must agree with the map label.
+                    ?: alternateNameRecords.asSequence()
+                        .map { it.name }
+                        .firstOrNull { alt ->
+                            isWadiCategory(category) &&
+                                alt.any { ch -> ch in '\u0600'..'\u06FF' } &&
+                                cleanBuiltInMapName(alt, category).isNotBlank()
+                        }
                     ?: name
-            }
-            if (nameLanguage.substringBefore('-').equals(deviceLanguage, ignoreCase = true) ||
+            } else if (nameLanguage.substringBefore('-')
+                    .equals(deviceLanguage, ignoreCase = true) ||
                 nameLanguage.isBlank()) {
-                return name
+                name
+            } else {
+                preferredAlias(deviceLanguage) ?: name
             }
-            return preferredAlias(deviceLanguage) ?: name
+            // Hilal's own added/edited names are his: never cleaned.
+            return if (nameSource == "user" || nameSource == "user-override" ||
+                nameSource == "coordinate") chosen
+            else cleanBuiltInMapName(chosen, category)
         }
 }
 
@@ -400,25 +489,32 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         val lonScale = kotlin.math.cos(Math.toRadians(latitude)).coerceAtLeast(0.2)
         fun query(where: String): String? = runCatching {
             readableDatabase.rawQuery(
-                """SELECT name, name_ar, alternate_names FROM places
+                """SELECT name, name_ar, alternate_names, category FROM places
                    WHERE $where
                    ORDER BY ((latitude - ?) * (latitude - ?)) +
                             ((longitude - ?) * ? * (longitude - ?) * ?)
-                   LIMIT 1""".trimIndent(),
+                   LIMIT 20""".trimIndent(),
                 arrayOf(
                     latitude.toString(), latitude.toString(),
                     longitude.toString(), lonScale.toString(),
                     longitude.toString(), lonScale.toString()
                 )
             ).use { cursor ->
-                if (!cursor.moveToFirst()) return@use null
-                val arabicAlternate = (cursor.getString(2) ?: "").split('|')
-                    .map { it.trim() }.firstOrNull { alt ->
-                        alt.any { ch -> ch in '\u0600'..'\u06FF' }
-                    }
-                cursor.getString(1)?.takeIf { it.isNotBlank() }
-                    ?: arabicAlternate
-                    ?: cursor.getString(0)?.takeIf { it.isNotBlank() }
+                var found: String? = null
+                while (found == null && cursor.moveToNext()) {
+                    val category = cursor.getString(3) ?: ""
+                    val arabicAlternate = (cursor.getString(2) ?: "").split('|')
+                        .map { it.trim() }.firstOrNull { alt ->
+                            alt.any { ch -> ch in '\u0600'..'\u06FF' } &&
+                                cleanBuiltInMapName(alt, category).isNotBlank()
+                        }
+                    val chosen = cursor.getString(1)?.takeIf { it.isNotBlank() }
+                        ?: arabicAlternate
+                        ?: cursor.getString(0)?.takeIf { it.isNotBlank() }
+                    found = chosen?.let { cleanBuiltInMapName(it, category) }
+                        ?.takeIf { it.isNotBlank() }
+                }
+                found
             }
         }.getOrNull()
         return query(
@@ -428,9 +524,19 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
     }
 
     fun search(query: String, limit: Int = 12): List<OfflinePlaceResult> {
-        val normalized = normalize(query)
-        val tokens = normalized.split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return emptyList()
+        // قنات is no longer a map name: قنات بهلاء searches as
+        // وادي بهلاء, and the bare generic word finds nothing.
+        val rawTokens = normalize(query).split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+        if (rawTokens.isEmpty() ||
+            rawTokens.all { it in setOf("قنات", "قناه", "qanat") }) {
+            return emptyList()
+        }
+        val tokens = rawTokens.map { token ->
+            if (token in setOf("قنات", "قناه", "qanat")) "وادي" else token
+        }
+        val normalized = tokens.joinToString(" ")
+        val fetchLimit = (limit.coerceIn(1, 50) * 5).coerceAtMost(250)
         val matchExpression = tokens.joinToString(" AND ") { token ->
             "\"" + token.replace("\"", "") + "\"*"
         }
@@ -448,7 +554,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                ORDER BY CASE WHEN p.normalized_name LIKE ? || '%' THEN 0 ELSE 1 END,
                         length(p.name), p.name
                LIMIT ?""".trimIndent(),
-            arrayOf(normalized, normalized, limit.coerceIn(1, 50).toString())
+            arrayOf(normalized, normalized, fetchLimit.toString())
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 val lat = cursor.getDouble(1); val lon = cursor.getDouble(2)
@@ -471,7 +577,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                WHERE places_fts MATCH ?
                ORDER BY length(p.name), p.name
                LIMIT ?""".trimIndent(),
-            arrayOf(matchExpression, limit.coerceIn(1, 50).toString())
+            arrayOf(matchExpression, fetchLimit.toString())
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 val lat = cursor.getDouble(1)
@@ -507,7 +613,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                               p.name_ar, p.name_source, p.source_id, p.alternate_names, p.id, p.name_language
                        FROM places p WHERE $where
                        ORDER BY length(p.name), p.name LIMIT ?""".trimIndent(),
-                    (variants + limit.coerceIn(1, 50).toString()).toTypedArray()
+                    (variants + fetchLimit.toString()).toTypedArray()
                 ).use { cursor ->
                     while (cursor.moveToNext()) {
                         val lat = cursor.getDouble(1); val lon = cursor.getDouble(2)
@@ -524,11 +630,12 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 }
             }
         }
-        val capped = matchedPlaces.take(limit.coerceIn(1, 50))
-        val alternateNamesByPlace = readAlternateNameRecords(db, capped.map { it.first })
-        return capped.map { (placeId, place) ->
+        val alternateNamesByPlace = readAlternateNameRecords(
+            db, matchedPlaces.map { it.first })
+        return matchedPlaces.map { (placeId, place) ->
             place.copy(alternateNameRecords = alternateNamesByPlace[placeId].orEmpty())
-        }
+        }.filter { it.displayName.isNotBlank() }
+            .take(limit.coerceIn(1, 50))
     }
 
     /**
@@ -553,7 +660,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                    WHERE latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?
                    ORDER BY ((latitude - ?) * (latitude - ?)) +
                             ((longitude - ?) * ? * (longitude - ?) * ?)
-                   LIMIT 1""".trimIndent(),
+                   LIMIT 20""".trimIndent(),
                 arrayOf(
                     (latitude - 0.08).toString(), (latitude + 0.08).toString(),
                     (longitude - 0.08).toString(), (longitude + 0.08).toString(),
@@ -562,13 +669,20 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                     longitude.toString(), lonScale.toString()
                 )
             ).use { cursor ->
-                if (!cursor.moveToFirst()) null else OfflinePlaceResult(
-                    cursor.getString(0) ?: "", cursor.getDouble(1), cursor.getDouble(2),
-                    cursor.getString(3) ?: "", cursor.getString(4) ?: "",
-                    cursor.getString(5)?.takeIf { it.isNotBlank() },
-                    cursor.getString(6) ?: "", cursor.getString(7) ?: "",
-                    cursor.getString(8) ?: "", nameLanguage = cursor.getString(9) ?: ""
-                )
+                var found: OfflinePlaceResult? = null
+                while (found == null && cursor.moveToNext()) {
+                    val candidate = OfflinePlaceResult(
+                        cursor.getString(0) ?: "", cursor.getDouble(1),
+                        cursor.getDouble(2), cursor.getString(3) ?: "",
+                        cursor.getString(4) ?: "",
+                        cursor.getString(5)?.takeIf { it.isNotBlank() },
+                        cursor.getString(6) ?: "", cursor.getString(7) ?: "",
+                        cursor.getString(8) ?: "",
+                        nameLanguage = cursor.getString(9) ?: ""
+                    )
+                    if (candidate.displayName.isNotBlank()) found = candidate
+                }
+                found
             }
         }.getOrNull()
     }
@@ -591,7 +705,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 .replace(Regex("[\\p{Punct}]+"), " ")
                 .replace(Regex("\\s+"), " ").trim()
             for (prefix in listOf("wadi ", "wady ", "jabal ", "jebel ", "mount ",
-                    "وادي ", "شعب ", "جبل ", "ولايه ", "محافظه ", "مدينه ", "ال")) {
+                    "وادي ", "قنات ", "قناه ", "qanat ", "شعب ", "جبل ",
+                    "ولايه ", "محافظه ", "مدينه ", "ال")) {
                 if (key.startsWith(prefix)) { key = key.removePrefix(prefix).trim(); break }
             }
             return key
@@ -616,17 +731,22 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 // alternate from the source, then the verbatim name.
                 // English remains only where no Arabic name exists in
                 // any source; nothing is translated or invented.
+                val category = cursor.getString(4) ?: ""
                 val arabicAlternate = (cursor.getString(6) ?: "").split('|')
                     .map { it.trim() }.firstOrNull { alt ->
-                        alt.any { ch -> ch in '\u0600'..'\u06FF' }
+                        alt.any { ch -> ch in '\u0600'..'\u06FF' } &&
+                            cleanBuiltInMapName(alt, category).isNotBlank()
                     }
-                val display = cursor.getString(1)?.takeIf { it.isNotBlank() }
+                val chosen = cursor.getString(1)?.takeIf { it.isNotBlank() }
                     ?: arabicAlternate
                     ?: cursor.getString(0)?.takeIf { it.isNotBlank() } ?: continue
+                val display = cleanBuiltInMapName(chosen, category)
+                if (display.isBlank()) continue
                 rows.add(Row(display, cursor.getString(0) ?: "",
-                    cursor.getString(4) ?: "", cursor.getString(5) ?: "", lat, lon,
+                    category, cursor.getString(5) ?: "", lat, lon,
                     (cursor.getString(6) ?: "").split('|')
-                        .map { it.trim() }.filter { it.isNotBlank() },
+                        .map { cleanBuiltInMapName(it.trim(), category) }
+                        .filter { it.isNotBlank() },
                     cursor.getString(7) ?: ""))
             }
         }
@@ -634,9 +754,20 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         // rename/hide built-ins locally only, source rows stay intact
         // and restore simply removes the override.
         fun overrideFor(row: Row): UserNameOverride? = overrides.firstOrNull { o ->
+            val family = row.category.substringBefore(':')
+            val layerFamily = when (o.sourceLayer) {
+                "waterways" -> "waterway"; "roads" -> "road"
+                "railways" -> "railway"; else -> ""
+            }
             (o.key.isNotBlank() && o.key == row.source + "|" + row.sourceId) ||
-            (nameKey(o.originalName) in (listOf(row.name, row.altName) + row.alternateNames)
-                .map { nameKey(it) } &&
+            (o.scope == "feature" && o.featureId.isNotBlank() &&
+                o.featureId == row.sourceId && layerFamily == family) ||
+            (o.scope == "all-name" && layerFamily == family &&
+                nameKey(o.originalName) in (listOf(row.name, row.altName) + row.alternateNames)
+                    .map { nameKey(it) }) ||
+            (o.scope.isBlank() &&
+                nameKey(o.originalName) in (listOf(row.name, row.altName) + row.alternateNames)
+                    .map { nameKey(it) } &&
                 kotlin.math.abs(o.latitude - row.lat) <= 0.30 &&
                 kotlin.math.abs(o.longitude - row.lon) <= 0.30)
         }

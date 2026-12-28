@@ -19,6 +19,10 @@ internal data class InstalledOfflineMapPackage(
     val dataUpdatedAt: String = version, val sourceReleases: List<String> = emptyList()
 )
 
+// Bump when built-in label rules change, so a style saved by an
+// older app version (which may still draw قنات) is never restored.
+internal const val MAP_LABEL_RULES_VERSION = 188
+
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
     private val root = File(appContext.filesDir, "offline-map-packages")
@@ -583,6 +587,117 @@ internal class OfflineMapPackageManager(context: Context) {
     }
 
 
+
+    // Hilal's correction: قنات/قناة (Qanat) is a generic word, not a
+    // wadi name, and must not appear anywhere on the map. Bare
+    // generic labels draw nothing (no proper name is invented);
+    // قنات بهلاء becomes وادي بهلاء; a documented river/wadi whose
+    // source name lacks the generic gets وادي beside its proper
+    // name. This runs in the style expression, so it applies to
+    // the tiles already on the phone in all four layers with no
+    // pack re-download.
+    private fun cleanBuiltInLabelExpression(
+        base: JSONArray, sourceLayer: String
+    ): JSONArray {
+        fun expr(vararg values: Any): JSONArray {
+            val out = JSONArray()
+            values.forEach { out.put(it) }
+            return out
+        }
+        fun get(name: String) = expr("get", name)
+        fun lower(value: Any) = expr("downcase", value)
+        fun indexOf(term: String, value: Any) = expr("index-of", term, value)
+        fun startsWith(term: String) = expr("==", indexOf(term, lower(base)), 0)
+        fun endsWith(term: String) = expr("all",
+            expr(">=", expr("length", base), term.length),
+            expr("==",
+                expr("slice", lower(base),
+                    expr("-", expr("length", base), term.length)),
+                term))
+        fun contains(term: String) = expr(">=", indexOf(term, lower(base)), 0)
+        fun sliceFrom(index: Any) = expr("slice", base, index)
+        fun sliceTo(index: Any) = expr("slice", base, 0, index)
+        val waterway = sourceLayer == "waterways"
+        val properNames = linkedMapOf(
+            "izki" to "إزكي", "nizwa" to "نزوى", "muscat" to "مسقط",
+            "salalah" to "صلالة", "sohar" to "صحار", "sur" to "صور",
+            "ibri" to "عبري", "rustaq" to "الرستاق", "bahla" to "بهلاء",
+            "andam" to "عندام", "indam" to "عندام",
+            "nakhal" to "نخل", "bidbid" to "بدبد", "adam" to "أدم",
+            "andam" to "عندام", "indam" to "عندام",
+            "manah" to "منح", "al hamra" to "الحمراء",
+            "samail" to "سمائل", "seeb" to "السيب",
+            "quriyat" to "قريات", "barka" to "بركاء", "duqm" to "الدقم"
+        )
+        fun proper(value: JSONArray): JSONArray {
+            val out = expr("match", lower(value))
+            properNames.forEach { (english, arabic) -> out.put(english).put(arabic) }
+            out.put(value)
+            return out
+        }
+        val cleaned = expr("case")
+        for (word in listOf("قنات", "قناة", "qanat")) {
+            cleaned.put(expr("==", lower(base), word)).put("")
+            cleaned.put(startsWith("$word "))
+                .put(if (waterway) expr("concat", "وادي ", sliceFrom(word.length + 1))
+                     else sliceFrom(word.length + 1))
+            cleaned.put(endsWith(" $word"))
+                .put(if (waterway)
+                    expr("concat", "وادي ",
+                        sliceTo(expr("-", expr("length", base), word.length + 1)))
+                     else sliceTo(expr("-", expr("length", base), word.length + 1)))
+            val middle = " $word "
+            val before = sliceTo(indexOf(middle, lower(base)))
+            val after = sliceFrom(
+                expr("+", indexOf(middle, lower(base)), middle.length))
+            cleaned.put(contains(middle))
+                .put(if (waterway) expr("concat", "وادي ", before, " ", after)
+                     else expr("concat", before, " ", after))
+        }
+        for (prefix in listOf("wadi ", "wady ", "wādī ", "wadi-")) {
+            cleaned.put(startsWith(prefix))
+                .put(expr("concat", "وادي ",
+                    proper(sliceFrom(prefix.length))))
+        }
+        cleaned.put(base)
+        if (!waterway) return cleaned
+        val starters = listOf(
+            "وادي ", "الوادي ", "شعب ", "شعبة ", "عين ", "فلج ",
+            "سد ", "خور ", "بطحاء ", "سيح ", "طوي ", "حبل ",
+            "جبل ", "رملة ", "بندر ", "رأس ", "جزيرة ",
+            "wadi ", "wady ", "wādī ", "ain ", "falaj ", "jabal ",
+            "bandar ", "khawr ", "sayh ", "tawi ", "sadd ", "dam ",
+            "قنات ", "قناة ", "qanat "
+        )
+        val noStarter = expr("all")
+        starters.forEach { noStarter.put(expr("not", startsWith(it))) }
+        val wadiClass = expr("in",
+            expr("coalesce", get("waterway"), ""),
+            expr("literal", JSONArray().put("river").put("wadi")))
+        return expr("case",
+            expr("==", cleaned, ""), "",
+            expr("all", wadiClass, noStarter),
+            expr("concat", "وادي ", cleaned),
+            cleaned)
+    }
+
+    private fun rawLabelContainsQanat(): JSONArray {
+        fun expr(vararg values: Any): JSONArray {
+            val out = JSONArray()
+            values.forEach { out.put(it) }
+            return out
+        }
+        val any = expr("any")
+        for (field in listOf("name_ar", "name", "name_en")) {
+            val value = expr("coalesce", expr("get", field), "")
+            for (word in listOf("قنات", "قناة", "qanat")) {
+                any.put(expr(">=",
+                    expr("index-of", word, expr("downcase", value)), 0))
+            }
+        }
+        return any
+    }
+
     // Arabic first wherever a translation exists (Hilal field
     // screenshot: English fortress point names beside Arabic map
     // names). The source Arabic name always wins. When the pack
@@ -1103,6 +1218,40 @@ internal class OfflineMapPackageManager(context: Context) {
                                     label.optString("geometryType") == "Point")
                                     minOf(label.getDouble("minZoom"), 8.0)
                                 else label.getDouble("minZoom")
+                                val rawLabelBase = JSONArray().put("case")
+                                    .put(JSONArray().put("!=")
+                                        .put(JSONArray().put("coalesce")
+                                            .put(JSONArray().put("get")
+                                                .put(label.getString("field"))).put(""))
+                                        .put(""))
+                                    .put(JSONArray().put("get").put(label.getString("field")))
+                                    .put(JSONArray().put("coalesce")
+                                        .put(JSONArray().put("get").put("name"))
+                                        .put(JSONArray().put("get").put(
+                                            label.optString("fallbackField").ifBlank { "name_en" }))
+                                        .put(""))
+                                val normalLabelBase = if (
+                                    label.optString("geometryType") == "Point")
+                                    arabicLabelExpression(
+                                        label.getString("field"),
+                                        label.optString("fallbackField").ifBlank { "name_en" })
+                                else rawLabelBase
+                                // قنات never draws: waterway labels are
+                                // cleaned and gain وادي beside the
+                                // proper name; any other label carrying
+                                // the word is cleaned from its raw name,
+                                // while ordinary landmark translation
+                                // is untouched.
+                                val labelTextField = if (
+                                    label.getString("sourceLayer") == "waterways")
+                                    cleanBuiltInLabelExpression(
+                                        rawLabelBase, "waterways")
+                                else JSONArray().put("case")
+                                    .put(rawLabelContainsQanat())
+                                    .put(cleanBuiltInLabelExpression(
+                                        rawLabelBase,
+                                        label.getString("sourceLayer")))
+                                    .put(normalLabelBase)
                                 val labelLayer = JSONObject()
                                     .put("id", "offline-label-$assetIndex-" + label.getString("id"))
                                     .put("type", "symbol")
@@ -1116,23 +1265,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         // landmark terms translate offline
                                         // and English stays when no
                                         // translation exists.
-                                        .put("text-field", if (
-                                            label.optString("geometryType") == "Point")
-                                            arabicLabelExpression(
-                                                label.getString("field"),
-                                                label.optString("fallbackField").ifBlank { "name_en" })
-                                        else JSONArray().put("case")
-                                            .put(JSONArray().put("!=")
-                                                .put(JSONArray().put("coalesce")
-                                                    .put(JSONArray().put("get")
-                                                        .put(label.getString("field"))).put(""))
-                                                .put(""))
-                                            .put(JSONArray().put("get").put(label.getString("field")))
-                                            .put(JSONArray().put("coalesce")
-                                                .put(JSONArray().put("get").put("name"))
-                                                .put(JSONArray().put("get").put(
-                                                    label.optString("fallbackField").ifBlank { "name_en" }))
-                                                .put("")))
+                                        .put("text-field", labelTextField)
                                         .put("text-font", JSONArray().put(label.getString("fontStack")))
                                         .put("text-size", JSONArray().put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
@@ -1305,6 +1438,8 @@ internal class OfflineMapPackageManager(context: Context) {
                 worldLabelLayers().forEach { renderedLayers.put(it) }
             }
             val style = JSONObject().put("version", 8)
+                .put("metadata", JSONObject()
+                    .put("mapLabelRulesVersion", MAP_LABEL_RULES_VERSION))
                 .put("name", "Offline ${installed.layerType} • ${installed.region}")
                 .put("sources", sources)
                 .put("layers", renderedLayers)
