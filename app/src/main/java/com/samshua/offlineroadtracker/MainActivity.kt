@@ -114,7 +114,6 @@ import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
 import java.util.Locale
 
-
 private data class LineLabelChoice(
     val sourceLayer: String, val featureId: String, val originalName: String,
     val latitude: Double, val longitude: Double,
@@ -294,7 +293,6 @@ internal fun locationZoomTarget(
     val maxFitZoom = currentZoom + kotlin.math.log2(targetPixels / boxPixels)
     return minOf(desired, maxFitZoom).coerceIn(2.0, 20.0)
 }
-
 
 // Return guidance follows a saved route in reverse, entirely offline.
 internal fun routeDistanceMeters(a: LatLng, b: LatLng): Double {
@@ -1392,6 +1390,42 @@ private fun RoadTrackerApp(
         )
     }
 
+    // One owner for the red pin: every path that shows it starts the
+    // same 20-second removal, and every name action clears it at once.
+    // The generation guard stops an older timer removing a newer pin,
+    // while clearing also invalidates any timer already queued.
+    fun clearSearchPin() {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        searchMarkerRemoval?.let { handler.removeCallbacks(it) }
+        searchMarkerRemoval = null
+        searchMarkerGeneration++
+        val marker = searchMarker ?: return
+        searchMarker = null
+        // The marker was added to the current map instance; that
+        // same instance removes it. mapView is declared later in
+        // this composable, so referencing it here would not compile.
+        runCatching { mapInstance?.removeMarker(marker) }
+    }
+
+    // Ordered: the red search pin shows for 20 seconds, then disappears.
+    // A newer search replaces the pin and restarts its 20 seconds.
+    fun showSearchMarker(map: MapLibreMap, point: LatLng, title: String) {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        clearSearchPin()
+        val generation = searchMarkerGeneration
+        val marker = map.addMarker(MarkerOptions().position(point).title(title))
+        searchMarker = marker
+        val removal = Runnable {
+            if (searchMarkerGeneration == generation && searchMarker == marker) {
+                runCatching { map.removeMarker(marker) }
+                searchMarker = null
+                searchMarkerRemoval = null
+            }
+        }
+        searchMarkerRemoval = removal
+        handler.postDelayed(removal, 20_000L)
+    }
+
     fun speakReturnGuidance(key: String, message: String) {
         val now = System.currentTimeMillis()
         if (key == returnLastSpokenKey && now - returnLastSpokenAt < 30_000L) return
@@ -1576,74 +1610,11 @@ private fun RoadTrackerApp(
         locationMessage = goToStatus
         navigationVoice("تم إيقاف إرشاد الطريق مؤقتًا")
     }
-    fun resumeGoTo() {
-        if (goToTargetPoint == null || !goToPaused) return
-        goToPaused = false
-        goToLastSpokenKey = ""; goToLastSpokenAt = 0L
-        goToStatus = "استؤنف إرشاد الطريق إلى " + goToTargetName
-        locationMessage = goToStatus
-        navigationVoice("استؤنف إرشاد الطريق إلى " + goToTargetName +
-            ". بقي " + goToDistanceText(goToDistanceMeters.toDouble()))
-        // Same route continues; if it was never computed, the
-        // next location fix computes it from here.
-        goToLocationPoint?.let { updateGoTo(it) }
-            ?: currentLocationPoint?.let { updateGoTo(it) }
-    }
-    fun computeGoToRoute(from: LatLng) {
-        val target = goToTargetPoint ?: return
-        if (goToComputing) return
-        goToComputing = true
-        goToComputedAt = System.currentTimeMillis()
-        goToStatus = "جارٍ حساب الطريق إلى " + goToTargetName +
-            " على الشوارع دون إنترنت…"
-        locationMessage = goToStatus
-        val targetName = goToTargetName
-        Thread {
-            val route = OfflineRoadRouter.route(
-                context.filesDir,
-                RoutePoint(from.latitude, from.longitude),
-                RoutePoint(target.latitude, target.longitude)
-            )
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                goToComputing = false
-                if (goToTargetPoint != target) return@post
-                if (route == null) {
-                    // Honest fallback: no street and no mapped dirt
-                    // shortcut in the downloaded road data. No line
-                    // is invented across the desert.
-                    goToNoRoute = true
-                    goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
-                    goToRouteKind = ""
-                    goToStatus = "لا يوجد طريق شارع ولا طريق ترابي/مختصر مرسوم إلى " +
-                        targetName + " في بيانات الطرق المنزّلة"
-                    locationMessage = goToStatus
-                    speakGoTo("no-route", goToStatus +
-                        ". لن أرسم خطًا مخترعًا عبر الصحراء", 0L)
-                    mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
-                } else {
-                    goToNoRoute = false
-                    goToRoutePoints = route.points.map {
-                        LatLng(it.latitude, it.longitude)
-                    }
-                    goToRouteTurns = route.turns
-                    goToNearestIndex = 0
-                    goToRouteKind = if (route.dirtShortcut)
-                        "نوع الطريق: ترابي/مختصر" else "نوع الطريق: شارع"
-                    goToDistanceMeters = route.distanceMeters.toFloat()
-                    goToStatus = "إلى " + targetName + ": " +
-                        goToDistanceText(route.distanceMeters) + " • " + goToRouteKind
-                    locationMessage = goToStatus
-                    speakGoTo("route-start",
-                        "بدأ الطريق إلى " + targetName + ". " + goToRouteKind +
-                            ". المسافة " + goToDistanceText(route.distanceMeters) +
-                            if (route.startRoadName.isNotBlank())
-                                ". ابدأ على " + route.startRoadName else "", 0L)
-                    mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
-                    goToLocationPoint?.let { updateGoTo(it) }
-                }
-            }
-        }.start()
-    }
+    // updateGoTo and computeGoToRoute call each other; local
+    // functions cannot forward-reference, so compute is a var
+    // assigned below and updateGoTo is declared before its users.
+    var computeGoToRoute: (LatLng) -> Unit = {}
+
     fun updateGoTo(point: LatLng) {
         val target = goToTargetPoint ?: return
         currentLocationPoint = point
@@ -1760,6 +1731,75 @@ private fun RoadTrackerApp(
         locationMessage = goToStatus
         mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
     }
+    fun resumeGoTo() {
+        if (goToTargetPoint == null || !goToPaused) return
+        goToPaused = false
+        goToLastSpokenKey = ""; goToLastSpokenAt = 0L
+        goToStatus = "استؤنف إرشاد الطريق إلى " + goToTargetName
+        locationMessage = goToStatus
+        navigationVoice("استؤنف إرشاد الطريق إلى " + goToTargetName +
+            ". بقي " + goToDistanceText(goToDistanceMeters.toDouble()))
+        // Same route continues; if it was never computed, the
+        // next location fix computes it from here.
+        goToLocationPoint?.let { updateGoTo(it) }
+            ?: currentLocationPoint?.let { updateGoTo(it) }
+    }
+    computeGoToRoute = compute@{ from ->
+        val target = goToTargetPoint ?: return@compute
+        if (goToComputing) return@compute
+        goToComputing = true
+        goToComputedAt = System.currentTimeMillis()
+        goToStatus = "جارٍ حساب الطريق إلى " + goToTargetName +
+            " على الشوارع دون إنترنت…"
+        locationMessage = goToStatus
+        val targetName = goToTargetName
+        Thread {
+            val route = OfflineRoadRouter.route(
+                context.filesDir,
+                RoutePoint(from.latitude, from.longitude),
+                RoutePoint(target.latitude, target.longitude)
+            )
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                goToComputing = false
+                if (goToTargetPoint != target) return@post
+                if (route == null) {
+                    // Honest fallback: no street and no mapped dirt
+                    // shortcut in the downloaded road data. No line
+                    // is invented across the desert.
+                    goToNoRoute = true
+                    goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
+                    goToRouteKind = ""
+                    goToStatus = "لا يوجد طريق شارع ولا طريق ترابي/مختصر مرسوم إلى " +
+                        targetName + " في بيانات الطرق المنزّلة"
+                    locationMessage = goToStatus
+                    speakGoTo("no-route", goToStatus +
+                        ". لن أرسم خطًا مخترعًا عبر الصحراء", 0L)
+                    mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
+                } else {
+                    goToNoRoute = false
+                    goToRoutePoints = route.points.map {
+                        LatLng(it.latitude, it.longitude)
+                    }
+                    goToRouteTurns = route.turns
+                    goToNearestIndex = 0
+                    goToRouteKind = if (route.dirtShortcut)
+                        "نوع الطريق: ترابي/مختصر" else "نوع الطريق: شارع"
+                    goToDistanceMeters = route.distanceMeters.toFloat()
+                    goToStatus = "إلى " + targetName + ": " +
+                        goToDistanceText(route.distanceMeters) + " • " + goToRouteKind
+                    locationMessage = goToStatus
+                    speakGoTo("route-start",
+                        "بدأ الطريق إلى " + targetName + ". " + goToRouteKind +
+                            ". المسافة " + goToDistanceText(route.distanceMeters) +
+                            if (route.startRoadName.isNotBlank())
+                                ". ابدأ على " + route.startRoadName else "", 0L)
+                    mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
+                    goToLocationPoint?.let { updateGoTo(it) }
+                }
+            }
+        }.start()
+    }
+
     fun deleteDisplayedRoute() {
         stopReturnGuidance(speak = false)
         val saved = tripPendingDelete ?: displayedSavedTrip
@@ -2535,44 +2575,6 @@ private fun RoadTrackerApp(
                 }
             }
         }
-    }
-
-    // One owner for the red pin: every path that shows it starts the
-    // same 20-second removal, and every name action clears it at once.
-    // The generation guard stops an older timer removing a newer pin,
-    // while clearing also invalidates any timer already queued.
-    fun clearSearchPin() {
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        searchMarkerRemoval?.let { handler.removeCallbacks(it) }
-        searchMarkerRemoval = null
-        searchMarkerGeneration++
-        val marker = searchMarker ?: return
-        searchMarker = null
-        val currentMap = mapInstance
-        if (currentMap != null) {
-            runCatching { currentMap.removeMarker(marker) }
-        } else {
-            mapView.getMapAsync { map -> runCatching { map.removeMarker(marker) } }
-        }
-    }
-
-    // Ordered: the red search pin shows for 20 seconds, then disappears.
-    // A newer search replaces the pin and restarts its 20 seconds.
-    fun showSearchMarker(map: MapLibreMap, point: LatLng, title: String) {
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        clearSearchPin()
-        val generation = searchMarkerGeneration
-        val marker = map.addMarker(MarkerOptions().position(point).title(title))
-        searchMarker = marker
-        val removal = Runnable {
-            if (searchMarkerGeneration == generation && searchMarker == marker) {
-                runCatching { map.removeMarker(marker) }
-                searchMarker = null
-                searchMarkerRemoval = null
-            }
-        }
-        searchMarkerRemoval = removal
-        handler.postDelayed(removal, 20_000L)
     }
 
     fun selectOfflinePlace(place: OfflinePlaceResult) {
@@ -6053,7 +6055,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.95.0")
+                        Text("الإصدار 1.96.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

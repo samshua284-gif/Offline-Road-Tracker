@@ -1,13 +1,13 @@
-"""1.95.0: MapLibre GeoJsonSource concrete Feature/FeatureCollection API."""
+"""1.96.0: MapLibre GeoJsonSource concrete Feature/FeatureCollection API."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text()
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class GeoJsonSourceCompileRegression(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 96',GRADLE)
-        self.assertIn('versionName = "1.95.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.95.0")',MAIN)
+        self.assertIn('versionCode = 97',GRADLE)
+        self.assertIn('versionName = "1.96.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.96.0")',MAIN)
     def test_no_geojson_interface_constructor_argument(self):
         self.assertNotIn(': org.maplibre.geojson.GeoJson',MAIN)
         self.assertNotIn('GeoJsonSource("go-to-target", targetFeature))\n        fun addBelowDot',MAIN)
