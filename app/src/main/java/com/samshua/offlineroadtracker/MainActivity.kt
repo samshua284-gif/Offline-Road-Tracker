@@ -491,8 +491,8 @@ class MainActivity : ComponentActivity() {
             val engineReady = runCatching {
                 MapLibre.getInstance(this)
                 val mapRequestDispatcher = Dispatcher().apply {
-                    maxRequests = 4
-                    maxRequestsPerHost = 4
+                    maxRequests = 2
+                    maxRequestsPerHost = 2
                 }
                 HttpRequestUtil.setOkHttpClient(
                     OkHttpClient.Builder()
@@ -822,12 +822,15 @@ private fun RoadTrackerApp(
             appPreferences.getString("last_layer_style_package", null) != packageId
         ) return null
         return runCatching {
-            val json = lastLayerStyleFile().readText(Charsets.UTF_8)
-            val style = JSONObject(json)
-            if (style.optInt("version") == 8 &&
-                style.has("sources") && style.has("layers") &&
-                style.optJSONObject("metadata")
-                    ?.optInt("mapLabelRulesVersion") == MAP_LABEL_RULES_VERSION
+            val file = lastLayerStyleFile()
+            if (file.length() !in 1_000..8_000_000) return@runCatching null
+            val json = file.readText(Charsets.UTF_8)
+            // Validate by markers only: parsing the whole style into
+            // a JSONObject tree at startup doubled its heap beside
+            // the string MapLibre is about to parse itself (OOM).
+            if (json.contains("\"version\":8") &&
+                json.contains("\"sources\"") && json.contains("\"layers\"") &&
+                json.contains("\"mapLabelRulesVersion\":" + MAP_LABEL_RULES_VERSION)
             ) json else null
         }.getOrNull()
     }
@@ -3226,6 +3229,18 @@ val installed = stream.use {
     // and Hilal's first tap after the complete pack used to build
     // the same style twice concurrently, doubling the wait that
     // tripped the delayed-layer card.
+    fun rememberLayerStyle(key: String, json: String) {
+        layerStyleCache[key] = json
+        // At most two transformed styles stay in heap (active plus
+        // one switch target); the rest live in the disk cache.
+        // Four styles here plus four base styles in the package
+        // manager duplicated every layer at startup (OOM).
+        while (layerStyleCache.size > 2) {
+            val victim = layerStyleCache.keys.firstOrNull { it != key }
+                ?: break
+            layerStyleCache.remove(victim)
+        }
+    }
     val layerStyleBuildsInFlight = remember {
         mutableMapOf<String, CompletableDeferred<String?>>()
     }
@@ -3279,19 +3294,26 @@ val installed = stream.use {
         // names live in a live overlay updated in place, so adding
         // or deleting a name never rebuilds this file or the style
         // (field report: written name and deletion delayed).
-        val featuresJson = offlinePlaceDatabase.mapLabelFeaturesJson()
-        if (!featuresJson.contains("\"features\":[{")) {
-            placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = null
-            return@synchronized null
-        }
         val file = java.io.File(
             context.cacheDir,
-            "place-labels-" + featuresJson.hashCode().toUInt().toString(16) +
+            "place-labels-" + key.hashCode().toUInt().toString(16) +
                 ".geojson"
         )
-        if (!file.isFile) {
+        if (!file.isFile || file.length() < 100) {
+            // Streamed straight to disk: building the whole label
+            // GeoJSON as a JSONObject tree plus one giant string
+            // at startup was a peak-heap OOM contributor.
             val tmp = java.io.File(context.cacheDir, file.name + ".tmp")
-            tmp.writeText(featuresJson, Charsets.UTF_8)
+            val written = runCatching {
+                tmp.outputStream().buffered().use { out ->
+                    offlinePlaceDatabase.writeMapLabelFeaturesJson(out)
+                }
+            }.getOrDefault(false)
+            if (!written || tmp.length() < 100) {
+                tmp.delete()
+                placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = null
+                return@synchronized null
+            }
             if (!tmp.renameTo(file)) {
                 tmp.copyTo(file, overwrite = true); tmp.delete()
             }
@@ -3509,7 +3531,7 @@ val installed = stream.use {
                     ?: readDiskLayerStyle(buildKey)
                     ?: buildLayerStyleOnce(selectedPackageId, areasSignature)
                         ?.also { writeDiskLayerStyle(buildKey, it) }
-                if (built != null) layerStyleCache[buildKey] = built
+                if (built != null) rememberLayerStyle(buildKey, built)
                 deferred.complete(built)
                 return built
             } catch (failure: Throwable) {
@@ -3540,7 +3562,7 @@ val installed = stream.use {
         // user asked for is loading, and caches the active layer
         // too so switching back is ready as well.
         if (!mapStyleReady) return@LaunchedEffect
-        delay(250L)
+        delay(2000L)
         val packs = installedMapPackages.filter { it.region == "OM" }
             .sortedBy {
                 when {
@@ -3556,19 +3578,19 @@ val installed = stream.use {
             layerStyleCacheKey(it.packageId, clearAreasSignature)
         }.toSet()
         layerStyleCache.keys.retainAll(currentKeys)
-        // All four layers warm in parallel, not one after
-        // another: sequential warming left the last layer
-        // unbuilt for seconds and its first tap hung.
+        // Layers warm one at a time (OOM at startup when builds
+        // ran together); disk cache keeps later switches ready.
         while (!appResumed || !mapStyleReady) delay(200L)
-        // At most two background builds at once, and never while
-        // a switch Hilal asked for is loading: four heavy builds
+        // One background build at a time, and never while
+        // a switch Hilal asked for is loading: heavy builds
         // plus MapLibre tile loading right after the complete
         // pack starved the phone and the app hung. The tapped
         // layer builds through buildLayerStyle's own dedupe, so
         // yielding here never delays his switch.
-        val prewarmGate = Semaphore(2)
+        val prewarmGate = Semaphore(1)
         coroutineScope {
-            packs.map { pack ->
+            packs.filter { it.packageId != activeOfflineMapPackageId }
+                .map { pack ->
                 async(Dispatchers.IO) {
                     val key = layerStyleCacheKey(
                         pack.packageId, clearAreasSignature
@@ -3581,9 +3603,18 @@ val installed = stream.use {
                             pack.packageId != activeOfflineMapPackageId
                         ) delay(150L)
                         prewarmGate.withPermit {
-                            buildLayerStyle(
-                                pack.packageId, clearAreasSignature
-                            )?.let { layerStyleCache[key] = it }
+                            // Never prewarm into a nearly full heap:
+                            // the tapped layer still builds on demand
+                            // through buildLayerStyle, so skipping
+                            // here only trades a slower first switch
+                            // for not crashing at startup (OOM).
+                            val runtime = Runtime.getRuntime()
+                            val used = runtime.totalMemory() - runtime.freeMemory()
+                            if (used <= runtime.maxMemory() * 7 / 10) {
+                                buildLayerStyle(
+                                    pack.packageId, clearAreasSignature
+                                )?.let { rememberLayerStyle(key, it) }
+                            }
                         }
                     }
                 }
@@ -3616,7 +3647,7 @@ val installed = stream.use {
             val cacheKey = layerStyleCacheKey(selectedPackageId, clearAreasSignature)
             val offlineStyleJson = cachedLayerStyle(selectedPackageId, clearAreasSignature)
                 ?: buildLayerStyle(selectedPackageId, clearAreasSignature)
-                    ?.also { layerStyleCache[cacheKey] = it }
+                    ?.also { rememberLayerStyle(cacheKey, it) }
             if (offlineStyleJson == null) {
                 // Keep Hilal's chosen layer recorded; one unreadable
                 // pack must not erase the choice or kill the other
@@ -8079,7 +8110,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.127.0")
+                        Text("الإصدار 1.128.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

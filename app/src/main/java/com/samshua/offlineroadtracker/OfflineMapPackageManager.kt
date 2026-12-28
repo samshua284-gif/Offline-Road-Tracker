@@ -39,6 +39,13 @@ internal class OfflineMapPackageManager(context: Context) {
     // report). Different layers now build in parallel; the same
     // layer still builds once.
     private val styleBuildLocks = ConcurrentHashMap<String, Any>()
+    private fun rememberBaseStyle(key: String, json: String) {
+        styleCache[key] = json
+        // One base style in heap only: MainActivity already keeps
+        // transformed styles and a disk cache, so retaining all
+        // four base styles duplicated every layer (startup OOM).
+        styleCache.keys.filter { it != key }.forEach { styleCache.remove(it) }
+    }
     @Volatile private var glyphsDirectoryCache: File? = null
     @Volatile private var worldBaseFile: File? = null
 
@@ -52,11 +59,15 @@ internal class OfflineMapPackageManager(context: Context) {
     private fun worldBaseData(): Any? = runCatching {
         val file = worldBaseFile ?: run {
             val target = File(appContext.filesDir, "world-base.geojson")
-            val assetBytes = appContext.assets.open("world-base.geojson")
-                .use { it.readBytes() }
-            if (!target.isFile || target.length() != assetBytes.size.toLong()) {
+            val assetLength = runCatching {
+                appContext.assets.openFd("world-base.geojson").use { it.length }
+            }.getOrDefault(-1L)
+            if (!target.isFile || target.length() != assetLength) {
                 val tmp = File(appContext.filesDir, "world-base.geojson.tmp")
-                tmp.writeBytes(assetBytes)
+                // Streamed copy, never the whole asset in heap.
+                appContext.assets.open("world-base.geojson").use { input ->
+                    tmp.outputStream().buffered().use { input.copyTo(it) }
+                }
                 if (!tmp.renameTo(target)) {
                     tmp.copyTo(target, overwrite = true); tmp.delete()
                 }
@@ -553,7 +564,7 @@ internal class OfflineMapPackageManager(context: Context) {
             return synchronized(packageLock) {
                 val lockedKey = packageId + "|" + installedStamp()
                 styleCache[lockedKey] ?: buildOfflineStyleJsonLocked(packageId)
-                    ?.also { styleCache[lockedKey] = it }
+                    ?.also { rememberBaseStyle(lockedKey, it) }
             }
         }
         val lock = styleBuildLocks.computeIfAbsent(key) { Any() }
@@ -564,7 +575,7 @@ internal class OfflineMapPackageManager(context: Context) {
             if (built != null &&
                 key == packageId + "|" + installedStamp()
             ) {
-                styleCache[key] = built
+                rememberBaseStyle(key, built)
             }
             built
         }

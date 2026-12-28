@@ -549,6 +549,9 @@ internal class ClearAreaImageryManager(context: Context) {
             val fresh = todo.filter { feathering.add(it.id) }
             if (fresh.isEmpty()) return
             Thread {
+                // Let startup and the first layer settle before
+                // decoding boundary tiles for migration (OOM).
+                Thread.sleep(10000L)
                 var changed = false
                 fresh.forEach { area ->
                     var done = false
@@ -671,15 +674,20 @@ internal class ClearAreaImageryManager(context: Context) {
                 )
             }
         }
-        val masked = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        masked.setPixels(pixels, 0, w, 0, 0, w, h)
-        val tmp = File(out.parentFile, out.name + ".tmp")
-        tmp.outputStream().buffered().use { stream ->
-            masked.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        decoded.recycle()
+        // One bitmap from the pixel array, not a second blank
+        // bitmap plus a full copy of every pixel.
+        val masked = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        try {
+            val tmp = File(out.parentFile, out.name + ".tmp")
+            tmp.outputStream().buffered().use { stream ->
+                masked.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            }
+            if (out.exists()) out.delete()
+            check(tmp.renameTo(out)) { "masked tile rename failed" }
+        } finally {
+            masked.recycle()
         }
-        if (out.exists()) out.delete()
-        check(tmp.renameTo(out)) { "masked tile rename failed" }
-        decoded.recycle(); masked.recycle()
     }
 
     /**

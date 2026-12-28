@@ -14,9 +14,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class SearchPinLabelLocation(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 128", GRADLE)
-        self.assertIn('versionName = "1.127.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.127.0")', MAIN)
+        self.assertIn("versionCode = 129", GRADLE)
+        self.assertIn('versionName = "1.128.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.128.0")', MAIN)
 
     def test_search_pin_twenty_seconds(self):
         self.assertIn("fun showSearchMarker", MAIN)
@@ -30,7 +30,7 @@ class SearchPinLabelLocation(unittest.TestCase):
         self.assertIn('row.lon >= 58.8 && row.lat in 16.0..23.9 -> "right"', DB)
         self.assertIn('row.lat >= 24.0 && row.lon in 51.5..56.8 -> "top"', DB)
         self.assertIn('else -> "center"', DB)
-        self.assertIn('.put("anchor", anchor)', DB)
+        self.assertIn('JSONObject.quote(anchor)', DB)
         self.assertIn('.put("text-anchor", JSONArray().put("get").put("anchor"))', MAIN)
         self.assertIn('"text-variable-anchor"', PM)
         # Density/dedupe guards stay.

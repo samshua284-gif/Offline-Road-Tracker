@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.InputStream
+import java.io.OutputStream
+import java.io.Writer
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.PushbackInputStream
@@ -54,7 +56,7 @@ internal fun correctRoadNameTypo(name: String): String =
         .replace(Regex("(?<!\\S)طيرق(?=\\s|-|–|—|$)"), "طريق")
 
 internal fun cleanBuiltInMapName(raw: String, category: String = ""): String {
-    var name = raw.replace(Regex("\\s+"), " ").trim()
+    var name = raw.replace(whitespace, " ").trim()
     if (category.startsWith("road") || category.startsWith("highway") ||
         name.startsWith("طيرق ") || name.startsWith("الطيرق ")) {
         name = correctRoadNameTypo(name)
@@ -76,7 +78,7 @@ internal fun cleanBuiltInMapName(raw: String, category: String = ""): String {
                 val index = lower.indexOf(" $word ")
                 name = (name.substring(0, index) + " " +
                     name.substring(index + word.length + 2))
-                    .replace(Regex("\\s+"), " ").trim()
+                    .replace(whitespace, " ").trim()
                 hadQanat = true
             }
         }
@@ -754,6 +756,28 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         userNames: List<UserMapName> = emptyList(),
         overrides: List<UserNameOverride> = emptyList()
     ): String {
+        val out = java.io.StringWriter()
+        writeMapLabelFeatures(out, limit, userNames, overrides)
+        return out.toString()
+    }
+
+    /** Streamed to disk at startup; never one giant heap string. */
+    fun writeMapLabelFeaturesJson(out: OutputStream): Boolean {
+        val writer = out.bufferedWriter(Charsets.UTF_8)
+        val count = writeMapLabelFeatures(writer, 30000, emptyList(), emptyList())
+        writer.flush()
+        return count > 0
+    }
+
+    private fun writeMapLabelFeatures(
+        writer: Writer,
+        limit: Int,
+        userNames: List<UserMapName>,
+        overrides: List<UserNameOverride>
+    ): Int {
+        val diacritics = Regex("[\\u064B-\\u0652\\u0670\\u0640]")
+        val punctuation = Regex("[\\p{Punct}]+")
+        val whitespace = Regex("\\s+")
         fun nameKey(raw: String): String {
             // One key per real place however sources spell it: Arabic
             // hamza/alef and ya/ta-marbuta variants, diacritics and
@@ -761,11 +785,11 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             // (wilaya/governorate/city) does not make a second label
             // beside the town itself (field screenshot).
             var key = raw.lowercase(java.util.Locale.ROOT)
-                .replace(Regex("[\\u064B-\\u0652\\u0670\\u0640]"), "")
+                .replace(diacritics, "")
                 .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
                 .replace('ى', 'ي').replace('ة', 'ه')
-                .replace(Regex("[\\p{Punct}]+"), " ")
-                .replace(Regex("\\s+"), " ").trim()
+                .replace(punctuation, " ")
+                .replace(whitespace, " ").trim()
             for (prefix in listOf("wadi ", "wady ", "jabal ", "jebel ", "mount ",
                     "وادي ", "قنات ", "قناه ", "qanat ", "شعب ", "جبل ",
                     "ولايه ", "محافظه ", "مدينه ", "ال")) {
@@ -775,7 +799,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         }
         data class Row(val name: String, val altName: String, val category: String,
                        val source: String, val lat: Double, val lon: Double,
-                       val alternateNames: List<String> = emptyList(),
+                       val alternateNames: String = "",
                        val sourceId: String = "",
                        val userEdited: Boolean = false)
         val rows = mutableListOf<Row>()
@@ -806,9 +830,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 if (display.isBlank()) continue
                 rows.add(Row(display, cursor.getString(0) ?: "",
                     category, cursor.getString(5) ?: "", lat, lon,
-                    (cursor.getString(6) ?: "").split('|')
-                        .map { cleanBuiltInMapName(it.trim(), category) }
-                        .filter { it.isNotBlank() },
+                    cursor.getString(6) ?: "",
                     cursor.getString(7) ?: ""))
             }
         }
@@ -825,14 +847,15 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             (o.scope == "feature" && o.featureId.isNotBlank() &&
                 o.featureId == row.sourceId && layerFamily == family) ||
             (o.scope == "all-name" && layerFamily == family &&
-                nameKey(o.originalName) in (listOf(row.name, row.altName) + row.alternateNames)
+                nameKey(o.originalName) in (listOf(row.name, row.altName) + row.alternateNames.split('|').map { cleanBuiltInMapName(it.trim(), row.category) })
                     .map { nameKey(it) }) ||
             (o.scope.isBlank() &&
-                nameKey(o.originalName) in (listOf(row.name, row.altName) + row.alternateNames)
+                nameKey(o.originalName) in (listOf(row.name, row.altName) + row.alternateNames.split('|').map { cleanBuiltInMapName(it.trim(), row.category) })
                     .map { nameKey(it) } &&
                 kotlin.math.abs(o.latitude - row.lat) <= 0.30 &&
                 kotlin.math.abs(o.longitude - row.lon) <= 0.30)
         }
+        if (overrides.isNotEmpty() || userNames.isNotEmpty()) {
         val effectiveRows = rows.mapNotNull { row ->
             val o = overrideFor(row)
             when {
@@ -840,7 +863,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 o.hidden -> null
                 o.customName.isNotBlank() -> row.copy(
                     name = o.customName, userEdited = true,
-                    alternateNames = row.alternateNames + row.name + o.originalName)
+                    alternateNames = row.alternateNames + "|" + row.name + "|" + o.originalName)
                 else -> row
             }
         }.toMutableList()
@@ -849,6 +872,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 user.latitude, user.longitude))
         }
         rows.clear(); rows.addAll(effectiveRows)
+        }
         // HOT waterways already carry line labels in every vector package;
         // remember them only to suppress a duplicate GeoNames point label.
         val vectorWaterwayKeys = rows
@@ -859,8 +883,9 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         // The same area arrived as place + mountain + valley + waterway and
         // each family drew its own copy; family must not be part of the key.
         val keptByName = mutableMapOf<String, MutableList<Pair<Double, Double>>>()
-        val features = JSONArray()
-        val ordered = rows.sortedWith(compareBy<Row> { row ->
+        var featureCount = 0
+        writer.write("{\"type\":\"FeatureCollection\",\"features\":[")
+        rows.sortWith(compareBy<Row> { row ->
             when {
                 row.userEdited -> -2
                 row.category == "user:place" -> -1
@@ -874,8 +899,8 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 else -> 7
             }
         }.thenBy { it.name })
-        for (row in ordered) {
-            if (features.length() >= limit.coerceIn(1, 50000)) break
+        for (row in rows) {
+            if (featureCount >= limit.coerceIn(1, 50000)) break
             val family = row.category.substringBefore(':')
             if (family == "waterway" && row.source != "geonames-oman") continue
             val cellLat = kotlin.math.round(row.lat * 20).toInt()
@@ -885,7 +910,7 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
             // Every spelling a source carries for this place claims
             // the same spot, so a second source naming it in Arabic,
             // English or an alternate cannot draw it again nearby.
-            val keys = (listOf(row.name, row.altName) + row.alternateNames)
+            val keys = (listOf(row.name, row.altName) + row.alternateNames.split('|').map { cleanBuiltInMapName(it.trim(), row.category) })
                 .map { nameKey(it) }.filter { it.isNotBlank() }.distinct()
             val duplicate = keys.any { key ->
                 keptByName[key]?.any { (keptLat, keptLon) ->
@@ -935,19 +960,24 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 family == "mountain" || family == "relief" -> "#6B4A2A"
                 else -> "#1F2A33"
             }
-            features.put(
-                JSONObject().put("type", "Feature")
-                    .put("properties", JSONObject()
-                        .put("name", row.name).put("nameKey", nameKey(row.name))
-                        .put("lat", row.lat).put("lon", row.lon)
-                        .put("category", row.category)
-                        .put("minZoom", minZoom).put("priority", priority)
-                        .put("textSize", textSize).put("color", color).put("anchor", anchor))
-                    .put("geometry", JSONObject().put("type", "Point")
-                        .put("coordinates", JSONArray().put(row.lon).put(row.lat)))
+            if (featureCount > 0) writer.write(",")
+            writer.write(
+                "{\"type\":\"Feature\",\"properties\":{" +
+                    "\"name\":" + JSONObject.quote(row.name) +
+                    ",\"nameKey\":" + JSONObject.quote(nameKey(row.name)) +
+                    ",\"lat\":" + row.lat + ",\"lon\":" + row.lon +
+                    ",\"category\":" + JSONObject.quote(row.category) +
+                    ",\"minZoom\":" + minZoom + ",\"priority\":" + priority +
+                    ",\"textSize\":" + textSize +
+                    ",\"color\":" + JSONObject.quote(color) +
+                    ",\"anchor\":" + JSONObject.quote(anchor) +
+                    "},\"geometry\":{\"type\":\"Point\",\"coordinates\":[" +
+                    row.lon + "," + row.lat + "]}}"
             )
+            featureCount++
         }
-        return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
+        writer.write("]}")
+        return featureCount
     }
 
     /**
