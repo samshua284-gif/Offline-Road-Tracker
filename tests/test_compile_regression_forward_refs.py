@@ -5,9 +5,9 @@ MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').r
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class ForwardReferenceCompileRegression(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 115',GRADLE)
-        self.assertIn('versionName = "1.114.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.114.0")',MAIN)
+        self.assertIn('versionCode = 116',GRADLE)
+        self.assertIn('versionName = "1.115.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.115.0")',MAIN)
     def test_pin_and_goto_declared_before_users(self):
         self.assertLess(MAIN.index('fun clearSearchPin()'),MAIN.index('fun startGoTo('))
         self.assertLess(MAIN.index('fun showSearchMarker('),MAIN.index('fun startGoTo('))

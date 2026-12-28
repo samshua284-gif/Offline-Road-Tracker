@@ -11,9 +11,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class NamesAllLayersTest(unittest.TestCase):
     def test_version_and_seed(self):
-        self.assertIn("versionCode = 115", GRADLE)
-        self.assertIn('versionName = "1.114.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.114.0")', MAIN)
+        self.assertIn("versionCode = 116", GRADLE)
+        self.assertIn('versionName = "1.115.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.115.0")', MAIN)
         self.assertIn("PLACES_SEED_VERSION = 124", MAIN)
     def test_sources_cover_wadi_shaab_mountain_road_street(self):
         for code in ('"WAD"', '"GRGE"', '"VAL"', '"MT"', '"RDGE"', '"PASS"'):

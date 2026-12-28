@@ -106,6 +106,7 @@ import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineCap
 import org.maplibre.android.style.layers.PropertyFactory.lineJoin
 import org.maplibre.android.style.layers.PropertyFactory.textColor
+import org.maplibre.android.style.layers.PropertyFactory.textHaloBlur
 import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
 import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
 import org.maplibre.android.style.layers.PropertyFactory.textAllowOverlap
@@ -261,7 +262,9 @@ private fun isDaylightAtLocation(latitude: Double, longitude: Double, timeMillis
 private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNight: Boolean) {
     val labelColor = if (isNight) "#F5F7FA" else "#263238"
     val haloColor = if (isNight) "#18212B" else "#FFFFFF"
-    style.getLayers().filterIsInstance<SymbolLayer>().forEach { layer ->
+    style.getLayers().filterIsInstance<SymbolLayer>()
+        .filter { it.id != "user-names-live-labels" }
+        .forEach { layer ->
         layer.setProperties(
             textColor(labelColor),
             textHaloColor(haloColor),
@@ -2248,7 +2251,7 @@ val installed = stream.use {
                 org.maplibre.geojson.Point.fromLngLat(
                     place.longitude, place.latitude)).apply {
                 addStringProperty("name", place.name.trim())
-                addStringProperty("color", "#6A1B9A")
+                addStringProperty("color", "#4A148C")
             })
         }
         nameOverrides.filter {
@@ -2292,8 +2295,11 @@ val installed = stream.use {
             textFont(arrayOf("Noto Sans Regular")),
             textSize(14f),
             textColor(Expression.get("color")),
-            textHaloColor("#FFFFFF"),
-            textHaloWidth(2.5f),
+            // Hilal: written name without the white shadow/halo,
+            // in all four layers. Zero width and zero blur, set
+            // on every apply so a saved style cannot restore it.
+            textHaloWidth(0f),
+            textHaloBlur(0f),
             textAnchor("bottom"),
             textOffset(arrayOf(0f, -0.7f)),
             textMaxWidth(12f),
@@ -6930,7 +6936,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.114.0")
+                        Text("الإصدار 1.115.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
