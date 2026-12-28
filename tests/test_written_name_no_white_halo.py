@@ -1,13 +1,13 @@
-"""1.128.0: written name with light white shadow/halo, all four layers."""
+"""1.129.0: written name with light white shadow/halo, all four layers."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text(encoding='utf-8')
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class LightWhiteHaloTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 129',GRADLE)
-        self.assertIn('versionName = "1.128.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.128.0")',MAIN)
+        self.assertIn('versionCode = 130',GRADLE)
+        self.assertIn('versionName = "1.129.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.129.0")',MAIN)
     def test_written_name_light_white_halo(self):
         block=MAIN.split('val overlay =')[1].split('val suppressed')[0]
         self.assertIn('textHaloWidth(1.0f)',block)

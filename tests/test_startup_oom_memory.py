@@ -9,7 +9,7 @@ MANIFEST=(ROOT/"app/src/main/AndroidManifest.xml").read_text()
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class StartupOomMemory(unittest.TestCase):
  def test_version_and_large_heap(self):
-  self.assertIn('versionName = "1.128.0"',GRADLE);self.assertIn('versionCode = 129',GRADLE)
+  self.assertIn('versionName = "1.129.0"',GRADLE);self.assertIn('versionCode = 130',GRADLE)
   self.assertIn('android:largeHeap="true"',MANIFEST)
  def test_one_prewarm_heap_guarded(self):
   self.assertIn('val prewarmGate = Semaphore(1)',MAIN)

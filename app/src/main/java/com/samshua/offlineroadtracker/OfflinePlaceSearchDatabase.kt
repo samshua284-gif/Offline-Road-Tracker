@@ -15,6 +15,8 @@ import java.util.zip.ZipInputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
+private val whitespaceRegex = Regex("\\s+")
+
 internal data class UserMapName(val name: String, val latitude: Double, val longitude: Double)
 internal data class UserNameOverride(
     val key: String, val originalName: String, val customName: String,
@@ -56,7 +58,7 @@ internal fun correctRoadNameTypo(name: String): String =
         .replace(Regex("(?<!\\S)طيرق(?=\\s|-|–|—|$)"), "طريق")
 
 internal fun cleanBuiltInMapName(raw: String, category: String = ""): String {
-    var name = raw.replace(whitespace, " ").trim()
+    var name = raw.replace(whitespaceRegex, " ").trim()
     if (category.startsWith("road") || category.startsWith("highway") ||
         name.startsWith("طيرق ") || name.startsWith("الطيرق ")) {
         name = correctRoadNameTypo(name)
@@ -78,7 +80,7 @@ internal fun cleanBuiltInMapName(raw: String, category: String = ""): String {
                 val index = lower.indexOf(" $word ")
                 name = (name.substring(0, index) + " " +
                     name.substring(index + word.length + 2))
-                    .replace(whitespace, " ").trim()
+                    .replace(whitespaceRegex, " ").trim()
                 hadQanat = true
             }
         }
