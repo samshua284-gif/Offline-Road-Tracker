@@ -20,14 +20,13 @@ class RecordingFollowSaveTest(unittest.TestCase):
     def test_ui_dot_and_camera_follow_recording(self):
         self.assertIn('live.getFloat("current_lat", Float.NaN)', MAIN)
         self.assertIn("currentLocationPoint = LatLng(liveLat.toDouble(), liveLon.toDouble())", MAIN)
-        follow = MAIN[MAIN.index("// Recording follow:"):MAIN.index("val locationPermission")]
+        follow = MAIN[MAIN.index("// Heading-up follow"):MAIN.index("val locationPermission")]
         self.assertIn("addCurrentLocationDot(style, point)", follow)
-        self.assertIn("(!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null) || tripPaused", follow)
-        self.assertIn("zoom(maxOf(map.cameraPosition.zoom, 15.0))", follow)
-        # Safe area above the trip panel; camera moves at the edge.
-        self.assertIn("val safeBottom = map.height * 0.58f", follow)
-        self.assertIn("map.projection.toScreenLocation(point)", follow)
-        self.assertIn("map.projection.fromScreenLocation(", follow)
+        self.assertIn("keepScreenAwakeActive(", follow)
+        self.assertIn("maxOf(map.cameraPosition.zoom, 15.0)", follow)
+        # Heading-up: route ahead points up, dot centred, zoom kept.
+        self.assertIn(".target(point)", follow)
+        self.assertIn(".bearing(bearing)", follow)
 
     def test_stop_names_and_saves_route(self):
         self.assertIn('Text("حفظ الطريق المسجل")', MAIN)
@@ -52,9 +51,9 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 119", GRADLE)
-        self.assertIn('versionName = "1.118.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.118.0")', MAIN)
+        self.assertIn("versionCode = 120", GRADLE)
+        self.assertIn('versionName = "1.119.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.119.0")', MAIN)
 
 
 if __name__ == "__main__":

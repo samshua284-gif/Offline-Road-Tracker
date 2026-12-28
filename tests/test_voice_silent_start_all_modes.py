@@ -1,4 +1,4 @@
-"""1.118.0: voice at the beginning worked in walking/cycling and
+"""1.119.0: voice at the beginning worked in walking/cycling and
 was stopped in cars only (Hilal). Cause: voice armed immediately
 after the first written refresh, so the next location fix spoke
 the remaining distance at the start. Fix, all three modes alike:
@@ -17,8 +17,8 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class VoiceSilentStartAllModesTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 119", GRADLE)
-        self.assertIn('versionName = "1.118.0"', GRADLE)
+        self.assertIn("versionCode = 120", GRADLE)
+        self.assertIn('versionName = "1.119.0"', GRADLE)
 
     def test_only_movement_arms_voice(self):
         self.assertEqual(MAIN.count("goToVoiceArmed = true"), 1)

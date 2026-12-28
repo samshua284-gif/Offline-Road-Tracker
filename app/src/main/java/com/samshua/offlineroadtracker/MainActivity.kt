@@ -332,6 +332,53 @@ internal fun routeBearingDegrees(a: LatLng, b: LatLng): Double {
 }
 internal fun routeAngleDifference(from: Double, to: Double): Double =
     ((to - from + 540.0) % 360.0) - 180.0
+
+// Hilal: on return to a saved route the map itself must turn with
+// the route direction so the route ahead points up the screen
+// (heading-up), smoothly, and the screen must not turn off while
+// recording, returning or following a direction. Pure helpers so
+// the behaviour is measured in tests before his phone proves it.
+internal fun smoothHeadingBearing(current: Double, desired: Double): Double {
+    val diff = routeAngleDifference(current, desired)
+    if (kotlin.math.abs(diff) < 1.5) return (desired + 360.0) % 360.0
+    val step = (diff * 0.4).coerceIn(-30.0, 30.0)
+    return (current + step + 360.0) % 360.0
+}
+// Bearing from Hilal toward a point about 60 m ahead on the route
+// he is following, so bends ahead already lean the map their way.
+// Null when the route end is too close to name a direction.
+internal fun routeLookaheadBearing(
+    point: LatLng, route: List<LatLng>, nearestIndex: Int
+): Double? {
+    if (route.size < 2) return null
+    var index = nearestIndex.coerceIn(0, route.lastIndex)
+    var ahead = routeDistanceMeters(point, route[index])
+    while (index < route.lastIndex && ahead < 60.0) {
+        ahead += routeDistanceMeters(route[index], route[index + 1])
+        index++
+    }
+    if (routeDistanceMeters(point, route[index]) < 10.0) return null
+    return routeBearingDegrees(point, route[index])
+}
+// Recording has no route ahead; face the way Hilal is travelling,
+// measured from a recorded point at least 15 m behind him so GPS
+// jitter while standing cannot spin the map.
+internal fun travelBearing(points: List<LatLng>, point: LatLng): Double? {
+    for (index in points.lastIndex downTo 0) {
+        if (routeDistanceMeters(points[index], point) >= 15.0)
+            return routeBearingDegrees(points[index], point)
+    }
+    return null
+}
+// Screen stays awake only while an activity truly runs: recording
+// (not paused), return guidance, or direction (not paused).
+// Stopping or pausing releases it, sparing the battery.
+internal fun keepScreenAwakeActive(
+    recording: Boolean, recordingPaused: Boolean,
+    returnActive: Boolean,
+    directionActive: Boolean, directionPaused: Boolean
+): Boolean = (recording && !recordingPaused) || returnActive ||
+    (directionActive && !directionPaused)
 internal fun returnRouteWaypoints(points: List<LatLng>): List<LatLng> {
     val reversed = points.asReversed()
     if (reversed.size <= 2) return reversed
@@ -1010,6 +1057,7 @@ private fun RoadTrackerApp(
     var showSavedTrips by remember { mutableStateOf(false) }
     var routeNameDraft by remember { mutableStateOf("") }
     var recordingFollowZoomDone by remember { mutableStateOf(false) }
+    var headingUpBearing by remember { mutableStateOf<Double?>(null) }
     var tripPanelExpanded by remember { mutableStateOf(true) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
@@ -4096,54 +4144,79 @@ val installed = stream.use {
         }
     }
 
-    // Recording follow: keep the blue dot and the head of the line
-    // on screen above the trip panel. First fix centres and zooms
-    // to the place; afterwards the camera moves only when the dot
-    // nears a screen edge, preserving Hilal's zoom and bearing.
-    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, goToTargetPoint) {
+    // Screen awake only while recording, returning or following a
+    // direction actually runs (Hilal: the screen turned off during
+    // all three). Pausing or stopping releases it for the battery;
+    // no wake lock permission is needed for the window flag.
+    val keepScreenAwake = keepScreenAwakeActive(
+        tripRecording, tripPaused,
+        returnGuidanceTrip != null,
+        goToTargetPoint != null, goToPaused
+    )
+    DisposableEffect(keepScreenAwake) {
+        val window = (context as? android.app.Activity)?.window
+        if (keepScreenAwake) {
+            window?.addFlags(
+                android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            )
+        }
+        onDispose {
+            window?.clearFlags(
+                android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            )
+        }
+    }
+
+    // Heading-up follow (Hilal): while recording, returning to a
+    // saved route or following a direction, the map turns smoothly
+    // with the route/travel direction so the route ahead points up
+    // the screen, the blue dot centred above the trip panel and
+    // Hilal's zoom preserved. Pausing stops the follow and the
+    // turning; the compass button still returns the map to north.
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, goToTargetPoint, goToPaused, goToRoutePoints) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
         map.style?.let { style ->
             addRecordingRouteLine(style, displayedRoutePoints(), true)
             addCurrentLocationDot(style, point)
         }
-        if ((!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null) || tripPaused || map.width <= 0 || map.height <= 0) {
-            return@LaunchedEffect
-        }
-        if (!recordingFollowZoomDone) {
-            recordingFollowZoomDone = true
-            map.moveCamera(
-                org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
-                    org.maplibre.android.camera.CameraPosition.Builder(map.cameraPosition)
-                        .target(point)
-                        .zoom(maxOf(map.cameraPosition.zoom, 15.0))
-                        .build()
-                )
-            )
-            return@LaunchedEffect
-        }
-        val screen = map.projection.toScreenLocation(point)
-        val safeLeft = 56f
-        val safeRight = map.width - 56f
-        val safeTop = 120f
-        val safeBottom = map.height * 0.58f
-        if (screen.x in safeLeft..safeRight && screen.y in safeTop..safeBottom) {
-            return@LaunchedEffect
-        }
-        val desiredX = map.width / 2f
-        val desiredY = map.height * 0.38f
-        val newTarget = map.projection.fromScreenLocation(
-            android.graphics.PointF(
-                desiredX - (desiredX - screen.x),
-                desiredY - (desiredY - screen.y)
-            )
+        val active = keepScreenAwakeActive(
+            tripRecording, tripPaused,
+            returnGuidanceTrip != null,
+            goToTargetPoint != null, goToPaused
         )
-        map.moveCamera(
+        if (!active || map.width <= 0 || map.height <= 0) {
+            if (!active) headingUpBearing = null
+            return@LaunchedEffect
+        }
+        val desiredBearing = when {
+            returnGuidanceTrip != null -> routeLookaheadBearing(
+                point, returnFullRoutePoints, returnNearestIndex
+            )
+            goToTargetPoint != null -> routeLookaheadBearing(
+                point, goToRoutePoints, goToNearestIndex
+            ) ?: goToTargetPoint?.takeIf {
+                routeDistanceMeters(point, it) >= 10.0
+            }?.let { routeBearingDegrees(point, it) }
+            else -> travelBearing(routePoints, point)
+        }
+        val currentBearing = headingUpBearing ?: map.cameraPosition.bearing
+        val bearing = desiredBearing?.let {
+            smoothHeadingBearing(currentBearing, it)
+        } ?: currentBearing
+        headingUpBearing = bearing
+        val zoom = if (!recordingFollowZoomDone) {
+            recordingFollowZoomDone = true
+            maxOf(map.cameraPosition.zoom, 15.0)
+        } else map.cameraPosition.zoom
+        map.animateCamera(
             org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                 org.maplibre.android.camera.CameraPosition.Builder(map.cameraPosition)
-                    .target(newTarget)
+                    .target(point)
+                    .zoom(zoom)
+                    .bearing(bearing)
                     .build()
-            )
+            ), 700
         )
     }
 
@@ -7125,7 +7198,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.118.0")
+                        Text("الإصدار 1.119.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

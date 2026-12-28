@@ -5,8 +5,8 @@ MAIN=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").r
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class HonestRouteTypeTest(unittest.TestCase):
  def test_version(self):
-  self.assertIn('versionCode = 119',GRADLE);self.assertIn('versionName = "1.118.0"',GRADLE)
-  self.assertIn('Text("الإصدار 1.118.0")',MAIN)
+  self.assertIn('versionCode = 120',GRADLE);self.assertIn('versionName = "1.119.0"',GRADLE)
+  self.assertIn('Text("الإصدار 1.119.0")',MAIN)
  def test_connector_is_dirt_not_street(self):
   self.assertIn('connectorDirt',ROUTER)
   self.assertIn('startConnectorMeters - 30.0',ROUTER)
