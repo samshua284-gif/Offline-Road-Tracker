@@ -13,9 +13,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class TahayimSupplementDeepZoomSwitchTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 103", GRADLE)
-        self.assertIn('versionName = "1.102.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.102.0")', MAIN)
+        self.assertIn("versionCode = 104", GRADLE)
+        self.assertIn('versionName = "1.103.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.103.0")', MAIN)
 
     def test_tahayim_variants(self):
         for variant in ["الطحايم", "الطحائم", "Tahayem", "Al Tahayem", "Al Tahayam"]:

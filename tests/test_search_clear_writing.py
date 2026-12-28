@@ -33,8 +33,8 @@ class SearchClearWritingTest(unittest.TestCase):
                      "حذف اسمي", "إخفاء الأصلي فقط"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 103", GRADLE)
-        self.assertIn('versionName = "1.102.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.102.0")', MAIN)
+        self.assertIn("versionCode = 104", GRADLE)
+        self.assertIn('versionName = "1.103.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.103.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

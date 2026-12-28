@@ -1837,7 +1837,7 @@ private fun RoadTrackerApp(
                     layer.sourceLayer in setOf("waterways", "roads", "railways")
                 ) {
                     liveNamesOriginals[layer.id] =
-                        layer.filter to layer.textField?.value
+                        layer.filter to layer.textField?.expression
                 }
             }
         }
@@ -1897,7 +1897,7 @@ private fun RoadTrackerApp(
             .forEach { layer ->
                 val original = liveNamesOriginals[layer.id]?.first
                 if (suppressed.isEmpty()) {
-                    layer.setFilter(original)
+                    layer.setFilter(original ?: Expression.literal(true))
                 } else {
                     val matches = suppressed.map { o ->
                         val nameMatch = Expression.eq(
@@ -1968,14 +1968,15 @@ private fun RoadTrackerApp(
                 val originals = liveNamesOriginals[layer.id]
                 val hidden = applicable.filter { it.first.hidden }
                 layer.setFilter(
-                    if (hidden.isEmpty()) originals?.first
+                    if (hidden.isEmpty()) originals?.first ?: Expression.literal(true)
                     else {
                         val notHidden = Expression.all(
                             *hidden.map {
                                 Expression.not(lineMatch(it.first, it.second))
                             }.toTypedArray())
-                        if (originals?.first == null) notHidden
-                        else Expression.all(originals.first, notHidden)
+                        val originalFilter = originals?.first
+                        if (originalFilter == null) notHidden
+                        else Expression.all(originalFilter, notHidden)
                     })
                 val edited = applicable.filter {
                     !it.first.hidden && it.first.customName.isNotBlank()
@@ -6253,7 +6254,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.102.0")
+                        Text("الإصدار 1.103.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
