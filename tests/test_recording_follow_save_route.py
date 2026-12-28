@@ -22,7 +22,7 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("currentLocationPoint = LatLng(liveLat.toDouble(), liveLon.toDouble())", MAIN)
         follow = MAIN[MAIN.index("// Recording follow:"):MAIN.index("val locationPermission")]
         self.assertIn("addCurrentLocationDot(style, point)", follow)
-        self.assertIn("(!tripRecording && returnGuidanceTrip == null) || tripPaused", follow)
+        self.assertIn("(!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null) || tripPaused", follow)
         self.assertIn("zoom(maxOf(map.cameraPosition.zoom, 15.0))", follow)
         # Safe area above the trip panel; camera moves at the edge.
         self.assertIn("val safeBottom = map.height * 0.58f", follow)
@@ -52,9 +52,9 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 91", GRADLE)
-        self.assertIn('versionName = "1.90.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.90.0")', MAIN)
+        self.assertIn("versionCode = 92", GRADLE)
+        self.assertIn('versionName = "1.91.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.91.0")', MAIN)
 
 
 if __name__ == "__main__":
@@ -63,7 +63,7 @@ if __name__ == "__main__":
 
 class DeleteRouteTest(unittest.TestCase):
     def test_hide_delete_controls_visible(self):
-        self.assertIn('if (!tripRecording && returnGuidanceTrip == null && routePoints.size >= 2)', MAIN)
+        self.assertIn('if (!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null && routePoints.size >= 2)', MAIN)
         self.assertGreaterEqual(MAIN.count('"حذف المسار"'), 4)
         self.assertIn('"إخفاء المسار"', MAIN)
         self.assertIn('title = { Text("حذف المسار؟") }', MAIN)

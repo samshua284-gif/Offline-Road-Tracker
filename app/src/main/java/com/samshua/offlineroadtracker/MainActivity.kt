@@ -101,6 +101,7 @@ import org.maplibre.android.style.layers.PropertyFactory.circleOpacity
 import org.maplibre.android.style.layers.PropertyFactory.circleBlur
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
 import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineCap
 import org.maplibre.android.style.layers.PropertyFactory.lineJoin
@@ -759,6 +760,26 @@ private fun RoadTrackerApp(
     var returnLocationPoint by remember { mutableStateOf<LatLng?>(null) }
     var returnLastSpokenKey by remember { mutableStateOf("") }
     var returnLastSpokenAt by remember { mutableLongStateOf(0L) }
+    // Hilal's next step: direction to a chosen point/place. A
+    // straight direction line from the blue dot to the target with
+    // live distance/bearing and Arabic voice, entirely offline.
+    // It is a general direction, never a road route.
+    var goToTargetName by remember { mutableStateOf("") }
+    var goToTargetPoint by remember { mutableStateOf<LatLng?>(null) }
+    var goToStatus by remember { mutableStateOf("") }
+    var goToDistanceMeters by remember { mutableFloatStateOf(0f) }
+    var goToBearingDegrees by remember { mutableFloatStateOf(0f) }
+    var goToLocationPoint by remember { mutableStateOf<LatLng?>(null) }
+    var goToPreviousPoint by remember { mutableStateOf<LatLng?>(null) }
+    var goToLastSpokenKey by remember { mutableStateOf("") }
+    var goToLastSpokenAt by remember { mutableLongStateOf(0L) }
+    var goToRoutePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+    var goToRouteTurns by remember { mutableStateOf<List<RoadRouteTurn>>(emptyList()) }
+    var goToRouteKind by remember { mutableStateOf("") }
+    var goToComputing by remember { mutableStateOf(false) }
+    var goToNoRoute by remember { mutableStateOf(false) }
+    var goToNearestIndex by remember { mutableIntStateOf(0) }
+    var goToComputedAt by remember { mutableLongStateOf(0L) }
     var tripPendingDelete by remember { mutableStateOf<TripSummary?>(null) }
     var showDeleteRouteDialog by remember { mutableStateOf(false) }
     var showSavedTrips by remember { mutableStateOf(false) }
@@ -1214,6 +1235,67 @@ private fun RoadTrackerApp(
         showSavedTrips = false
         selectedTrip = item
     }
+    // Straight direction line from the blue dot to the chosen
+    // target, above every layer and below the blue dot, with an
+    // orange target ring. Dashed orange so it never reads as a
+    // recorded route or a road.
+    fun addGoToDirectionLine(style: Style) {
+        val to = goToTargetPoint
+        // Hilal's correction: no straight line. Only the computed
+        // street (or labelled dirt shortcut) route is drawn; with
+        // no mapped route nothing is invented across the desert.
+        val lineFeature = if (to != null && goToRoutePoints.size >= 2) {
+            org.maplibre.geojson.Feature.fromGeometry(
+                org.maplibre.geojson.LineString.fromLngLats(
+                    goToRoutePoints.map {
+                        org.maplibre.geojson.Point.fromLngLat(it.longitude, it.latitude)
+                    }
+                ))
+        } else {
+            org.maplibre.geojson.Feature.fromGeometry(
+                org.maplibre.geojson.LineString.fromLngLats(emptyList()))
+        }
+        val targetFeature: org.maplibre.geojson.GeoJson = if (to != null) {
+            org.maplibre.geojson.Feature.fromGeometry(
+                org.maplibre.geojson.Point.fromLngLat(to.longitude, to.latitude))
+        } else {
+            org.maplibre.geojson.FeatureCollection.fromFeatures(emptyList())
+        }
+        val existingLine = style.getSourceAs<GeoJsonSource>("go-to-direction")
+        if (existingLine != null) existingLine.setGeoJson(lineFeature)
+        else style.addSource(GeoJsonSource("go-to-direction", lineFeature))
+        val existingTarget = style.getSourceAs<GeoJsonSource>("go-to-target")
+        if (existingTarget != null) existingTarget.setGeoJson(targetFeature)
+        else style.addSource(GeoJsonSource("go-to-target", targetFeature))
+        fun addBelowDot(layer: org.maplibre.android.style.layers.Layer) {
+            if (style.getLayer(layer.id) != null) return
+            if (style.getLayer("current-location-glow") != null) {
+                style.addLayerBelow(layer, "current-location-glow")
+            } else style.addLayer(layer)
+        }
+        addBelowDot(
+            LineLayer("go-to-direction-casing", "go-to-direction").withProperties(
+                lineColor("#FFFFFF"), lineWidth(8f), lineOpacity(0.9f),
+                lineCap("round"), lineJoin("round")
+            )
+        )
+        addBelowDot(
+            LineLayer("go-to-direction-line", "go-to-direction").withProperties(
+                lineColor("#FF6D00"), lineWidth(5f), lineOpacity(1f),
+                lineCap("round"), lineJoin("round"),
+                lineDasharray(arrayOf(2.0f, 0.6f))
+            )
+        )
+        addBelowDot(
+            CircleLayer("go-to-target-ring", "go-to-target").withProperties(
+                circleRadius(9f),
+                circleColor("#FF6D00"),
+                circleStrokeWidth(3f),
+                circleStrokeColor("#FFFFFF")
+            )
+        )
+    }
+
     fun speakReturnGuidance(key: String, message: String) {
         val now = System.currentTimeMillis()
         if (key == returnLastSpokenKey && now - returnLastSpokenAt < 30_000L) return
@@ -1323,6 +1405,234 @@ private fun RoadTrackerApp(
         }
         locationMessage = returnStatus
     }
+    fun goToDistanceText(meters: Double): String = when {
+        meters >= 1000.0 -> String.format(Locale.US, "%.1f كيلومتر", meters / 1000.0)
+        meters >= 100.0 -> String.format(Locale.US, "%.0f متر", meters)
+        else -> String.format(Locale.US, "%.0f متر", meters)
+    }
+    fun speakGoTo(key: String, message: String, minGapMs: Long = 30_000L) {
+        val now = System.currentTimeMillis()
+        if (key == goToLastSpokenKey && now - goToLastSpokenAt < minGapMs) return
+        goToLastSpokenKey = key; goToLastSpokenAt = now
+        navigationVoice(message)
+    }
+    fun stopGoTo(speak: Boolean = true) {
+        if (goToTargetPoint == null) return
+        val name = goToTargetName
+        goToTargetPoint = null; goToTargetName = ""; goToStatus = ""
+        goToDistanceMeters = 0f; goToLocationPoint = null
+        goToPreviousPoint = null; goToRoutePoints = emptyList()
+        goToRouteTurns = emptyList(); goToRouteKind = ""
+        goToComputing = false; goToNoRoute = false; goToNearestIndex = 0
+        locationMessage = "أُوقف الاتجاه إلى " + name
+        if (speak) navigationVoice("تم إيقاف الاتجاه")
+        mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
+    }
+    fun startGoTo(name: String, point: LatLng) {
+        // Independent of trip recording: starting route guidance
+        // never starts recording, and recording may run beside it
+        // if Hilal chooses, with separate buttons and states.
+        val fine = ContextCompat.checkSelfPermission(context,
+            Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context,
+            Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            locationMessage = "اضغط موقعي وامنح إذن الموقع قبل الاتجاه إلى مكان"
+            return
+        }
+        stopReturnGuidance(speak = false)
+        voiceEnabled = true
+        appPreferences.edit().putBoolean("voice_enabled", true).apply()
+        goToTargetName = name.ifBlank { "النقطة المحددة" }
+        goToTargetPoint = point
+        goToPreviousPoint = null; goToLastSpokenKey = ""; goToLastSpokenAt = 0L
+        goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
+        goToRouteKind = ""; goToNoRoute = false; goToNearestIndex = 0
+        recordingFollowZoomDone = false; tripPanelExpanded = true
+        selectedMapCoordinate = null; offlineSearchResults = emptyList()
+        showSavedPlaces = false; showSettings = false
+        goToStatus = if (voiceAvailable)
+            "الاتجاه إلى " + goToTargetName + " يعمل دون إنترنت، بانتظار إشارة الموقع"
+        else "الاتجاه إلى " + goToTargetName +
+            " يعمل دون إنترنت، والصوت العربي غير جاهز على الجهاز"
+        locationMessage = goToStatus
+        mapView.getMapAsync { map ->
+            showSearchMarker(map, point, goToTargetName)
+            map.style?.let { style -> addGoToDirectionLine(style) }
+        }
+        currentLocationPoint?.let { goToLocationPoint = it }
+        if (currentLocationPoint == null) {
+            navigationVoice("بدأ الاتجاه إلى " + goToTargetName +
+                ". بانتظار إشارة الموقع لحساب الطريق على الشوارع")
+        }
+    }
+    fun computeGoToRoute(from: LatLng) {
+        val target = goToTargetPoint ?: return
+        if (goToComputing) return
+        goToComputing = true
+        goToComputedAt = System.currentTimeMillis()
+        goToStatus = "جارٍ حساب الطريق إلى " + goToTargetName +
+            " على الشوارع دون إنترنت…"
+        locationMessage = goToStatus
+        val targetName = goToTargetName
+        Thread {
+            val route = OfflineRoadRouter.route(
+                context.filesDir,
+                RoutePoint(from.latitude, from.longitude),
+                RoutePoint(target.latitude, target.longitude)
+            )
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                goToComputing = false
+                if (goToTargetPoint != target) return@post
+                if (route == null) {
+                    // Honest fallback: no street and no mapped dirt
+                    // shortcut in the downloaded road data. No line
+                    // is invented across the desert.
+                    goToNoRoute = true
+                    goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
+                    goToRouteKind = ""
+                    goToStatus = "لا يوجد طريق شارع ولا طريق ترابي/مختصر مرسوم إلى " +
+                        targetName + " في بيانات الطرق المنزّلة"
+                    locationMessage = goToStatus
+                    speakGoTo("no-route", goToStatus +
+                        ". لن أرسم خطًا مخترعًا عبر الصحراء", 0L)
+                    mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
+                } else {
+                    goToNoRoute = false
+                    goToRoutePoints = route.points.map {
+                        LatLng(it.latitude, it.longitude)
+                    }
+                    goToRouteTurns = route.turns
+                    goToNearestIndex = 0
+                    goToRouteKind = if (route.dirtShortcut)
+                        "نوع الطريق: ترابي/مختصر" else "نوع الطريق: شارع"
+                    goToDistanceMeters = route.distanceMeters.toFloat()
+                    goToStatus = "إلى " + targetName + ": " +
+                        goToDistanceText(route.distanceMeters) + " • " + goToRouteKind
+                    locationMessage = goToStatus
+                    speakGoTo("route-start",
+                        "بدأ الطريق إلى " + targetName + ". " + goToRouteKind +
+                            ". المسافة " + goToDistanceText(route.distanceMeters) +
+                            if (route.startRoadName.isNotBlank())
+                                ". ابدأ على " + route.startRoadName else "", 0L)
+                    mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
+                    goToLocationPoint?.let { updateGoTo(it) }
+                }
+            }
+        }.start()
+    }
+    fun updateGoTo(point: LatLng) {
+        val target = goToTargetPoint ?: return
+        currentLocationPoint = point
+        val straightDistance = routeDistanceMeters(point, target)
+        val bearing = routeBearingDegrees(point, target)
+        goToBearingDegrees = bearing.toFloat()
+        if (straightDistance <= 30.0) {
+            val name = goToTargetName
+            navigationVoice("وصلت إلى " + name)
+            stopGoTo(speak = false)
+            locationMessage = "وصلت إلى " + name
+            return
+        }
+        if (goToRoutePoints.size < 2) {
+            if (!goToComputing && !goToNoRoute) computeGoToRoute(point)
+            if (goToNoRoute) {
+                goToDistanceMeters = straightDistance.toFloat()
+                goToStatus = "لا يوجد طريق شارع ولا طريق ترابي/مختصر مرسوم إلى " +
+                    goToTargetName + " في بيانات الطرق المنزّلة • الاتجاه العام " +
+                    arabicCardinalDirection(bearing) + " • " +
+                    goToDistanceText(straightDistance)
+                locationMessage = goToStatus
+            }
+            return
+        }
+        // Remaining distance and turns follow the street route
+        // itself, like return guidance follows the saved route.
+        val route = goToRoutePoints
+        val searchStart = (goToNearestIndex - 25).coerceAtLeast(0)
+        val searchEnd = (goToNearestIndex + 250).coerceAtMost(route.lastIndex)
+        var nearestIndex = searchStart
+        var nearestDistance = Double.MAX_VALUE
+        for (index in searchStart..searchEnd) {
+            val d = routeDistanceMeters(point, route[index])
+            if (d < nearestDistance) { nearestDistance = d; nearestIndex = index }
+        }
+        if (goToNearestIndex == 0 && nearestDistance > 100.0) {
+            for (index in route.indices) {
+                val d = routeDistanceMeters(point, route[index])
+                if (d < nearestDistance) { nearestDistance = d; nearestIndex = index }
+            }
+        }
+        goToNearestIndex = nearestIndex
+        var remaining = nearestDistance
+        for (index in nearestIndex until route.lastIndex) {
+            remaining += routeDistanceMeters(route[index], route[index + 1])
+        }
+        goToDistanceMeters = remaining.toFloat()
+        if (remaining <= 30.0) {
+            val name = goToTargetName
+            navigationVoice("وصلت إلى " + name)
+            stopGoTo(speak = false)
+            locationMessage = "وصلت إلى " + name
+            return
+        }
+        val remainingText = "بقي " + goToDistanceText(remaining)
+        if (nearestDistance > 150.0 &&
+            System.currentTimeMillis() - goToComputedAt > 60_000L) {
+            // Far off the route: recompute from here, street first
+            // then labelled dirt shortcut, never a straight line.
+            goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
+            computeGoToRoute(point)
+            return
+        }
+        if (nearestDistance > 60.0) {
+            val back = arabicCardinalDirection(
+                routeBearingDegrees(point, route[nearestIndex]))
+            goToStatus = String.format(Locale.US,
+                "أنت بعيد عن الطريق %.0f متر، اتجه %s نحو الخط. %s • %s",
+                nearestDistance, back, remainingText, goToRouteKind)
+            speakGoTo("off-route", String.format(Locale.US,
+                "أنت بعيد عن الطريق %.0f متر. اتجه %s نحو خط الطريق",
+                nearestDistance, back), 45_000L)
+        } else {
+            val nextTurn = goToRouteTurns.firstOrNull {
+                it.pointIndex > nearestIndex &&
+                    routeDistanceMeters(point, route[it.pointIndex]) <= 120.0
+            }
+            if (nextTurn != null && kotlin.math.abs(nextTurn.angleDegrees) >= 30.0) {
+                val side = if (nextTurn.angleDegrees > 0) "يمينًا" else "يسارًا"
+                val sharp = if (kotlin.math.abs(nextTurn.angleDegrees) >= 110.0)
+                    "انعطف بشدة " else "انعطف "
+                val turnDistance = routeDistanceMeters(point, route[nextTurn.pointIndex])
+                goToStatus = String.format(Locale.US,
+                    "بعد %.0f متر %s%s%s. %s • %s", turnDistance, sharp, side,
+                    if (nextTurn.roadName.isNotBlank())
+                        " إلى " + nextTurn.roadName else "",
+                    remainingText, goToRouteKind)
+                speakGoTo("turn-" + nextTurn.pointIndex, String.format(Locale.US,
+                    "بعد %.0f متر %s%s%s", turnDistance, sharp, side,
+                    if (nextTurn.roadName.isNotBlank())
+                        " إلى " + nextTurn.roadName else ""))
+            } else {
+                goToStatus = "إلى " + goToTargetName + ": " + remainingText +
+                    " • " + goToRouteKind
+                when {
+                    remaining <= 60.0 -> speakGoTo("near-50",
+                        "اقتربت من " + goToTargetName + ". " + remainingText)
+                    remaining <= 120.0 -> speakGoTo("near-100",
+                        remainingText + " إلى " + goToTargetName)
+                    remaining <= 250.0 -> speakGoTo("near-200",
+                        remainingText + " إلى " + goToTargetName)
+                    remaining <= 600.0 -> speakGoTo("near-500",
+                        remainingText + " إلى " + goToTargetName)
+                    else -> speakGoTo("remaining-" + (remaining / 1000.0).toInt(),
+                        remainingText + " إلى " + goToTargetName)
+                }
+            }
+        }
+        locationMessage = goToStatus
+        mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
+    }
     fun deleteDisplayedRoute() {
         stopReturnGuidance(speak = false)
         val saved = tripPendingDelete ?: displayedSavedTrip
@@ -1420,6 +1730,10 @@ private fun RoadTrackerApp(
                 lineCap("round"), lineJoin("round")
             )
         )
+        // Every style load / layer switch that redraws the route
+        // also redraws the direction line, so it survives switching
+        // all four layers and stays above them.
+        addGoToDirectionLine(style)
     }
 
     fun displayedRoutePoints(): List<LatLng> {
@@ -2606,6 +2920,32 @@ private fun RoadTrackerApp(
         val point = returnLocationPoint ?: return@LaunchedEffect
         if (returnGuidanceTrip != null) updateReturnGuidance(point)
     }
+    DisposableEffect(goToTargetPoint) {
+        if (goToTargetPoint == null) { onDispose { } } else {
+            val manager = context.getSystemService(LocationManager::class.java)
+            val listener = android.location.LocationListener { location ->
+                if (location.latitude.isFinite() && location.longitude.isFinite())
+                    goToLocationPoint = LatLng(location.latitude, location.longitude)
+            }
+            val providers = mutableListOf(LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER)
+            if (android.os.Build.VERSION.SDK_INT >= 31)
+                providers.add(LocationManager.FUSED_PROVIDER)
+            providers.filter { provider ->
+                runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+            }.ifEmpty { providers }.forEach { provider ->
+                runCatching { manager.requestLocationUpdates(provider, 1000L, 2f,
+                    listener, android.os.Looper.getMainLooper()) }
+                runCatching { manager.getLastKnownLocation(provider)?.let {
+                    goToLocationPoint = LatLng(it.latitude, it.longitude) } }
+            }
+            onDispose { runCatching { manager.removeUpdates(listener) } }
+        }
+    }
+    LaunchedEffect(goToLocationPoint, goToTargetPoint) {
+        val point = goToLocationPoint ?: return@LaunchedEffect
+        if (goToTargetPoint != null) updateGoTo(point)
+    }
 
     LaunchedEffect(Unit) {
         val live = context.getSharedPreferences("trip_live", android.content.Context.MODE_PRIVATE)
@@ -2684,14 +3024,14 @@ private fun RoadTrackerApp(
     // on screen above the trip panel. First fix centres and zooms
     // to the place; afterwards the camera moves only when the dot
     // nears a screen edge, preserving Hilal's zoom and bearing.
-    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip) {
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, goToTargetPoint) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
         map.style?.let { style ->
             addRecordingRouteLine(style, displayedRoutePoints(), true)
             addCurrentLocationDot(style, point)
         }
-        if ((!tripRecording && returnGuidanceTrip == null) || tripPaused || map.width <= 0 || map.height <= 0) {
+        if ((!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null) || tripPaused || map.width <= 0 || map.height <= 0) {
             return@LaunchedEffect
         }
         if (!recordingFollowZoomDone) {
@@ -3464,6 +3804,21 @@ private fun RoadTrackerApp(
                                             if (details.isNotBlank()) {
                                                 Text(details, style = MaterialTheme.typography.bodySmall)
                                             }
+                                            Button(
+                                                onClick = {
+                                                    startGoTo(place.displayName,
+                                                        LatLng(place.latitude, place.longitude))
+                                                },
+                                                contentPadding = PaddingValues(
+                                                    horizontal = 12.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(Icons.Default.Navigation,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("الاتجاه إلى هنا",
+                                                    style = MaterialTheme.typography.labelMedium)
+                                            }
                                         }
                                     }
                                 }
@@ -3516,6 +3871,29 @@ private fun RoadTrackerApp(
                                         },
                                         contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp)
                                     ) { Text("نسخ الإحداثيات", style = MaterialTheme.typography.labelSmall) }
+                                }
+                                Button(
+                                    onClick = {
+                                        val targetName = savedPlaces.minByOrNull { place ->
+                                            val dLat = place.latitude - coordinate.latitude
+                                            val dLon = (place.longitude - coordinate.longitude) * 0.92
+                                            dLat * dLat + dLon * dLon
+                                        }?.takeIf { place ->
+                                            val dLat = place.latitude - coordinate.latitude
+                                            val dLon = (place.longitude - coordinate.longitude) * 0.92
+                                            kotlin.math.sqrt(dLat * dLat + dLon * dLon) <= 0.03
+                                        }?.name ?: nearestBuiltInPlace?.displayName
+                                            ?: "النقطة المحددة"
+                                        startGoTo(targetName, coordinate)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp)
+                                ) {
+                                    Icon(Icons.Default.Navigation, contentDescription = null,
+                                        modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("الاتجاه إلى هنا",
+                                        style = MaterialTheme.typography.labelMedium)
                                 }
                                 val nearestUserPlace = savedPlaces.minByOrNull { place ->
                                     val dLat = place.latitude - coordinate.latitude
@@ -3754,6 +4132,26 @@ private fun RoadTrackerApp(
                                     Text("إيقاف الرجوع", maxLines = 1)
                                 }
                             }
+                            if (goToTargetPoint != null) {
+                                Text(goToStatus.ifBlank {
+                                    "الاتجاه إلى " + goToTargetName +
+                                        " يعمل مع الإرشاد الصوتي دون إنترنت" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFE65100))
+                                Text("إرشاد الطريق مستقل عن تسجيل الرحلة • الشارع أولًا، وإن لم يوجد فطريق ترابي/مختصر مرسوم وموسوم بوضوح",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF616161))
+                                Button(modifier = Modifier.fillMaxWidth().height(52.dp),
+                                    shape = RoundedCornerShape(26.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFFF6D00),
+                                        contentColor = Color.White),
+                                    onClick = { stopGoTo() }) {
+                                    Icon(Icons.Default.Close, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("إيقاف الاتجاه", maxLines = 1)
+                                }
+                            }
                             // Hilal: pause sits beside stop and appears
                             // only after recording starts; before that
                             // the start button alone fills the row.
@@ -3785,6 +4183,8 @@ private fun RoadTrackerApp(
                                         ) == PackageManager.PERMISSION_GRANTED
                                         if (fine || coarse) {
                                             stopReturnGuidance(speak = false)
+                                            // Recording is separate: starting
+                                            // it does not stop route guidance.
                                             displayedSavedTrip = null
                                             routeVisible = true
                                             appPreferences.edit()
@@ -3849,7 +4249,7 @@ private fun RoadTrackerApp(
                                 }
                             }
                             }
-                            if (!tripRecording && returnGuidanceTrip == null && routePoints.size >= 2) {
+                            if (!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null && routePoints.size >= 2) {
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -4147,6 +4547,12 @@ private fun RoadTrackerApp(
                                                         o.latitude, o.longitude))
                                                 }) { Text("عرض على الخريطة") }
                                                 TextButton(onClick = {
+                                                    startGoTo(
+                                                        if (o.hidden) builtInOriginalDisplay(o)
+                                                        else o.customName,
+                                                        LatLng(o.latitude, o.longitude))
+                                                }) { Text("الاتجاه إلى هنا") }
+                                                TextButton(onClick = {
                                                     overrideBeingEdited = o
                                                     placeNameDraft =
                                                         if (o.hidden) builtInOriginalDisplay(o)
@@ -4180,6 +4586,10 @@ private fun RoadTrackerApp(
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             TextButton(onClick = { openSavedPlace(place) }) { Text("عرض على الخريطة") }
+                                            TextButton(onClick = {
+                                                startGoTo(place.name,
+                                                    LatLng(place.latitude, place.longitude))
+                                            }) { Text("الاتجاه إلى هنا") }
                                             TextButton(onClick = {
                                                 placeBeingEdited = place
                                                 placeNameDraft = place.name
@@ -5320,7 +5730,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.90.0")
+                        Text("الإصدار 1.91.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

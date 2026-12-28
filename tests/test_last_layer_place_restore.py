@@ -1,4 +1,4 @@
-"""1.90.0: reopening restores the last layer and last place at once."""
+"""1.91.0: reopening restores the last layer and last place at once."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -17,9 +17,11 @@ class LastLayerPlaceRestoreTest(unittest.TestCase):
                      '"last_map_tilt_bits"'):
             self.assertIn(text, MAIN)
     def test_first_frame_restored_camera_and_saved_layer(self):
-        body = MAIN.split("getMapAsync { map ->",1)[1].split("// Ordered: the red search pin",1)[0]
-        self.assertLess(body.index("map.cameraPosition = restoredLastCamera()"),
-                        body.index("map.setStyle("))
+        # Anchor at the restored camera itself: go-to also calls
+        # getMapAsync earlier in the file now.
+        body = MAIN.split("map.cameraPosition = restoredLastCamera()",1)[1] \
+            .split("// Ordered: the red search pin",1)[0]
+        self.assertIn("map.setStyle(", body)
         for text in ("readLastLayerStyle(restoredPackageId)",
                      "restoredStyleJson ?: emptyStyle",
                      "lastAppliedStyleJson = restoredStyleJson"):
@@ -41,8 +43,8 @@ class LastLayerPlaceRestoreTest(unittest.TestCase):
                      "حذف اسمي", "إخفاء الأصلي فقط"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 91", GRADLE)
-        self.assertIn('versionName = "1.90.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.90.0")', MAIN)
+        self.assertIn("versionCode = 92", GRADLE)
+        self.assertIn('versionName = "1.91.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.91.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

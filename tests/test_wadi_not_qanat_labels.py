@@ -1,4 +1,4 @@
-"""1.90.0: قنات removed map-wide; wadis labelled وادي + proper name."""
+"""1.91.0: قنات removed map-wide; wadis labelled وادي + proper name."""
 import csv
 import io
 import pathlib
@@ -67,9 +67,9 @@ class WadiNotQanatLabelsTest(unittest.TestCase):
         self.assertIn('nameSource == "user-override"', DB)
 
     def test_version(self):
-        self.assertIn("versionCode = 91", GRADLE)
-        self.assertIn('versionName = "1.90.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.90.0")', MAIN)
+        self.assertIn("versionCode = 92", GRADLE)
+        self.assertIn('versionName = "1.91.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.91.0")', MAIN)
 
 
 if __name__ == "__main__":
