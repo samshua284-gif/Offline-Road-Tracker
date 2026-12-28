@@ -6,9 +6,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class GoToRoadRouteVoiceTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.110.0"', GRADLE)
-        self.assertIn("versionCode = 111", GRADLE)
-        self.assertIn('Text("الإصدار 1.110.0")', MAIN)
+        self.assertIn('versionName = "1.111.0"', GRADLE)
+        self.assertIn("versionCode = 112", GRADLE)
+        self.assertIn('Text("الإصدار 1.111.0")', MAIN)
     def test_entry_points(self):
         self.assertGreaterEqual(MAIN.count("الاتجاه إلى هنا"), 4)
         self.assertIn("startGoTo(place.displayName", MAIN)
@@ -28,13 +28,13 @@ class GoToRoadRouteVoiceTest(unittest.TestCase):
         self.assertIn("shortestPath", ROUTER)
         self.assertIn("PriorityQueue", ROUTER)
     def test_street_first_then_labelled_dirt(self):
-        self.assertIn("allowDirt = false", ROUTER)
-        self.assertIn("allowDirt = true", ROUTER)
-        self.assertIn('"track", "path", "footway"', ROUTER)
+        self.assertIn("preferredOnly = true", ROUTER)
+        self.assertIn("preferredOnly = false", ROUTER)
+        self.assertIn('"track", "path", "bridleway"', ROUTER)
         self.assertIn("نوع الطريق: ترابي/مختصر", MAIN)
         self.assertIn("نوع الطريق: شارع", MAIN)
     def test_honest_no_route(self):
-        self.assertIn("لا يوجد طريق شارع ولا طريق ترابي/مختصر مرسوم إلى ", MAIN)
+        self.assertIn("لا يوجد طريق مناسب لـ", MAIN)
         self.assertIn("لن أرسم خطًا مخترعًا عبر الصحراء", MAIN)
     def test_voice_stopped_only_at_drawing_start(self):
         # Hilal clarification: no voice at beginning of route
@@ -44,14 +44,14 @@ class GoToRoadRouteVoiceTest(unittest.TestCase):
         self.assertIn("initialDraw: Boolean = false", MAIN)
         self.assertIn('speakGoTo("turn-"', MAIN)
         self.assertIn('speakGoTo("off-route"', MAIN)
-        self.assertIn("جارٍ حساب الطريق إلى ", MAIN)
+        self.assertIn("جارٍ حساب طريق ", MAIN)
         self.assertIn("انعطف ", MAIN)
         self.assertIn("أنت بعيد عن الطريق", MAIN)
         self.assertIn("وصلت إلى ", MAIN)
         self.assertIn("إيقاف الاتجاه", MAIN)
         self.assertIn("fun pauseGoTo()", MAIN)
         self.assertIn("fun resumeGoTo()", MAIN)
-        self.assertIn("إرشاد الطريق موقوف مؤقتًا إلى ", MAIN)
+        self.assertIn("موقوف مؤقتًا إلى ", MAIN)
         self.assertIn("if (goToPaused) return", MAIN)
     def test_saved_directions_section(self):
         self.assertIn("اتجاهات محفوظة (", MAIN)

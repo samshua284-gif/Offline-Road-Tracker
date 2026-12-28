@@ -67,9 +67,9 @@ class WadiNotQanatLabelsTest(unittest.TestCase):
         self.assertIn('nameSource == "user-override"', DB)
 
     def test_version(self):
-        self.assertIn("versionCode = 111", GRADLE)
-        self.assertIn('versionName = "1.110.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.110.0")', MAIN)
+        self.assertIn("versionCode = 112", GRADLE)
+        self.assertIn('versionName = "1.111.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.111.0")', MAIN)
 
 
 if __name__ == "__main__":

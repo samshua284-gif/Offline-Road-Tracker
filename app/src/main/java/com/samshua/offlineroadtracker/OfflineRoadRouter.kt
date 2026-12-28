@@ -38,11 +38,37 @@ internal data class RoadRouteTurn(
     val roadName: String
 )
 
+internal enum class RouteTravelMode(
+    val key: String,
+    val arabicLabel: String,
+    val speedAssumptionArabic: String
+) {
+    WALKING(
+        "walking", "المشي",
+        "افتراض السرعة: 5 كم/ساعة على المعبّد و3.5 على الترابي و2.5 على الدرج"
+    ),
+    DRIVING(
+        "driving", "السيارات",
+        "افتراض السرعة حسب صنف الطريق: 15 كم/ساعة على الترابي حتى 100 على الطريق السريع"
+    ),
+    CYCLING(
+        "cycling", "الدراجات",
+        "افتراض السرعة: 15 كم/ساعة على المعبّد و16 على مسار الدراجات و8 على الترابي"
+    );
+
+    companion object {
+        fun fromKey(key: String?): RouteTravelMode =
+            entries.firstOrNull { it.key == key } ?: WALKING
+    }
+}
+
 internal data class RoadRoute(
     val points: List<RoutePoint>,
     val distanceMeters: Double,
     val turns: List<RoadRouteTurn>,
     val startRoadName: String,
+    val travelMode: RouteTravelMode = RouteTravelMode.WALKING,
+    val estimatedSeconds: Double = 0.0,
     // Hilal's preference: street first; only when no street route
     // exists may a mapped dirt/track/path shortcut be used, and
     // it is labelled plainly as نوع الطريق ترابي/مختصر.
@@ -86,16 +112,20 @@ internal object OfflineRoadRouter {
     fun route(
         filesDir: File,
         from: RoutePoint,
-        to: RoutePoint
+        to: RoutePoint,
+        travelMode: RouteTravelMode = RouteTravelMode.WALKING
     ): RoadRoute? {
         val file = findRoadsPmtiles(filesDir) ?: return null
-        return runCatching { routeFromPmtiles(file, from, to) }.getOrNull()
+        return runCatching {
+            routeFromPmtiles(file, from, to, travelMode)
+        }.getOrNull()
     }
 
     internal fun routeFromPmtiles(
         file: File,
         from: RoutePoint,
-        to: RoutePoint
+        to: RoutePoint,
+        travelMode: RouteTravelMode = RouteTravelMode.WALKING
     ): RoadRoute? {
         val pmtiles = PmtilesReader(file)
         val straight = distanceMeters(from, to)
@@ -118,7 +148,7 @@ internal object OfflineRoadRouter {
             attempts.add(pmtiles.maxZoom to 0.9)
         }
         for ((attemptZoom, padFactor) in attempts.distinct()) {
-            val route = routeInCorridor(pmtiles, from, to, attemptZoom, padFactor)
+            val route = routeInCorridor(pmtiles, from, to, attemptZoom, padFactor, travelMode)
             if (route != null) return route
         }
         return null
@@ -129,7 +159,8 @@ internal object OfflineRoadRouter {
         from: RoutePoint,
         to: RoutePoint,
         startZoom: Int,
-        padFactor: Double
+        padFactor: Double,
+        travelMode: RouteTravelMode
     ): RoadRoute? {
         val straight = distanceMeters(from, to)
         var zoom = startZoom
@@ -161,9 +192,15 @@ internal object OfflineRoadRouter {
         }
         if (tilesRead == 0 || graph.nodeCount == 0) return null
         graph.buildEdges()
-        val street = graph.shortestPath(from, to, allowDirt = false)
-        val withDirt = graph.shortestPath(from, to, allowDirt = true)
-        return chooseHonestRoute(street, withDirt)
+        // Each category first gets its preferred lawful network:
+        // streets for cars, paved/cycleways for bicycles, and
+        // streets plus pedestrian ways for walking. Only then may
+        // the wider mode-allowed network use a mapped dirt track.
+        val preferred = graph.shortestPath(
+            from, to, travelMode, preferredOnly = true)
+        val withDirt = graph.shortestPath(
+            from, to, travelMode, preferredOnly = false)
+        return chooseHonestRoute(preferred, withDirt)
     }
 
     // A long straight snap connector to a street is not a
@@ -184,8 +221,8 @@ internal object OfflineRoadRouter {
         if (street.goalConnectorMeters > 150.0 &&
             withDirt.goalConnectorMeters + 75.0 <
             street.goalConnectorMeters) return withDirt
-        if (street.dirtShortcut && withDirt.distanceMeters <
-            street.distanceMeters) return withDirt
+        if (withDirt.dirtMeters + 30.0 < street.dirtMeters &&
+            withDirt.distanceMeters < street.distanceMeters) return withDirt
         return street
     }
 
@@ -335,7 +372,7 @@ internal object OfflineRoadRouter {
         // are dirt shortcuts, never presented as streets.
         val surface = props["surface"].orEmpty().lowercase()
         val dirt = highway in setOf(
-            "track", "path", "footway", "cycleway", "bridleway", "steps"
+            "track", "path", "bridleway"
         ) || surface in setOf(
             "unpaved", "dirt", "gravel", "sand", "ground", "earth",
             "compacted", "fine_gravel", "pebblestone", "mud",
@@ -348,6 +385,13 @@ internal object OfflineRoadRouter {
         val crossingBlocked = props["bridge"]?.let { it.isNotBlank() && it != "no" } == true ||
             props["tunnel"]?.let { it.isNotBlank() && it != "no" } == true ||
             props["layer"]?.let { it.isNotBlank() && it != "0" } == true
+        val onewayDirection = when (
+            props["oneway"]?.lowercase()
+        ) {
+            "yes", "true", "1" -> 1
+            "-1", "reverse" -> -1
+            else -> 0
+        }
         val roadName = correctRoadNameTypo(
             props["name_ar"]?.takeIf { it.isNotBlank() }
                 ?: props["name"]?.takeIf { it.isNotBlank() }
@@ -358,7 +402,8 @@ internal object OfflineRoadRouter {
         var index = 0
         var current = mutableListOf<RoutePoint>()
         fun flush() {
-            if (current.size >= 2) graph.addPath(current, roadName, dirt, crossingBlocked)
+            if (current.size >= 2) graph.addPath(
+                current, roadName, dirt, crossingBlocked, highway, onewayDirection)
             current = mutableListOf()
         }
         while (index < geometry.size) {
@@ -407,12 +452,16 @@ internal object OfflineRoadRouter {
     internal class RoadGraph {
         private data class Edge(
             val to: Int, val meters: Double,
-            val roadName: String, val dirt: Boolean
+            val roadName: String, val dirt: Boolean,
+            val highway: String, val onewayDirection: Int,
+            val forward: Boolean
         )
 
         private data class Segment(
             val a: Int, val b: Int, val roadName: String,
-            val dirt: Boolean, val crossingBlocked: Boolean
+            val dirt: Boolean, val crossingBlocked: Boolean,
+            val highway: String = "road",
+            val onewayDirection: Int = 0
         )
 
         private val nodes = mutableListOf<RoutePoint>()
@@ -447,14 +496,16 @@ internal object OfflineRoadRouter {
 
         fun addPath(
             points: List<RoutePoint>, roadName: String,
-            dirt: Boolean = false, crossingBlocked: Boolean = false
+            dirt: Boolean = false, crossingBlocked: Boolean = false,
+            highway: String = "road", onewayDirection: Int = 0
         ) {
             var previousId = -1
             for (point in points) {
                 val id = nodeFor(point)
                 if (previousId >= 0 && id != previousId) {
                     segments.add(
-                        Segment(previousId, id, roadName, dirt, crossingBlocked)
+                        Segment(previousId, id, roadName, dirt, crossingBlocked,
+                            highway, onewayDirection)
                     )
                 }
                 previousId = id
@@ -524,10 +575,12 @@ internal object OfflineRoadRouter {
                     val meters = distanceMeters(nodes[from], nodes[to])
                     if (meters <= 0.5) continue
                     adjacency[from].add(
-                        Edge(to, meters, segment.roadName, segment.dirt)
+                        Edge(to, meters, segment.roadName, segment.dirt,
+                            segment.highway, segment.onewayDirection, true)
                     )
                     adjacency[to].add(
-                        Edge(from, meters, segment.roadName, segment.dirt)
+                        Edge(from, meters, segment.roadName, segment.dirt,
+                            segment.highway, segment.onewayDirection, false)
                     )
                 }
             }
@@ -559,17 +612,115 @@ internal object OfflineRoadRouter {
             val projection: RoutePoint
         )
 
-        // Snap to the nearest road segments, not only vertices:
-        // a point beside a long rural road, or a road-name point
-        // between vertices, must still join the graph. Many
-        // candidates are kept because the single nearest segment
-        // is often an isolated stub that connects to nothing.
+        private val motorableHighways = setOf(
+            "motorway", "motorway_link", "trunk", "trunk_link",
+            "primary", "primary_link", "secondary", "secondary_link",
+            "tertiary", "tertiary_link", "unclassified", "residential",
+            "living_street", "service", "road", "track",
+            "passing_place", "turning_circle", "turning_loop",
+            "mini_roundabout", "rest_area", "services"
+        )
+        private val pedestrianHighways = setOf(
+            "footway", "path", "pedestrian", "cycleway", "bridleway",
+            "steps", "corridor", "crossing"
+        )
+
+        private fun segmentAllowed(
+            segment: Segment, mode: RouteTravelMode
+        ): Boolean = when (mode) {
+            RouteTravelMode.DRIVING -> segment.highway in motorableHighways
+            RouteTravelMode.WALKING ->
+                (segment.highway in motorableHighways &&
+                    segment.highway !in setOf("motorway", "motorway_link")) ||
+                    segment.highway in pedestrianHighways
+            RouteTravelMode.CYCLING ->
+                (segment.highway in motorableHighways &&
+                    segment.highway !in setOf("motorway", "motorway_link")) ||
+                    segment.highway in setOf("cycleway", "path", "bridleway")
+        }
+
+        private fun segmentPreferred(
+            segment: Segment, mode: RouteTravelMode
+        ): Boolean {
+            if (!segmentAllowed(segment, mode)) return false
+            return when (mode) {
+                RouteTravelMode.DRIVING -> !segment.dirt
+                RouteTravelMode.WALKING -> !segment.dirt ||
+                    segment.highway in pedestrianHighways
+                RouteTravelMode.CYCLING -> !segment.dirt ||
+                    segment.highway == "cycleway"
+            }
+        }
+
+        private fun speedKmh(
+            highway: String, dirt: Boolean, mode: RouteTravelMode
+        ): Double = when (mode) {
+            RouteTravelMode.WALKING -> when {
+                highway == "steps" -> 2.5
+                dirt || highway in setOf("track", "path", "bridleway") -> 3.5
+                else -> 5.0
+            }
+            RouteTravelMode.CYCLING -> when {
+                highway == "cycleway" -> 16.0
+                dirt || highway in setOf("track", "path") -> 8.0
+                highway == "bridleway" -> 6.0
+                highway == "trunk" -> 10.0
+                highway in setOf("primary", "residential", "service",
+                    "living_street") -> 12.0
+                else -> 15.0
+            }
+            RouteTravelMode.DRIVING -> when {
+                dirt || highway == "track" -> 15.0
+                highway == "motorway" -> 100.0
+                highway == "trunk" -> 90.0
+                highway == "primary" -> 80.0
+                highway == "secondary" -> 70.0
+                highway == "motorway_link" -> 60.0
+                highway == "tertiary" -> 60.0
+                highway == "trunk_link" -> 50.0
+                highway == "unclassified" -> 50.0
+                highway in setOf("primary_link", "secondary_link",
+                    "tertiary_link", "road") -> 40.0
+                highway == "residential" -> 30.0
+                else -> 20.0
+            }
+        }
+
+        private fun travelSeconds(
+            meters: Double, highway: String, dirt: Boolean,
+            mode: RouteTravelMode
+        ): Double = meters * 3.6 / speedKmh(highway, dirt, mode)
+
+        private fun connectorSeconds(
+            meters: Double, mode: RouteTravelMode
+        ): Double {
+            val kmh = when (mode) {
+                RouteTravelMode.WALKING -> 3.5
+                RouteTravelMode.CYCLING -> 8.0
+                RouteTravelMode.DRIVING -> 15.0
+            }
+            return meters * 3.6 / kmh
+        }
+
+        private fun directionAllowed(
+            onewayDirection: Int, forward: Boolean, mode: RouteTravelMode
+        ): Boolean = mode == RouteTravelMode.WALKING ||
+            onewayDirection == 0 ||
+            (onewayDirection > 0 && forward) ||
+            (onewayDirection < 0 && !forward)
+
+        // Snap to the nearest mode-allowed road segments, not only
+        // vertices. Many candidates are kept because the single
+        // nearest segment is often an isolated stub.
         private fun snapCandidates(
-            point: RoutePoint, allowDirt: Boolean
+            point: RoutePoint, mode: RouteTravelMode, preferredOnly: Boolean
         ): List<SnapCandidate> {
             val found = mutableListOf<SnapCandidate>()
             segments.forEachIndexed { index, segment ->
-                if (segment.dirt && !allowDirt) return@forEachIndexed
+                if (!segmentAllowed(segment, mode)) return@forEachIndexed
+                if (preferredOnly && !segmentPreferred(segment, mode)) {
+                    return@forEachIndexed
+                }
                 val a = nodes[segment.a]
                 val b = nodes[segment.b]
                 if (point.latitude < min(a.latitude, b.latitude) - 0.11 ||
@@ -597,35 +748,45 @@ internal object OfflineRoadRouter {
         }
 
         fun shortestPath(
-            from: RoutePoint, to: RoutePoint, allowDirt: Boolean = true
+            from: RoutePoint, to: RoutePoint,
+            mode: RouteTravelMode = RouteTravelMode.WALKING,
+            preferredOnly: Boolean = false
         ): RoadRoute? {
             if (edges.isEmpty()) buildEdges()
-            val startCandidates = snapCandidates(from, allowDirt)
-            val goalCandidates = snapCandidates(to, allowDirt)
+            val startCandidates = snapCandidates(from, mode, preferredOnly)
+            val goalCandidates = snapCandidates(to, mode, preferredOnly)
             if (startCandidates.isEmpty() || goalCandidates.isEmpty()) return null
 
-            // Both points on one segment: drive along it directly.
+            // Both points on one segment: travel along it directly,
+            // respecting one-way for cars and bicycles.
             for (start in startCandidates) {
                 val goal = goalCandidates.firstOrNull {
                     it.segmentIndex == start.segmentIndex
                 } ?: continue
                 val segment = segments[start.segmentIndex]
+                val forward = goal.fraction >= start.fraction
+                if (!directionAllowed(segment.onewayDirection, forward, mode)) {
+                    continue
+                }
                 val along = abs(start.fraction - goal.fraction) *
                     distanceMeters(nodes[segment.a], nodes[segment.b])
                 val points = listOf(from, start.projection, goal.projection, to)
+                val seconds = connectorSeconds(start.connectorMeters, mode) +
+                    travelSeconds(along, segment.highway, segment.dirt, mode) +
+                    connectorSeconds(goal.connectorMeters, mode)
                 return roadRoute(
                     points,
                     listOf(segment.roadName, segment.roadName),
                     if (segment.dirt) along else 0.0,
-                    start.connectorMeters, goal.connectorMeters
+                    start.connectorMeters, goal.connectorMeters,
+                    mode, seconds
                 )
             }
 
-            // Multi-source Dijkstra: every candidate segment end
-            // is a possible entry, priced by connector plus the
-            // along-segment distance, so an isolated nearest stub
-            // cannot block a connected road a little farther away.
-            val dist = DoubleArray(nodes.size) { Double.POSITIVE_INFINITY }
+            // Multi-source Dijkstra by estimated travel time, while
+            // carrying the true distance of the chosen route.
+            val timeDist = DoubleArray(nodes.size) { Double.POSITIVE_INFINITY }
+            val distanceDist = DoubleArray(nodes.size) { Double.POSITIVE_INFINITY }
             val prevNode = IntArray(nodes.size) { -1 }
             val prevName = arrayOfNulls<String>(nodes.size)
             val prevDirt = BooleanArray(nodes.size)
@@ -633,55 +794,81 @@ internal object OfflineRoadRouter {
             val startDirtMeters = DoubleArray(nodes.size)
             val startConnector = DoubleArray(nodes.size)
             val open = PriorityQueue<Pair<Double, Int>>(compareBy { it.first })
-            fun seed(nodeId: Int, cost: Double, candidate: SnapCandidate) {
-                if (cost < dist[nodeId]) {
-                    dist[nodeId] = cost
+            fun seed(
+                nodeId: Int, seconds: Double, meters: Double,
+                candidate: SnapCandidate
+            ) {
+                if (seconds < timeDist[nodeId]) {
+                    timeDist[nodeId] = seconds
+                    distanceDist[nodeId] = meters
                     prevNode[nodeId] = -1
                     val segment = segments[candidate.segmentIndex]
                     prevName[nodeId] = segment.roadName
                     prevDirt[nodeId] = segment.dirt
                     startProjection[nodeId] = candidate.projection
                     startConnector[nodeId] = candidate.connectorMeters
-                    startDirtMeters[nodeId] =
-                        if (segment.dirt) cost - candidate.connectorMeters else 0.0
-                    open.add(cost to nodeId)
+                    startDirtMeters[nodeId] = if (segment.dirt) {
+                        meters - candidate.connectorMeters
+                    } else 0.0
+                    open.add(seconds to nodeId)
                 }
             }
             for (candidate in startCandidates) {
                 val segment = segments[candidate.segmentIndex]
                 val segmentMeters = distanceMeters(nodes[segment.a], nodes[segment.b])
-                seed(
-                    segment.a,
-                    candidate.connectorMeters + segmentMeters * candidate.fraction,
-                    candidate
-                )
-                seed(
-                    segment.b,
-                    candidate.connectorMeters +
-                        segmentMeters * (1.0 - candidate.fraction),
-                    candidate
-                )
+                val connectorTime = connectorSeconds(candidate.connectorMeters, mode)
+                // Leaving the projection toward b is forward travel;
+                // toward a is reverse travel.
+                if (directionAllowed(segment.onewayDirection, true, mode)) {
+                    val along = segmentMeters * (1.0 - candidate.fraction)
+                    seed(
+                        segment.b,
+                        connectorTime + travelSeconds(
+                            along, segment.highway, segment.dirt, mode),
+                        candidate.connectorMeters + along,
+                        candidate
+                    )
+                }
+                if (directionAllowed(segment.onewayDirection, false, mode)) {
+                    val along = segmentMeters * candidate.fraction
+                    seed(
+                        segment.a,
+                        connectorTime + travelSeconds(
+                            along, segment.highway, segment.dirt, mode),
+                        candidate.connectorMeters + along,
+                        candidate
+                    )
+                }
             }
             data class GoalEntry(
-                val cost: Double, val projection: RoutePoint,
-                val roadName: String, val dirtMeters: Double,
-                val connectorMeters: Double
+                val seconds: Double, val meters: Double,
+                val projection: RoutePoint, val roadName: String,
+                val dirtMeters: Double, val connectorMeters: Double
             )
             val goalEntries = HashMap<Int, GoalEntry>()
             for (candidate in goalCandidates) {
                 val segment = segments[candidate.segmentIndex]
                 val segmentMeters = distanceMeters(nodes[segment.a], nodes[segment.b])
-                val entries = listOf(
-                    segment.a to candidate.fraction,
-                    segment.b to (1.0 - candidate.fraction)
-                )
-                for ((nodeId, alongFraction) in entries) {
-                    val cost = candidate.connectorMeters + segmentMeters * alongFraction
+                val connectorTime = connectorSeconds(candidate.connectorMeters, mode)
+                // Arriving from a travels forward to the projection;
+                // arriving from b travels in reverse.
+                val entries = mutableListOf<Triple<Int, Double, Boolean>>()
+                if (directionAllowed(segment.onewayDirection, true, mode)) {
+                    entries.add(Triple(segment.a, candidate.fraction, true))
+                }
+                if (directionAllowed(segment.onewayDirection, false, mode)) {
+                    entries.add(Triple(segment.b, 1.0 - candidate.fraction, false))
+                }
+                for ((nodeId, alongFraction, _) in entries) {
+                    val along = segmentMeters * alongFraction
+                    val seconds = connectorTime + travelSeconds(
+                        along, segment.highway, segment.dirt, mode)
                     val existing = goalEntries[nodeId]
-                    if (existing == null || cost < existing.cost) {
+                    if (existing == null || seconds < existing.seconds) {
                         goalEntries[nodeId] = GoalEntry(
-                            cost, candidate.projection, segment.roadName,
-                            if (segment.dirt) segmentMeters * alongFraction else 0.0,
+                            seconds, candidate.connectorMeters + along,
+                            candidate.projection, segment.roadName,
+                            if (segment.dirt) along else 0.0,
                             candidate.connectorMeters
                         )
                     }
@@ -689,33 +876,44 @@ internal object OfflineRoadRouter {
             }
             val closed = BooleanArray(nodes.size)
             var bestGoal = -1
-            var bestTotal = Double.POSITIVE_INFINITY
+            var bestSeconds = Double.POSITIVE_INFINITY
             while (open.isNotEmpty()) {
-                val (cost, current) = open.poll() ?: break
-                if (cost >= bestTotal) break
+                val (seconds, current) = open.poll() ?: break
+                if (seconds >= bestSeconds) break
                 if (closed[current]) continue
                 closed[current] = true
                 goalEntries[current]?.let { goal ->
-                    val total = dist[current] + goal.cost
-                    if (total < bestTotal) {
-                        bestTotal = total
+                    val total = timeDist[current] + goal.seconds
+                    if (total < bestSeconds) {
+                        bestSeconds = total
                         bestGoal = current
                     }
                 }
                 for (edge in edges[current]) {
-                    if (edge.dirt && !allowDirt) continue
-                    val candidate = dist[current] + edge.meters
-                    if (candidate < dist[edge.to]) {
-                        dist[edge.to] = candidate
+                    if (!segmentAllowed(
+                            Segment(current, edge.to, edge.roadName, edge.dirt,
+                                false, edge.highway, edge.onewayDirection), mode)
+                    ) continue
+                    if (preferredOnly && !segmentPreferred(
+                            Segment(current, edge.to, edge.roadName, edge.dirt,
+                                false, edge.highway, edge.onewayDirection), mode)
+                    ) continue
+                    if (!directionAllowed(
+                            edge.onewayDirection, edge.forward, mode)) continue
+                    val candidateSeconds = timeDist[current] + travelSeconds(
+                        edge.meters, edge.highway, edge.dirt, mode)
+                    if (candidateSeconds < timeDist[edge.to]) {
+                        timeDist[edge.to] = candidateSeconds
+                        distanceDist[edge.to] = distanceDist[current] + edge.meters
                         prevNode[edge.to] = current
                         prevName[edge.to] = edge.roadName
                         prevDirt[edge.to] = edge.dirt
                         startProjection[edge.to] = null
-                        open.add(candidate to edge.to)
+                        open.add(candidateSeconds to edge.to)
                     }
                 }
             }
-            if (bestGoal < 0 || !bestTotal.isFinite()) return null
+            if (bestGoal < 0 || !bestSeconds.isFinite()) return null
             val ids = mutableListOf<Int>()
             var cursor = bestGoal
             while (cursor != -1) {
@@ -741,7 +939,8 @@ internal object OfflineRoadRouter {
                 }
             }
             return roadRoute(points, names, dirtMeters,
-                startConnector[startId], goal.connectorMeters)
+                startConnector[startId], goal.connectorMeters,
+                mode, bestSeconds)
         }
 
         private fun roadRoute(
@@ -749,7 +948,9 @@ internal object OfflineRoadRouter {
             names: List<String>,
             dirtMeters: Double,
             startConnectorMeters: Double = 0.0,
-            goalConnectorMeters: Double = 0.0
+            goalConnectorMeters: Double = 0.0,
+            mode: RouteTravelMode = RouteTravelMode.WALKING,
+            estimatedSeconds: Double = 0.0
         ): RoadRoute {
             val points = mutableListOf<RoutePoint>()
             rawPoints.forEach { point ->
@@ -774,9 +975,6 @@ internal object OfflineRoadRouter {
                     turns.add(RoadRouteTurn(i, angle, nameHere))
                 }
             }
-            // Straight connectors from a point to the nearest
-            // mapped way cross open ground. Beyond GPS tolerance
-            // they are dirt/off-road metres, never street metres.
             val connectorDirt = max(0.0, startConnectorMeters - 30.0) +
                 max(0.0, goalConnectorMeters - 30.0)
             val honestDirt = dirtMeters + connectorDirt
@@ -785,6 +983,8 @@ internal object OfflineRoadRouter {
                 distanceMeters = total,
                 turns = turns,
                 startRoadName = names.firstOrNull { it.isNotBlank() }.orEmpty(),
+                travelMode = mode,
+                estimatedSeconds = estimatedSeconds,
                 dirtShortcut = honestDirt > 30.0,
                 dirtMeters = honestDirt,
                 startConnectorMeters = startConnectorMeters,

@@ -373,7 +373,8 @@ private fun <T> removeExactlyOne(items: List<T>, target: T): List<T> {
 private data class SavedDirection(
     val id: Long, val name: String,
     val latitude: Double, val longitude: Double,
-    val routeKind: String = "", val distanceMeters: Float = 0f
+    val routeKind: String = "", val distanceMeters: Float = 0f,
+    val travelMode: String = "walking", val estimatedSeconds: Long = 0L
 )
 
 private data class TripSummary(
@@ -810,6 +811,12 @@ private fun RoadTrackerApp(
     var goToRoutePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var goToRouteTurns by remember { mutableStateOf<List<RoadRouteTurn>>(emptyList()) }
     var goToRouteKind by remember { mutableStateOf("") }
+    var goToTravelMode by remember {
+        mutableStateOf(RouteTravelMode.fromKey(travelMode))
+    }
+    var goToEstimatedSeconds by remember { mutableLongStateOf(0L) }
+    var goToRouteDistanceMeters by remember { mutableFloatStateOf(0f) }
+    var goToComputeGeneration by remember { mutableIntStateOf(0) }
     var goToComputing by remember { mutableStateOf(false) }
     var goToPaused by remember { mutableStateOf(false) }
     var goToVoiceArmed by remember { mutableStateOf(false) }
@@ -831,7 +838,9 @@ private fun RoadTrackerApp(
                     // source road typo طيرق جبرين becomes طريق جبرين.
                     correctRoadNameTypo(item.optString("name")),
                     lat, lon, item.optString("routeKind"),
-                    item.optDouble("distanceMeters", 0.0).toFloat())
+                    item.optDouble("distanceMeters", 0.0).toFloat(),
+                    RouteTravelMode.fromKey(item.optString("travelMode")).key,
+                    item.optLong("estimatedSeconds", 0L))
             }
         }.getOrDefault(emptyList()))
     }
@@ -846,6 +855,8 @@ private fun RoadTrackerApp(
                 put("latitude", item.latitude); put("longitude", item.longitude)
                 put("routeKind", item.routeKind)
                 put("distanceMeters", item.distanceMeters.toDouble())
+                put("travelMode", item.travelMode)
+                put("estimatedSeconds", item.estimatedSeconds)
             })
         }
         savedDirectionsPreferences.edit().putString("items", array.toString()).apply()
@@ -862,15 +873,17 @@ private fun RoadTrackerApp(
         val item = SavedDirection(
             System.currentTimeMillis(), correctRoadNameTypo(goToTargetName),
             target.latitude, target.longitude,
-            goToRouteKind, goToDistanceMeters)
+            goToRouteKind, goToDistanceMeters,
+            goToTravelMode.key, goToEstimatedSeconds)
         persistSavedDirections(
             savedDirections.filterNot {
                 it.name == item.name &&
                     kotlin.math.abs(it.latitude - item.latitude) < 0.0001 &&
-                    kotlin.math.abs(it.longitude - item.longitude) < 0.0001
+                    kotlin.math.abs(it.longitude - item.longitude) < 0.0001 &&
+                    it.travelMode == item.travelMode
             } + item)
-        locationMessage = "حُفظ الاتجاه إلى " + item.name +
-            " في «اتجاهات محفوظة» بالإعدادات"
+        locationMessage = "حُفظ اتجاه " + goToTravelMode.arabicLabel +
+            " إلى " + item.name + " في «اتجاهات محفوظة» بالإعدادات"
     }
     var goToNoRoute by remember { mutableStateOf(false) }
     var goToNearestIndex by remember { mutableIntStateOf(0) }
@@ -1584,6 +1597,27 @@ private fun RoadTrackerApp(
         meters >= 100.0 -> String.format(Locale.US, "%.0f متر", meters)
         else -> String.format(Locale.US, "%.0f متر", meters)
     }
+    fun goToDurationText(seconds: Long): String = when {
+        seconds < 60L -> "أقل من دقيقة"
+        seconds < 3600L -> String.format(
+            Locale.US, "%d دقيقة", (seconds + 30L) / 60L)
+        else -> String.format(
+            Locale.US, "%d ساعة و%d دقيقة",
+            seconds / 3600L, (seconds % 3600L + 30L) / 60L)
+    }
+    fun goToRemainingSeconds(remainingMeters: Double): Long {
+        val totalMeters = goToRouteDistanceMeters.toDouble()
+        if (goToEstimatedSeconds <= 0L || totalMeters <= 0.0) return 0L
+        return (goToEstimatedSeconds * remainingMeters / totalMeters)
+            .toLong().coerceAtLeast(0L)
+    }
+    fun goToModeTimeText(remainingMeters: Double): String {
+        val seconds = goToRemainingSeconds(remainingMeters)
+        return "نمط السفر: " + goToTravelMode.arabicLabel +
+            if (seconds > 0L) {
+                " • الوقت التقديري " + goToDurationText(seconds)
+            } else ""
+    }
     fun speakGoTo(key: String, message: String, force: Boolean = false) {
         if (!force && !goToVoiceArmed) return
         val now = System.currentTimeMillis()
@@ -1600,14 +1634,16 @@ private fun RoadTrackerApp(
         goToDistanceMeters = 0f; goToLocationPoint = null
         goToPreviousPoint = null; goToRoutePoints = emptyList()
         goToRouteTurns = emptyList(); goToRouteKind = ""
+        goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
+        goToComputeGeneration++
         goToComputing = false; goToNoRoute = false; goToNearestIndex = 0
         goToPaused = false; goToVoiceArmed = false
         goToLastSpokenKey = ""; goToLastSpokenAt = 0L
-        locationMessage = "أُوقف الاتجاه إلى " + name
+        locationMessage = "أُوقف اتجاه " + goToTravelMode.arabicLabel + " إلى " + name
         mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
         if (speak && wasArmed) navigationVoice(locationMessage)
     }
-    fun startGoTo(name: String, point: LatLng) {
+    fun startGoTo(name: String, point: LatLng, modeKey: String = travelMode) {
         // Independent of trip recording: starting route guidance
         // never starts recording, and recording may run beside it
         // if Hilal chooses, with separate buttons and states.
@@ -1620,17 +1656,23 @@ private fun RoadTrackerApp(
             return
         }
         stopReturnGuidance(speak = false)
+        goToTravelMode = RouteTravelMode.fromKey(modeKey)
+        travelMode = goToTravelMode.key
+        appPreferences.edit().putString("travel_mode", travelMode).apply()
+        goToComputeGeneration++
         goToTargetName = name.ifBlank { "النقطة المحددة" }
         goToTargetPoint = point
         goToPreviousPoint = null
         goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
         goToRouteKind = ""; goToNoRoute = false; goToNearestIndex = 0
+        goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
         goToPaused = false; goToVoiceArmed = false
         goToLastSpokenKey = ""; goToLastSpokenAt = 0L
         recordingFollowZoomDone = false; tripPanelExpanded = true
         selectedMapCoordinate = null; offlineSearchResults = emptyList()
         showSavedPlaces = false; showSettings = false
-        goToStatus = "الاتجاه إلى " + goToTargetName +
+        goToStatus = "اتجاه " + goToTravelMode.arabicLabel + " إلى " +
+            goToTargetName +
             " يعمل دون إنترنت، دون صوت عند بدء رسم الطريق، ثم بالإرشاد الصوتي أثناء السير، بانتظار إشارة الموقع"
         locationMessage = goToStatus
         // mapView is declared later in this composable; the
@@ -1645,8 +1687,10 @@ private fun RoadTrackerApp(
     fun pauseGoTo() {
         if (goToTargetPoint == null || goToPaused) return
         goToPaused = true
-        goToStatus = "إرشاد الطريق موقوف مؤقتًا إلى " + goToTargetName +
+        goToStatus = "إرشاد " + goToTravelMode.arabicLabel +
+            " موقوف مؤقتًا إلى " + goToTargetName +
             " • بقي " + goToDistanceText(goToDistanceMeters.toDouble()) +
+            " • " + goToModeTimeText(goToDistanceMeters.toDouble()) +
             if (goToRouteKind.isNotBlank()) " • " + goToRouteKind else ""
         locationMessage = goToStatus
         speakGoTo("pause", goToStatus, force = true)
@@ -1670,7 +1714,7 @@ private fun RoadTrackerApp(
             val name = goToTargetName
             val speakArrival = goToVoiceArmed && !initialDraw
             stopGoTo()
-            locationMessage = "وصلت إلى " + name
+            locationMessage = "وصلت " + goToTravelMode.arabicLabel + " إلى " + name
             if (speakArrival) navigationVoice(locationMessage)
             return
         }
@@ -1678,7 +1722,8 @@ private fun RoadTrackerApp(
             if (!goToComputing && !goToNoRoute) computeGoToRoute(point)
             if (goToNoRoute) {
                 goToDistanceMeters = straightDistance.toFloat()
-                goToStatus = "لا يوجد طريق شارع ولا طريق ترابي/مختصر مرسوم إلى " +
+                goToStatus = "لا يوجد طريق مناسب لـ" +
+                    goToTravelMode.arabicLabel + " مرسوم إلى " +
                     goToTargetName + " في بيانات الطرق المنزّلة • الاتجاه العام " +
                     arabicCardinalDirection(bearing) + " • " +
                     goToDistanceText(straightDistance)
@@ -1714,16 +1759,18 @@ private fun RoadTrackerApp(
             val name = goToTargetName
             val speakArrival = goToVoiceArmed && !initialDraw
             stopGoTo()
-            locationMessage = "وصلت إلى " + name
+            locationMessage = "وصلت " + goToTravelMode.arabicLabel + " إلى " + name
             if (speakArrival) navigationVoice(locationMessage)
             return
         }
-        val remainingText = "بقي " + goToDistanceText(remaining)
+        val remainingText = "بقي " + goToDistanceText(remaining) +
+            " • " + goToModeTimeText(remaining)
         if (nearestDistance > 150.0 &&
             System.currentTimeMillis() - goToComputedAt > 60_000L) {
             // Far off the route: recompute from here, street first
             // then labelled dirt shortcut, never a straight line.
             goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
+            goToVoiceArmed = false
             computeGoToRoute(point)
             return
         }
@@ -1768,7 +1815,8 @@ private fun RoadTrackerApp(
                 } else if (remaining >= 1000.0) {
                     speakGoTo(
                         "remaining-" + (remaining / 1000.0).toInt(),
-                        remainingText + " إلى " + goToTargetName)
+                        remainingText + " إلى " + goToTargetName +
+                            " بنمط " + goToTravelMode.arabicLabel)
                 }
             }
         }
@@ -1777,7 +1825,7 @@ private fun RoadTrackerApp(
     fun resumeGoTo() {
         if (goToTargetPoint == null || !goToPaused) return
         goToPaused = false
-        goToStatus = "استؤنف إرشاد الطريق إلى " + goToTargetName
+        goToStatus = "استؤنف إرشاد " + goToTravelMode.arabicLabel + " إلى " + goToTargetName
         locationMessage = goToStatus
         speakGoTo("resume", goToStatus, force = true)
         // Same route continues; the immediate refresh stays written
@@ -1799,19 +1847,23 @@ private fun RoadTrackerApp(
         if (goToComputing) return@compute
         goToComputing = true
         goToComputedAt = System.currentTimeMillis()
-        goToStatus = "جارٍ حساب الطريق إلى " + goToTargetName +
-            " على الشوارع دون إنترنت…"
+        val generation = ++goToComputeGeneration
+        val mode = goToTravelMode
+        goToStatus = "جارٍ حساب طريق " + mode.arabicLabel + " إلى " +
+            goToTargetName + " دون إنترنت…"
         locationMessage = goToStatus
         val targetName = goToTargetName
         Thread {
             val route = OfflineRoadRouter.route(
                 context.filesDir,
                 RoutePoint(from.latitude, from.longitude),
-                RoutePoint(target.latitude, target.longitude)
+                RoutePoint(target.latitude, target.longitude),
+                mode
             )
             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (generation != goToComputeGeneration) return@post
                 goToComputing = false
-                if (goToTargetPoint != target) return@post
+                if (goToTargetPoint != target || goToTravelMode != mode) return@post
                 if (route == null) {
                     // Honest fallback: no street and no mapped dirt
                     // shortcut in the downloaded road data. No line
@@ -1819,8 +1871,10 @@ private fun RoadTrackerApp(
                     goToNoRoute = true
                     goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
                     goToRouteKind = ""
-                    goToStatus = "لا يوجد طريق شارع ولا طريق ترابي/مختصر مرسوم إلى " +
-                        targetName + " في بيانات الطرق المنزّلة. لن أرسم خطًا مخترعًا عبر الصحراء"
+                    goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
+                    goToStatus = "لا يوجد طريق مناسب لـ" + mode.arabicLabel +
+                        " مرسوم إلى " + targetName +
+                        " في بيانات الطرق المنزّلة. لن أرسم خطًا مخترعًا عبر الصحراء"
                     locationMessage = goToStatus
                     mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
                     // Written only at drawing; later travel updates
@@ -1840,8 +1894,12 @@ private fun RoadTrackerApp(
                         else -> "نوع الطريق: ترابي/مختصر"
                     }
                     goToDistanceMeters = route.distanceMeters.toFloat()
+                    goToRouteDistanceMeters = route.distanceMeters.toFloat()
+                    goToEstimatedSeconds = route.estimatedSeconds.toLong()
                     goToStatus = "إلى " + targetName + ": " +
-                        goToDistanceText(route.distanceMeters) + " • " + goToRouteKind
+                        goToDistanceText(route.distanceMeters) + " • " +
+                        goToModeTimeText(route.distanceMeters) + " • " +
+                        goToRouteKind + " • " + mode.speedAssumptionArabic
                     locationMessage = goToStatus
                     mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
                     // No voice at the beginning of route drawing:
@@ -1853,6 +1911,33 @@ private fun RoadTrackerApp(
                 }
             }
         }.start()
+    }
+
+    fun changeGoToTravelMode(mode: RouteTravelMode) {
+        travelMode = mode.key
+        appPreferences.edit().putString("travel_mode", mode.key).apply()
+        if (goToTargetPoint == null) {
+            goToTravelMode = mode
+            return
+        }
+        if (goToTravelMode == mode && goToRoutePoints.size >= 2) return
+        goToTravelMode = mode
+        goToComputeGeneration++
+        goToComputing = false
+        goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
+        goToRouteKind = ""; goToNoRoute = false; goToNearestIndex = 0
+        goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
+        goToVoiceArmed = false
+        goToLastSpokenKey = ""; goToLastSpokenAt = 0L
+        goToStatus = "جارٍ إعادة حساب طريق " + mode.arabicLabel +
+            " إلى " + goToTargetName + " دون إنترنت…"
+        locationMessage = goToStatus
+        mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
+        if (!goToPaused) {
+            (goToLocationPoint ?: currentLocationPoint)?.let {
+                computeGoToRoute(it)
+            }
+        }
     }
 
     fun deleteDisplayedRoute() {
@@ -4600,7 +4685,34 @@ private fun RoadTrackerApp(
                                         " يعمل مع الإرشاد الصوتي دون إنترنت" },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color(0xFFE65100))
-                                Text("إرشاد الطريق مستقل عن تسجيل الرحلة • الشارع أولًا، وإن لم يوجد فطريق ترابي/مختصر مرسوم وموسوم بوضوح • دون صوت عند بدء رسم الطريق، ثم الإرشاد الصوتي أثناء السير والمكتوب باقٍ",
+                                Text("إرشاد الطريق مستقل عن تسجيل الرحلة • لكل نمط طرقه المسموحة ووقته التقديري • دون صوت عند بدء رسم الطريق، ثم الإرشاد الصوتي أثناء السير والمكتوب باقٍ",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF616161))
+                                Text("نمط السفر",
+                                    style = MaterialTheme.typography.labelLarge)
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    RouteTravelMode.entries.forEach { mode ->
+                                        val selected = goToTravelMode == mode
+                                        Button(
+                                            modifier = Modifier.weight(1f).height(46.dp),
+                                            shape = RoundedCornerShape(23.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (selected)
+                                                    Color(0xFFE65100)
+                                                else Color(0xFFFFE0B2),
+                                                contentColor = if (selected)
+                                                    Color.White else Color(0xFF4E342E)),
+                                            onClick = { changeGoToTravelMode(mode) }
+                                        ) {
+                                            Text(mode.arabicLabel, maxLines = 1)
+                                        }
+                                    }
+                                }
+                                Text(goToTravelMode.speedAssumptionArabic +
+                                    " • الوقت تقديري وليس وعدًا بالوصول",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFF616161))
                                 Row(
@@ -5677,9 +5789,15 @@ private fun RoadTrackerApp(
                                     Text(direction.name,
                                         style = MaterialTheme.typography.titleSmall)
                                     val detail = listOf(
+                                        "نمط السفر: " + RouteTravelMode
+                                            .fromKey(direction.travelMode).arabicLabel,
                                         direction.routeKind,
                                         if (direction.distanceMeters > 0f)
                                             goToDistanceText(direction.distanceMeters.toDouble())
+                                        else "",
+                                        if (direction.estimatedSeconds > 0L)
+                                            "الوقت التقديري " +
+                                                goToDurationText(direction.estimatedSeconds)
                                         else ""
                                     ).filter { it.isNotBlank() }.joinToString(" • ")
                                     if (detail.isNotBlank()) {
@@ -5700,7 +5818,8 @@ private fun RoadTrackerApp(
                                         }) { Text("فتح") }
                                         TextButton(onClick = {
                                             startGoTo(direction.name, LatLng(
-                                                direction.latitude, direction.longitude))
+                                                direction.latitude, direction.longitude),
+                                                direction.travelMode)
                                         }) { Text("بدء الاتجاه") }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -5756,27 +5875,25 @@ private fun RoadTrackerApp(
                         }
                         Divider()
                         Text("نمط التنقّل", style = MaterialTheme.typography.titleMedium)
+                        Text("يغيّر الطرق المسموحة والمسافة والوقت التقديري والإرشاد الصوتي للاتجاه الحالي.",
+                            style = MaterialTheme.typography.bodySmall)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf(
-                                "walking" to "المشي",
-                                "driving" to "السيارات",
-                                "cycling" to "الدراجات"
-                            ).forEach { (mode, label) ->
+                            RouteTravelMode.entries.forEach { mode ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
-                                        travelMode = mode
-                                        appPreferences.edit().putString("travel_mode", mode).apply()
+                                        changeGoToTravelMode(mode)
                                     },
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     RadioButton(
-                                        selected = travelMode == mode,
-                                        onClick = {
-                                            travelMode = mode
-                                            appPreferences.edit().putString("travel_mode", mode).apply()
-                                        }
+                                        selected = travelMode == mode.key,
+                                        onClick = { changeGoToTravelMode(mode) }
                                     )
-                                    Text(label)
+                                    Column {
+                                        Text(mode.arabicLabel)
+                                        Text(mode.speedAssumptionArabic,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
                                 }
                             }
                         }
@@ -6412,7 +6529,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.110.0")
+                        Text("الإصدار 1.111.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

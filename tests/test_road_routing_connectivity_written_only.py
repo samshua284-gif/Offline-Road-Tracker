@@ -9,9 +9,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class RoadRoutingConnectivityTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.110.0"', GRADLE)
-        self.assertIn("versionCode = 111", GRADLE)
-        self.assertIn('Text("الإصدار 1.110.0")', MAIN)
+        self.assertIn('versionName = "1.111.0"', GRADLE)
+        self.assertIn("versionCode = 112", GRADLE)
+        self.assertIn('Text("الإصدار 1.111.0")', MAIN)
     def test_manifest_asset_is_truth(self):
         self.assertIn('asset.optString("sourceLayer") != "roads"', ROUTER)
         self.assertIn('json.optString("layerType") == "road"', ROUTER)
@@ -34,9 +34,9 @@ class RoadRoutingConnectivityTest(unittest.TestCase):
         self.assertIn("zoom to 0.35, zoom to 0.9", ROUTER)
         self.assertIn("routeInCorridor(", ROUTER)
     def test_street_first_then_dirt_honest(self):
-        self.assertIn("allowDirt = false", ROUTER)
-        self.assertIn("allowDirt = true", ROUTER)
-        self.assertIn("لا يوجد طريق شارع ولا طريق ترابي/مختصر مرسوم إلى ", MAIN)
+        self.assertIn("preferredOnly = true", ROUTER)
+        self.assertIn("preferredOnly = false", ROUTER)
+        self.assertIn("لا يوجد طريق مناسب لـ", MAIN)
     def test_voice_only_stopped_at_route_drawing_start(self):
         self.assertIn("var goToVoiceArmed", MAIN)
         self.assertIn("fun speakGoTo(", MAIN)
