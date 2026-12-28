@@ -1,4 +1,4 @@
-"""1.98.0: street/dirt routing connects (Hilal field failure:
+"""1.99.0: street/dirt routing connects (Hilal field failure:
 roads with a street and a dirt track all failed to route), and
 route guidance is written only at this stage (his order), while
 saved-route return voice stays."""
@@ -10,9 +10,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class RoadRoutingConnectivityTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.98.0"', GRADLE)
-        self.assertIn("versionCode = 99", GRADLE)
-        self.assertIn('Text("الإصدار 1.98.0")', MAIN)
+        self.assertIn('versionName = "1.99.0"', GRADLE)
+        self.assertIn("versionCode = 100", GRADLE)
+        self.assertIn('Text("الإصدار 1.99.0")', MAIN)
     def test_manifest_asset_is_truth(self):
         self.assertIn('asset.optString("sourceLayer") != "roads"', ROUTER)
         self.assertIn('json.optString("layerType") == "road"', ROUTER)

@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 188
+internal const val MAP_LABEL_RULES_VERSION = 189
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -551,8 +551,16 @@ internal class OfflineMapPackageManager(context: Context) {
                         .put(JSONArray().put("zoom"))
                         .put(9.0).put(1.0).put(12.0).put(0.0)))
         }
+        // Land fill comes from its own low-zoom source (maxzoom 6,
+        // declared where the source is added): its tiles are already
+        // loaded and simply scale on zoom-out, instead of the
+        // GeoJSON tiler regenerating land tiles at every zoom level
+        // while the sea-blue background showed through as a blue
+        // board that then vanished (field screenshot, all layers).
+        // Boundaries and labels keep the full-resolution source, so
+        // the coast line itself stays crisp over the scaled fill.
         layers += JSONObject().put("id", "world-land$suffix")
-            .put("type", "fill").put("source", "world-base")
+            .put("type", "fill").put("source", "world-land-base")
             .put("filter", countryFilter)
             .put("paint", JSONObject().put("fill-color", "#EDE6D6")
                 .put("fill-opacity", 1.0))
@@ -564,7 +572,7 @@ internal class OfflineMapPackageManager(context: Context) {
             // relief fades in, so low zoom is a clean world base
             // with a clear Oman shape and no speckled patchwork.
             layers += JSONObject().put("id", "world-oman-tint")
-                .put("type", "fill").put("source", "world-base")
+                .put("type", "fill").put("source", "world-land-base")
                 .put("filter", filter("all",
                     filter("==", filter("get", "kind"), "country"),
                     filter("==", filter("get", "name"), "Oman")))
@@ -1418,17 +1426,34 @@ internal class OfflineMapPackageManager(context: Context) {
             // Always provide a visible base canvas. Without a background layer,
             // MapLibre paints the empty areas black; this is especially noticeable
             // for vector packages whose first tiles start at zoom 8.
-            // Sea-coloured canvas, never black: neighbouring
-            // countries and the sea remain around Oman in every
-            // layer (field screenshot: Oman alone in black).
+            // Sea-coloured canvas at world zoom, never black:
+            // neighbouring countries and the sea remain around Oman
+            // in every layer (field screenshot: Oman alone in black).
+            // From zoom 7.5 the canvas is the land colour instead, so
+            // while land/imagery tiles reload on zoom-out inland the
+            // exposed canvas matches the land and no blue board
+            // flashes then vanishes (field screenshot, all layers);
+            // the sea mask and land fill draw the real coast over it.
             val backgroundLayer = JSONObject()
                 .put("id", "offline-map-background")
                 .put("type", "background")
-                .put("paint", JSONObject().put("background-color", "#A9C9DA"))
+                .put("paint", JSONObject().put("background-color",
+                    JSONArray().put("interpolate")
+                        .put(JSONArray().put("linear"))
+                        .put(JSONArray().put("zoom"))
+                        .put(6.5).put("#A9C9DA")
+                        .put(7.5).put("#EDE6D6")))
             val renderedLayers = JSONArray().put(backgroundLayer)
             worldBaseData()?.let { world ->
                 sources.put("world-base", JSONObject()
                     .put("type", "geojson").put("data", world)
+                    .put("attribution", "Natural Earth"))
+                // Same file, capped at zoom 6 for the land fill only:
+                // zooming out scales the already-loaded land tiles
+                // instead of regenerating them level by level.
+                sources.put("world-land-base", JSONObject()
+                    .put("type", "geojson").put("data", world)
+                    .put("maxzoom", 6).put("buffer", 128)
                     .put("attribution", "Natural Earth"))
                 worldBaseLayers(aboveImagery = false)
                     .forEach { renderedLayers.put(it) }

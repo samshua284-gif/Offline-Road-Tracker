@@ -26,9 +26,9 @@ ASSET = ROOT / "app/src/main/assets/world-base.geojson"
 
 class WorldBaseTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 99", GRADLE)
-        self.assertIn('versionName = "1.98.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.98.0")', MAIN)
+        self.assertIn("versionCode = 100", GRADLE)
+        self.assertIn('versionName = "1.99.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.99.0")', MAIN)
 
     def test_asset_neighbours_sea_and_mask(self):
         self.assertLess(ASSET.stat().st_size, 400_000)
@@ -53,7 +53,7 @@ class WorldBaseTest(unittest.TestCase):
 
     def test_no_black_background_world_under_and_mask_above(self):
         self.assertNotIn('"#20242A"', MGR)
-        self.assertIn('"background-color", "#A9C9DA"', MGR)
+        self.assertIn('.put(6.5).put("#A9C9DA")', MGR)
         self.assertIn('sources.put("world-base"', MGR)
         self.assertIn("worldBaseLayers(aboveImagery = false)", MGR)
         self.assertIn("worldBaseLayers(aboveImagery = true)", MGR)

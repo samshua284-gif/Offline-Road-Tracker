@@ -43,8 +43,8 @@ class LineLabelHideEditTest(unittest.TestCase):
     def test_restored_first_frame_style_transformed(self):
         self.assertIn("applyLineLabelOverrides(it, nameOverrides)", MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 99", GRADLE)
-        self.assertIn('versionName = "1.98.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.98.0")', MAIN)
+        self.assertIn("versionCode = 100", GRADLE)
+        self.assertIn('versionName = "1.99.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.99.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

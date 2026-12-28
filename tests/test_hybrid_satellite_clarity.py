@@ -24,5 +24,5 @@ class ClarityTest(unittest.TestCase):
         self.assertIn("RESAMPLING=AVERAGE", SAT)
         self.assertIn('"classification": "building", "minZoom": 10', ROAD)
     def test_version(self):
-        self.assertIn("versionCode = 99", GRADLE); self.assertIn('versionName = "1.98.0"', GRADLE)
+        self.assertIn("versionCode = 100", GRADLE); self.assertIn('versionName = "1.99.0"', GRADLE)
 if __name__ == "__main__": unittest.main()
