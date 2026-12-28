@@ -19,8 +19,8 @@ class SquareSizePinnedTest(unittest.TestCase):
         self.assertIn("Box(Modifier.fillMaxWidth().height(52.dp))", MAIN)
         self.assertIn("Box(Modifier.fillMaxWidth().height(24.dp))", MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 89", GRADLE)
-        self.assertIn('versionName = "1.88.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.88.0")', MAIN)
+        self.assertIn("versionCode = 90", GRADLE)
+        self.assertIn('versionName = "1.89.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.89.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

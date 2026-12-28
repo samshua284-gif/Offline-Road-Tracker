@@ -687,6 +687,54 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
         }.getOrNull()
     }
 
+    /**
+     * Nearest documented wadi name to a pressed waterway segment or
+     * end, cleaned to وادي + proper name (قنات never returns). Used
+     * only as the original-branch fallback when the connected line
+     * geometry carries no other name; bounded to about 3 km so a
+     * far wadi is never claimed as this branch's origin.
+     */
+    fun nearestWadiName(latitude: Double, longitude: Double): String? {
+        if (!latitude.isFinite() || !longitude.isFinite()) return null
+        val lonScale = kotlin.math.cos(Math.toRadians(latitude)).coerceAtLeast(0.2)
+        return runCatching {
+            readableDatabase.rawQuery(
+                """SELECT name, name_ar, alternate_names, category,
+                          latitude, longitude FROM places
+                   WHERE category LIKE 'waterway:%'
+                     AND latitude BETWEEN ? AND ?
+                     AND longitude BETWEEN ? AND ?
+                   ORDER BY ((latitude - ?) * (latitude - ?)) +
+                            ((longitude - ?) * ? * (longitude - ?) * ?)
+                   LIMIT 20""".trimIndent(),
+                arrayOf(
+                    (latitude - 0.03).toString(), (latitude + 0.03).toString(),
+                    (longitude - 0.04).toString(), (longitude + 0.04).toString(),
+                    latitude.toString(), latitude.toString(),
+                    longitude.toString(), lonScale.toString(),
+                    longitude.toString(), lonScale.toString()
+                )
+            ).use { cursor ->
+                var found: String? = null
+                while (found == null && cursor.moveToNext()) {
+                    val category = cursor.getString(3) ?: ""
+                    if (!isWadiCategory(category)) continue
+                    val arabicAlternate = (cursor.getString(2) ?: "").split('|')
+                        .map { it.trim() }.firstOrNull { alt ->
+                            alt.any { ch -> ch in '\u0600'..'\u06FF' } &&
+                                cleanBuiltInMapName(alt, category).isNotBlank()
+                        }
+                    val chosen = cursor.getString(1)?.takeIf { it.isNotBlank() }
+                        ?: arabicAlternate
+                        ?: cursor.getString(0)?.takeIf { it.isNotBlank() }
+                    found = chosen?.let { cleanBuiltInMapName(it, category) }
+                        ?.takeIf { it.isNotBlank() }
+                }
+                found
+            }
+        }.getOrNull()
+    }
+
     fun mapLabelFeaturesJson(
         limit: Int = 30000,
         userNames: List<UserMapName> = emptyList(),

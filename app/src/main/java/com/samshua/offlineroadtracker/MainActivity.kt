@@ -119,7 +119,13 @@ private data class LineLabelChoice(
     val latitude: Double, val longitude: Double,
     // What Hilal sees: قنات cleaned to وادي + proper name, while
     // originalName stays the raw tile name override matching needs.
-    val displayName: String = originalName
+    val displayName: String = originalName,
+    // Original/main wadi this segment or end belongs to, from the
+    // connected waterway geometry (or the nearest documented wadi
+    // name): pressing any end of a large wadi shows its original
+    // branch name, وادي + proper name. Blank when unknown; a name
+    // is never invented.
+    val branchName: String = ""
 )
 
 /** Built-in original name as shown to Hilal, قنات already removed. */
@@ -1843,27 +1849,26 @@ private fun RoadTrackerApp(
                     }
                     mapInstance = map
                 }
-                // Simple tap does nothing; a slightly long press opens the
-                // small save/copy coordinates box.
-                map.addOnMapLongClickListener { coordinate ->
-                    selectedMapCoordinate = coordinate
-                    nearestBuiltInPlace = null
-                    // The name actually drawn here may be a line label
-                    // from the vector pack (waterway/road/railway), not
-                    // an indexed place: ask the rendered map for it so
-                    // hide/edit act on that exact segment or name.
-                    nearestLineLabel = runCatching {
+                // Pressing a wadi segment or one of its ends shows
+                // its original branch: a wadi is a large course, so
+                // the connected waterway geometry is followed and
+                // the main named course (وادي + proper name) is
+                // shown in the card. A plain tap does this only on
+                // a waterway; a long press opens the full card
+                // anywhere (save/copy/add name, hide/edit).
+                fun handleMapPress(coordinate: LatLng, onlyWadi: Boolean): Boolean {
+                    val lineLabel = runCatching {
                         val screen = map.projection.toScreenLocation(coordinate)
-                        val labelLayerIds = map.style?.layers.orEmpty()
-                            .filter { layer ->
-                                layer.id.contains("waterway-names") ||
-                                    layer.id.contains("road-names") ||
-                                    layer.id.contains("railway-names")
-                            }.map { it.id }
-                        if (labelLayerIds.isEmpty()) null else {
-                            val rect = android.graphics.RectF(
-                                screen.x - 70f, screen.y - 70f,
-                                screen.x + 70f, screen.y + 70f)
+                        val layers = map.style?.layers.orEmpty()
+                        val labelLayerIds = layers.filter { layer ->
+                            layer.id.contains("waterway-names") ||
+                                layer.id.contains("road-names") ||
+                                layer.id.contains("railway-names")
+                        }.map { it.id }
+                        val rect = android.graphics.RectF(
+                            screen.x - 70f, screen.y - 70f,
+                            screen.x + 70f, screen.y + 70f)
+                        val drawn = if (labelLayerIds.isEmpty()) null else
                             map.queryRenderedFeatures(rect, *labelLayerIds.toTypedArray())
                                 .firstNotNullOfOrNull { feature ->
                                     val name = listOf("name_ar", "name", "name_en")
@@ -1900,20 +1905,192 @@ private fun RoadTrackerApp(
                                         coordinate.latitude, coordinate.longitude,
                                         displayName)
                                 }
+                        // Follow the connected waterway lines around
+                        // the press: segments sharing an end belong
+                        // to one course, and the longest named course
+                        // among them is the original branch.
+                        val lineLayerIds = layers.filter { layer ->
+                            layer.id.contains("offline-waterway-lines")
+                        }.map { it.id }
+                        if (lineLayerIds.isEmpty()) return@runCatching drawn
+                        data class Seg(
+                            val rawName: String, val displayName: String,
+                            val featureId: String,
+                            val pts: List<Pair<Double, Double>>,
+                            val length: Double
+                        )
+                        fun dist2(aLat: Double, aLon: Double,
+                                  bLat: Double, bLon: Double): Double {
+                            val dLat = aLat - bLat
+                            val dLon = (aLon - bLon) * 0.92
+                            return dLat * dLat + dLon * dLon
+                        }
+                        val wide = android.graphics.RectF(
+                            screen.x - 700f, screen.y - 700f,
+                            screen.x + 700f, screen.y + 700f)
+                        val segs = mutableListOf<Seg>()
+                        map.queryRenderedFeatures(wide, *lineLayerIds.toTypedArray())
+                            .forEach { feature ->
+                                val rawName = listOf("name_ar", "name", "name_en")
+                                    .firstNotNullOfOrNull { field ->
+                                        feature.getStringProperty(field)
+                                            ?.takeIf { it.isNotBlank() }
+                                    } ?: ""
+                                val kind = feature.getStringProperty("waterway") ?: ""
+                                val display = cleanBuiltInMapName(
+                                    rawName, "waterway:$kind")
+                                val featureId = feature.getStringProperty("id")
+                                    ?: feature.getNumberProperty("id")
+                                        ?.toLong()?.toString() ?: ""
+                                val lines: List<List<Pair<Double, Double>>> =
+                                    when (val g = feature.geometry()) {
+                                        is org.maplibre.geojson.LineString ->
+                                            listOf(g.coordinates().map {
+                                                it.latitude() to it.longitude() })
+                                        is org.maplibre.geojson.MultiLineString ->
+                                            g.coordinates().map { line ->
+                                                line.map {
+                                                    it.latitude() to it.longitude() } }
+                                        else -> emptyList()
+                                    }
+                                lines.forEach { pts ->
+                                    if (pts.size >= 2) {
+                                        var len = 0.0
+                                        for (i in 1 until pts.size) {
+                                            len += kotlin.math.sqrt(dist2(
+                                                pts[i].first, pts[i].second,
+                                                pts[i - 1].first, pts[i - 1].second))
+                                        }
+                                        segs.add(Seg(rawName, display, featureId, pts, len))
+                                    }
+                                }
+                            }
+                        if (segs.isEmpty()) return@runCatching drawn
+                        fun segDist2(seg: Seg): Double {
+                            var best = Double.MAX_VALUE
+                            for (i in 1 until seg.pts.size) {
+                                val a = seg.pts[i - 1]; val b = seg.pts[i]
+                                val px = (coordinate.longitude - a.second) * 0.92
+                                val py = coordinate.latitude - a.first
+                                val dx = (b.second - a.second) * 0.92
+                                val dy = b.first - a.first
+                                val denom = dx * dx + dy * dy
+                                val t = if (denom == 0.0) 0.0 else
+                                    ((px * dx + py * dy) / denom).coerceIn(0.0, 1.0)
+                                val cx = px - t * dx; val cy = py - t * dy
+                                val d = cx * cx + cy * cy
+                                if (d < best) best = d
+                            }
+                            return best
+                        }
+                        val east = map.projection.fromScreenLocation(
+                            android.graphics.PointF(screen.x + 70f, screen.y))
+                        val threshold = kotlin.math.abs(
+                            east.longitude - coordinate.longitude) * 0.92
+                        val tappedIndex = segs.indices.minByOrNull { segDist2(segs[it]) }
+                            ?: return@runCatching drawn
+                        if (kotlin.math.sqrt(segDist2(segs[tappedIndex])) >
+                            threshold.coerceAtLeast(0.0005)) {
+                            return@runCatching drawn
+                        }
+                        // Connected course through shared ends.
+                        val cell = 0.001
+                        val byCell = mutableMapOf<Pair<Long, Long>, MutableList<Int>>()
+                        fun cellOf(p: Pair<Double, Double>) =
+                            kotlin.math.floor(p.first / cell).toLong() to
+                                kotlin.math.floor(p.second / cell).toLong()
+                        segs.forEachIndexed { index, seg ->
+                            listOf(seg.pts.first(), seg.pts.last()).forEach { end ->
+                                byCell.getOrPut(cellOf(end)) { mutableListOf() }
+                                    .add(index)
+                            }
+                        }
+                        val seen = mutableSetOf(tappedIndex)
+                        val queue = ArrayDeque<Int>()
+                        queue.add(tappedIndex)
+                        while (queue.isNotEmpty()) {
+                            val current = queue.removeFirst()
+                            val seg = segs[current]
+                            listOf(seg.pts.first(), seg.pts.last()).forEach { end ->
+                                val c = cellOf(end)
+                                for (dLat in -1L..1L) for (dLon in -1L..1L) {
+                                    byCell[c.first + dLat to c.second + dLon]
+                                        ?.forEach { other ->
+                                            if (other !in seen) {
+                                                val o = segs[other]
+                                                val joined = listOf(
+                                                    o.pts.first(), o.pts.last()).any {
+                                                    dist2(it.first, it.second,
+                                                        end.first, end.second) <=
+                                                        0.0008 * 0.0008
+                                                }
+                                                if (joined) {
+                                                    seen.add(other)
+                                                    queue.add(other)
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                        val branchName = seen.map { segs[it] }
+                            .filter { it.displayName.isNotBlank() }
+                            .groupBy { it.displayName }
+                            .mapValues { entry ->
+                                entry.value.sumOf { it.length } }
+                            .maxByOrNull { it.value }?.key ?: ""
+                        val tapped = segs[tappedIndex]
+                        when {
+                            drawn != null && drawn.sourceLayer == "waterways" ->
+                                drawn.copy(branchName = branchName)
+                            drawn != null -> drawn
+                            branchName.isNotBlank() || tapped.displayName.isNotBlank() ->
+                                LineLabelChoice(
+                                    "waterways", tapped.featureId, tapped.rawName,
+                                    coordinate.latitude, coordinate.longitude,
+                                    tapped.displayName.ifBlank { branchName },
+                                    branchName)
+                            else -> null
                         }
                     }.getOrNull()
+                    if (onlyWadi && lineLabel?.sourceLayer != "waterways") {
+                        return false
+                    }
+                    selectedMapCoordinate = coordinate
+                    nearestBuiltInPlace = null
+                    nearestLineLabel = lineLabel
                     Thread {
                         val nearest = runCatching {
                             offlinePlaceDatabase.nearestPlace(
                                 coordinate.latitude, coordinate.longitude)
                         }.getOrNull()
+                        // Original-branch fallback: nearest documented
+                        // wadi name, only when geometry gave none.
+                        val fallbackBranch = if (
+                            lineLabel?.sourceLayer == "waterways" &&
+                            lineLabel.branchName.isBlank()) {
+                            runCatching {
+                                offlinePlaceDatabase.nearestWadiName(
+                                    coordinate.latitude, coordinate.longitude)
+                            }.getOrNull() ?: ""
+                        } else ""
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             if (selectedMapCoordinate == coordinate) {
                                 nearestBuiltInPlace = nearest
+                                if (fallbackBranch.isNotBlank()) {
+                                    nearestLineLabel = nearestLineLabel
+                                        ?.copy(branchName = fallbackBranch)
+                                }
                             }
                         }
                     }.start()
-                    true
+                    return true
+                }
+                map.addOnMapClickListener { coordinate ->
+                    handleMapPress(coordinate, onlyWadi = true)
+                }
+                map.addOnMapLongClickListener { coordinate ->
+                    handleMapPress(coordinate, onlyWadi = false)
                 }
             }
         }
@@ -3395,6 +3572,17 @@ private fun RoadTrackerApp(
                                                 " (عدّلته إلى: " + existing!!.customName + ")"
                                             else "",
                                         style = MaterialTheme.typography.bodySmall)
+                                    if (line.sourceLayer == "waterways" &&
+                                        line.branchName.isNotBlank()) {
+                                        Text(
+                                            if (line.branchName == line.displayName)
+                                                "المجرى الأصلي: " + line.branchName
+                                            else
+                                                "هذا الطرف فرع من المجرى الأصلي: " +
+                                                    line.branchName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF1565C0))
+                                    }
                                     if (existing == null) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             TextButton(onClick = {
@@ -5132,7 +5320,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.88.0")
+                        Text("الإصدار 1.89.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -1,4 +1,4 @@
-"""1.88.0: name manager lists every user/edited/hidden name, scrolls, no squeezed buttons."""
+"""1.89.0: name manager lists every user/edited/hidden name, scrolls, no squeezed buttons."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -29,8 +29,8 @@ class NameManagerAllNamesTest(unittest.TestCase):
         self.assertIn("it.copy(customName = name, hidden = false)", MAIN)
         self.assertIn("overridePendingDelete = o", MGR)
     def test_version(self):
-        self.assertIn("versionCode = 89", GRADLE)
-        self.assertIn('versionName = "1.88.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.88.0")', MAIN)
+        self.assertIn("versionCode = 90", GRADLE)
+        self.assertIn('versionName = "1.89.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.89.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

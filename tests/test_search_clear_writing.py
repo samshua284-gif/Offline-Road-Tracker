@@ -1,4 +1,4 @@
-"""1.88.0: clear mark at the edge of the search box (Hilal).
+"""1.89.0: clear mark at the edge of the search box (Hilal).
 
 One press deletes the writing/coordinate from the first press; the
 mark appears only while writing/coordinate is in the box.
@@ -34,8 +34,8 @@ class SearchClearWritingTest(unittest.TestCase):
                      "حذف اسمي", "إخفاء الأصلي فقط"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 89", GRADLE)
-        self.assertIn('versionName = "1.88.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.88.0")', MAIN)
+        self.assertIn("versionCode = 90", GRADLE)
+        self.assertIn('versionName = "1.89.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.89.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()
