@@ -347,7 +347,7 @@ internal fun arabicCardinalDirection(bearing: Double): String = when {
     else -> "شمال غرب"
 }
 
-private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double)
+private data class SavedPlace(val id: Long, val name: String, val latitude: Double, val longitude: Double, val hidden: Boolean = false)
 
 // Legacy saved names could share an id (missing-id fallback was the
 // list index). Give every user name its own id once, preserving all
@@ -962,7 +962,8 @@ private fun RoadTrackerApp(
                 val lon = item.optDouble("longitude", Double.NaN)
                 if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) null
                 else SavedPlace(if (item.has("id")) item.optLong("id") else 0L,
-                    item.optString("name"), lat, lon)
+                    item.optString("name"), lat, lon,
+                    item.optBoolean("hidden", false))
             }
             val unique = uniqueSavedPlaceIds(parsed)
             if (unique != parsed) {
@@ -970,6 +971,7 @@ private fun RoadTrackerApp(
                 unique.forEach { place -> migrated.put(JSONObject().apply {
                     put("id", place.id); put("name", place.name)
                     put("latitude", place.latitude); put("longitude", place.longitude)
+                    put("hidden", place.hidden)
                 }) }
                 savedPlacesPreferences.edit().putString("items", migrated.toString()).apply()
             }
@@ -1921,7 +1923,7 @@ private fun RoadTrackerApp(
         // Overlay: every written name and every edited place name,
         // drawn at once above the baked originals.
         val features = mutableListOf<org.maplibre.geojson.Feature>()
-        savedPlaces.filter { it.name.isNotBlank() }.forEach { place ->
+        savedPlaces.filter { it.name.isNotBlank() && !it.hidden }.forEach { place ->
             features.add(org.maplibre.geojson.Feature.fromGeometry(
                 org.maplibre.geojson.Point.fromLngLat(
                     place.longitude, place.latitude)).apply {
@@ -3011,7 +3013,7 @@ private fun RoadTrackerApp(
                 }
             }
             val userMatches = savedPlaces
-                .filter { nameMatches(it.name) }
+                .filter { !it.hidden && nameMatches(it.name) }
                 .map { OfflinePlaceResult(it.name, it.latitude, it.longitude,
                     "اسم أضفته", "", it.name, "user", it.id.toString()) }
             val overrideMatches = nameOverrides
@@ -3066,12 +3068,25 @@ private fun RoadTrackerApp(
                 put("name", place.name)
                 put("latitude", place.latitude)
                 put("longitude", place.longitude)
+                put("hidden", place.hidden)
             })
         }
         savedPlacesPreferences.edit().putString("items", array.toString()).apply()
         savedPlaces = items
         mapInstance?.style?.let { applyLiveNames(it) }
         userNamesTick++
+    }
+    // Hilal choice: a written name stays visible in all four
+    // layers unless he hides it; hiding keeps it saved in the
+    // manager, and showing brings it back at once.
+    fun setSavedPlaceHidden(place: SavedPlace, hidden: Boolean) {
+        val index = savedPlaces.indexOf(place)
+        if (index < 0) return
+        persistSavedPlaces(savedPlaces.toMutableList().also {
+            it[index] = place.copy(hidden = hidden)
+        })
+        searchStatus = if (hidden) "أُخفي الاسم المكتوب: " + place.name
+            else "أُظهر الاسم المكتوب: " + place.name
     }
     fun persistNameOverrides(items: List<UserNameOverride>) {
         // Hide, restore, edit and delete all pass through here, so a
@@ -4349,7 +4364,8 @@ private fun RoadTrackerApp(
                                     kotlin.math.sqrt(dLat * dLat + dLon * dLon) <= 0.03
                                 }
                                 nearestUserPlace?.let { userPlace ->
-                                    Text("اسم أضفته أنت: " + userPlace.name,
+                                    Text("اسم أضفته أنت: " + userPlace.name +
+                                            if (userPlace.hidden) " (مخفي)" else "",
                                         style = MaterialTheme.typography.bodySmall)
                                     Text("حذف اسمك لا يخفي الاسم الأصلي، وإخفاء الأصلي لا يحذف اسمك.",
                                         style = MaterialTheme.typography.labelSmall)
@@ -4360,6 +4376,10 @@ private fun RoadTrackerApp(
                                             placeNameDraft = userPlace.name
                                             showPlaceNameDialog = true
                                         }) { Text("تعديل اسمي", style = MaterialTheme.typography.labelSmall) }
+                                        TextButton(onClick = {
+                                            setSavedPlaceHidden(userPlace, !userPlace.hidden)
+                                        }) { Text(if (userPlace.hidden) "إظهار اسمي" else "إخفاء اسمي",
+                                            style = MaterialTheme.typography.labelSmall) }
                                         TextButton(onClick = { savedPlacePendingDelete = userPlace }) {
                                             Text("حذف اسمي", color = MaterialTheme.colorScheme.error,
                                                 style = MaterialTheme.typography.labelSmall)
@@ -5081,7 +5101,7 @@ private fun RoadTrackerApp(
                                             .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Text(place.name, style = MaterialTheme.typography.titleSmall)
+                                        Text(place.name + if (place.hidden) " (مخفي)" else "", style = MaterialTheme.typography.titleSmall)
                                         Text(
                                             String.format(Locale.US, "%.5f, %.5f", place.latitude, place.longitude),
                                             style = MaterialTheme.typography.bodySmall
@@ -5099,6 +5119,9 @@ private fun RoadTrackerApp(
                                             }) { Text("تعديل الاسم") }
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
+                                                setSavedPlaceHidden(place, !place.hidden)
+                                            }) { Text(if (place.hidden) "إظهار اسمي" else "إخفاء اسمي") }
                                             TextButton(modifier = Modifier.heightIn(min = 36.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), onClick = {
                                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                                 val coordinates = String.format(Locale.US, "%.6f, %.6f", place.latitude, place.longitude)
@@ -6389,7 +6412,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.109.0")
+                        Text("الإصدار 1.110.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
