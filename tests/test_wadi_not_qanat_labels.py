@@ -44,13 +44,13 @@ class WadiNotQanatLabelsTest(unittest.TestCase):
 
     def test_vector_labels_cleaned_in_every_layer(self):
         self.assertIn("cleanBuiltInLabelExpression", PKG)
-        self.assertIn('label.getString("sourceLayer") == "waterways"', PKG)
+        self.assertIn('setOf("waterways", "roads")', PKG)
         self.assertIn("rawLabelContainsQanat()", PKG)
         self.assertIn('"river").put("wadi")', PKG)
         self.assertIn('"bahla" to "بهلاء"', PKG)
         self.assertIn('"andam" to "عندام"', PKG)
         # Saved style from an older app cannot redraw قنات first frame.
-        self.assertIn("MAP_LABEL_RULES_VERSION = 190", PKG)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 191", PKG)
         self.assertIn('"mapLabelRulesVersion"', MAIN)
 
     def test_search_map_and_nearest_share_cleaner(self):
@@ -67,9 +67,9 @@ class WadiNotQanatLabelsTest(unittest.TestCase):
         self.assertIn('nameSource == "user-override"', DB)
 
     def test_version(self):
-        self.assertIn("versionCode = 106", GRADLE)
-        self.assertIn('versionName = "1.105.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.105.0")', MAIN)
+        self.assertIn("versionCode = 107", GRADLE)
+        self.assertIn('versionName = "1.106.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.106.0")', MAIN)
 
 
 if __name__ == "__main__":

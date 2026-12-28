@@ -319,9 +319,10 @@ internal object OfflineRoadRouter {
         val crossingBlocked = props["bridge"]?.let { it.isNotBlank() && it != "no" } == true ||
             props["tunnel"]?.let { it.isNotBlank() && it != "no" } == true ||
             props["layer"]?.let { it.isNotBlank() && it != "0" } == true
-        val roadName = props["name_ar"]?.takeIf { it.isNotBlank() }
-            ?: props["name"]?.takeIf { it.isNotBlank() }
-            ?: props["name_en"].orEmpty()
+        val roadName = correctRoadNameTypo(
+            props["name_ar"]?.takeIf { it.isNotBlank() }
+                ?: props["name"]?.takeIf { it.isNotBlank() }
+                ?: props["name_en"].orEmpty())
 
         var x = 0L
         var y = 0L

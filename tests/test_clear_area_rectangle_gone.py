@@ -39,7 +39,7 @@ class RectangleGoneTest(unittest.TestCase):
         self.assertIn("sourcesJson(downloadedAreas)",MAIN)
         self.assertIn("layersJson(layerType, downloadedAreas)",MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 106",GRADLE)
-        self.assertIn('versionName = "1.105.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.105.0")',MAIN)
+        self.assertIn("versionCode = 107",GRADLE)
+        self.assertIn('versionName = "1.106.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.106.0")',MAIN)
 if __name__=="__main__": unittest.main()

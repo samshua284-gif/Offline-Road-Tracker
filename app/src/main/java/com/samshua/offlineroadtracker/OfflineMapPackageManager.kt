@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 190
+internal const val MAP_LABEL_RULES_VERSION = 191
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -605,8 +605,42 @@ internal class OfflineMapPackageManager(context: Context) {
     // the tiles already on the phone in all four layers with no
     // pack re-download.
     private fun cleanBuiltInLabelExpression(
-        base: JSONArray, sourceLayer: String
+        rawBase: JSONArray, sourceLayer: String
     ): JSONArray {
+        // Hilal's correction on the map in all four layers: the
+        // source road typo طيرق (طيرق جبرين) draws as طريق, on the
+        // packs already on the phone, no re-download.
+        fun typoExpr(vararg values: Any): JSONArray {
+            val out = JSONArray()
+            values.forEach { out.put(it) }
+            return out
+        }
+        fun typoIndex(term: String) =
+            typoExpr("index-of", term, rawBase)
+        val base = typoExpr("case",
+            typoExpr("==", rawBase, "طيرق"), "طريق",
+            typoExpr("==", rawBase, "الطيرق"), "الطريق",
+            typoExpr("==", typoIndex("طيرق "), 0),
+            typoExpr("concat", "طريق ",
+                typoExpr("slice", rawBase, "طيرق ".length)),
+            typoExpr("==", typoIndex("الطيرق "), 0),
+            typoExpr("concat", "الطريق ",
+                typoExpr("slice", rawBase, "الطيرق ".length)),
+            typoExpr(">=", typoIndex(" طيرق "), 0),
+            typoExpr("concat",
+                typoExpr("slice", rawBase, 0, typoIndex(" طيرق ")),
+                " طريق ",
+                typoExpr("slice", rawBase,
+                    typoExpr("+", typoIndex(" طيرق "),
+                        " طيرق ".length))),
+            typoExpr(">=", typoIndex(" الطيرق "), 0),
+            typoExpr("concat",
+                typoExpr("slice", rawBase, 0, typoIndex(" الطيرق ")),
+                " الطريق ",
+                typoExpr("slice", rawBase,
+                    typoExpr("+", typoIndex(" الطيرق "),
+                        " الطيرق ".length))),
+            rawBase)
         fun expr(vararg values: Any): JSONArray {
             val out = JSONArray()
             values.forEach { out.put(it) }
@@ -1251,9 +1285,11 @@ internal class OfflineMapPackageManager(context: Context) {
                                 // while ordinary landmark translation
                                 // is untouched.
                                 val labelTextField = if (
-                                    label.getString("sourceLayer") == "waterways")
+                                    label.getString("sourceLayer") in
+                                        setOf("waterways", "roads"))
                                     cleanBuiltInLabelExpression(
-                                        rawLabelBase, "waterways")
+                                        rawLabelBase,
+                                        label.getString("sourceLayer"))
                                 else JSONArray().put("case")
                                     .put(rawLabelContainsQanat())
                                     .put(cleanBuiltInLabelExpression(

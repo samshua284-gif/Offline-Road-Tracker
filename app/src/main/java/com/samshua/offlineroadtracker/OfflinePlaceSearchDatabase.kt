@@ -43,8 +43,22 @@ internal fun isWadiCategory(category: String): Boolean =
         "waterway:H.WADJ", "waterway:H.WADM", "waterway:H.WADB"
     )
 
+/**
+ * Hilal's correction: the source road name طيرق جبرين is a typo;
+ * the road word is طريق. Correct the standalone generic token
+ * wherever a built-in road name carries it. User-added and
+ * user-edited names are never passed through this.
+ */
+internal fun correctRoadNameTypo(name: String): String =
+    name.replace(Regex("(?<!\\S)الطيرق(?=\\s|-|–|—|$)"), "الطريق")
+        .replace(Regex("(?<!\\S)طيرق(?=\\s|-|–|—|$)"), "طريق")
+
 internal fun cleanBuiltInMapName(raw: String, category: String = ""): String {
     var name = raw.replace(Regex("\\s+"), " ").trim()
+    if (category.startsWith("road") || category.startsWith("highway") ||
+        name.startsWith("طيرق ") || name.startsWith("الطيرق ")) {
+        name = correctRoadNameTypo(name)
+    }
     if (name.isEmpty()) return ""
     val generic = listOf("قنات", "قناة", "qanat")
     if (name.lowercase(java.util.Locale.ROOT) in generic) return ""

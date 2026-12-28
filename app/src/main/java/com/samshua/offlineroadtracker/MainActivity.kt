@@ -820,7 +820,10 @@ private fun RoadTrackerApp(
                 val lat = item.optDouble("latitude", Double.NaN)
                 val lon = item.optDouble("longitude", Double.NaN)
                 if (!lat.isFinite() || !lon.isFinite()) null else SavedDirection(
-                    item.optLong("id", index.toLong()), item.optString("name"),
+                    item.optLong("id", index.toLong()),
+                    // Migration: a saved direction named from the
+                    // source road typo طيرق جبرين becomes طريق جبرين.
+                    correctRoadNameTypo(item.optString("name")),
                     lat, lon, item.optString("routeKind"),
                     item.optDouble("distanceMeters", 0.0).toFloat())
             }
@@ -842,10 +845,16 @@ private fun RoadTrackerApp(
         savedDirectionsPreferences.edit().putString("items", array.toString()).apply()
         savedDirections = items
     }
+    // Persist the طيرق -> طريق migration once so the corrected
+    // saved-direction name stays corrected on the phone.
+    LaunchedEffect(Unit) {
+        val rawItems = savedDirectionsPreferences.getString("items", "[]") ?: "[]"
+        if (rawItems.contains("طيرق")) persistSavedDirections(savedDirections)
+    }
     fun saveCurrentDirection() {
         val target = goToTargetPoint ?: return
         val item = SavedDirection(
-            System.currentTimeMillis(), goToTargetName,
+            System.currentTimeMillis(), correctRoadNameTypo(goToTargetName),
             target.latitude, target.longitude,
             goToRouteKind, goToDistanceMeters)
         persistSavedDirections(
@@ -6312,7 +6321,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.105.0")
+                        Text("الإصدار 1.106.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
