@@ -8,9 +8,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class FastDownloadTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 92", GRADLE)
-        self.assertIn('versionName = "1.91.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.91.0")', MAIN)
+        self.assertIn("versionCode = 93", GRADLE)
+        self.assertIn('versionName = "1.92.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.92.0")', MAIN)
     def test_parallel_ranges(self):
         self.assertIn("PARALLEL_CONNECTIONS = 8", DL)
         self.assertIn('"bytes=0-0"', DL)               # probe learns size + ranges
@@ -30,7 +30,7 @@ class FastDownloadTest(unittest.TestCase):
         self.assertIn("السرعة ${speedBps", MAIN)
     def test_long_press_small_coordinates_box(self):
         self.assertIn("addOnMapLongClickListener", MAIN)
-        # 1.91.0: a plain tap opens the card only on a wadi segment
+        # 1.92.0: a plain tap opens the card only on a wadi segment
         # or end, to show its original branch; elsewhere it is inert.
         self.assertIn("handleMapPress(coordinate, onlyWadi = true)", MAIN)
         self.assertIn('if (onlyWadi && lineLabel?.sourceLayer != "waterways")', MAIN)

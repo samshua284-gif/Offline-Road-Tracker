@@ -36,8 +36,8 @@ class TerrainOverlayTest(unittest.TestCase):
         self.assertIn('.put("minzoom", 0.0).put("maxzoom", 24.0)', MANAGER_KT)
 
     def test_version_and_engine(self):
-        self.assertIn("versionCode = 92", GRADLE)
-        self.assertIn('versionName = "1.91.0"', GRADLE)
+        self.assertIn("versionCode = 93", GRADLE)
+        self.assertIn('versionName = "1.92.0"', GRADLE)
         self.assertIn("org.maplibre.gl:android-sdk:13.8.1", GRADLE)
 
     def test_relief_visible_when_zoomed_out(self):
@@ -108,7 +108,7 @@ class SearchExactHideBack115Test(unittest.TestCase):
         self.assertIn("fun hideSearch()", main)
         self.assertIn("BackHandler(enabled = showSearch", main)
         self.assertIn("showSearch -> hideSearch()", main)
-        # 1.91.0: the edge mark clears the writing (only while text
+        # 1.92.0: the edge mark clears the writing (only while text
         # is present); hiding stays on the magnifier and Back.
         self.assertIn('contentDescription = "حذف الكتابة من البحث"', main)
         self.assertIn("if (showSearch) hideSearch() else showSearch = true", main)

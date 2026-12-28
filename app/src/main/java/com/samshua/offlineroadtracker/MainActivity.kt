@@ -1516,7 +1516,10 @@ private fun RoadTrackerApp(
         else "الاتجاه إلى " + goToTargetName +
             " يعمل دون إنترنت، والصوت العربي غير جاهز على الجهاز"
         locationMessage = goToStatus
-        mapView.getMapAsync { map ->
+        // mapView is declared later in this composable; the
+        // already-created map instance is the same map, and a
+        // forward reference to mapView does not compile.
+        mapInstance?.let { map ->
             showSearchMarker(map, point, goToTargetName)
             map.style?.let { style -> addGoToDirectionLine(style) }
         }
@@ -5207,7 +5210,11 @@ private fun RoadTrackerApp(
                         Divider()
                         Text("اتجاهات محفوظة (${savedDirections.size})",
                             style = MaterialTheme.typography.titleMedium)
-                        Text("اتجاهات حفظتها بنفسك لتبدأها من جديد، منفصلة عن الطرق المسجلة والمناطق الواضحة.",
+                        val savedDirectionsSummary = if (savedDirections.isEmpty())
+                            "اتجاهات حفظتها بنفسك لتبدأها من جديد، منفصلة عن الطرق المسجلة والمناطق الواضحة."
+                        else "لديك " + savedDirections.size +
+                            " اتجاه محفوظ، منفصلة عن الطرق المسجلة والمناطق الواضحة."
+                        Text(savedDirectionsSummary,
                             style = MaterialTheme.typography.bodySmall)
                         if (savedDirections.isEmpty()) {
                             Text("لا توجد اتجاهات محفوظة بعد. ابدأ اتجاهًا إلى مكان ثم اضغط «حفظ هذا الاتجاه».",
@@ -5957,7 +5964,7 @@ private fun RoadTrackerApp(
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.91.0")
+                        Text("الإصدار 1.92.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

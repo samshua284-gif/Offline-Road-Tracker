@@ -6,9 +6,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class GoToRoadRouteVoiceTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.91.0"', GRADLE)
-        self.assertIn("versionCode = 92", GRADLE)
-        self.assertIn('Text("الإصدار 1.91.0")', MAIN)
+        self.assertIn('versionName = "1.92.0"', GRADLE)
+        self.assertIn("versionCode = 93", GRADLE)
+        self.assertIn('Text("الإصدار 1.92.0")', MAIN)
     def test_entry_points(self):
         self.assertGreaterEqual(MAIN.count("الاتجاه إلى هنا"), 4)
         self.assertIn("startGoTo(place.displayName", MAIN)
@@ -53,6 +53,16 @@ class GoToRoadRouteVoiceTest(unittest.TestCase):
         self.assertIn("إعادة تسمية الاتجاه", MAIN)
         self.assertIn("حذف الاتجاه المحفوظ؟", MAIN)
         self.assertIn('"saved_directions"', MAIN)
+        self.assertIn("val savedDirectionsSummary", MAIN)
+        self.assertIn("Text(savedDirectionsSummary", MAIN)
+    def test_no_forward_mapview_reference(self):
+        # mapView is declared later in the composable; startGoTo
+        # must use the already-created mapInstance or Kotlin
+        # fails with an unresolved reference (build 1.91.0).
+        start = MAIN.index("fun startGoTo(")
+        end = MAIN.index("fun pauseGoTo()", start)
+        self.assertNotIn("mapView.", MAIN[start:end])
+        self.assertIn("mapInstance?.let { map ->", MAIN[start:end])
     def test_preserves_return_and_recording(self):
         self.assertIn("الرجوع بالمسار مع الإرشاد الصوتي", MAIN)
         self.assertNotIn("أوقف التسجيل أولًا لبدء الاتجاه", MAIN)
