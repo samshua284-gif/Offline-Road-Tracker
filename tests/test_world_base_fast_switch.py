@@ -26,9 +26,9 @@ ASSET = ROOT / "app/src/main/assets/world-base.geojson"
 
 class WorldBaseTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 114", GRADLE)
-        self.assertIn('versionName = "1.113.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.113.0")', MAIN)
+        self.assertIn("versionCode = 115", GRADLE)
+        self.assertIn('versionName = "1.114.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.114.0")', MAIN)
 
     def test_asset_neighbours_sea_and_mask(self):
         self.assertLess(ASSET.stat().st_size, 400_000)
@@ -72,13 +72,13 @@ class WorldBaseTest(unittest.TestCase):
 class FastSwitchTest(unittest.TestCase):
     def test_styles_cached_and_preloaded(self):
         self.assertIn("private val styleCache = ConcurrentHashMap", MGR)
-        self.assertIn("styleCache[key] ?: buildOfflineStyleJsonLocked", MGR)
+        self.assertIn("styleCache[key]?.let { return it }", MGR)
         self.assertIn("val layerStyleCache = remember", MAIN)
         self.assertIn("suspend fun buildLayerStyle", MAIN)
-        # Restored active layer first; other Oman layers preload
-        # just after so startup is not delayed.
-        self.assertIn("delay(8000L)", MAIN)
-        self.assertIn("it.packageId != activeOfflineMapPackageId", MAIN)
+        # Restored active layer first; every Oman layer preloads
+        # as soon as it is ready, without the eight second wait.
+        self.assertIn("delay(250L)", MAIN)
+        self.assertIn("while (!appResumed || !mapStyleReady) delay(200L)", MAIN)
         # Blue dot added to loaded style, no whole-style re-parse.
         self.assertNotIn("withCurrentLocationDot(offlineStyleJson", MAIN)
         self.assertIn("addCurrentLocationDot(style, it)", MAIN)

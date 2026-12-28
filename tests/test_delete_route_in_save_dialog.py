@@ -6,9 +6,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class DeleteRouteInSaveDialogTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 114", GRADLE)
-        self.assertIn('versionName = "1.113.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.113.0")', MAIN)
+        self.assertIn("versionCode = 115", GRADLE)
+        self.assertIn('versionName = "1.114.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.114.0")', MAIN)
 
     def test_delete_beside_save_with_confirmation(self):
         # Hilal: at recording stop the save dialog appears; add

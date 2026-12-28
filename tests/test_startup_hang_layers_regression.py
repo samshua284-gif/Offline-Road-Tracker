@@ -8,9 +8,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class StartupHangLayersRegressionTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.113.0"', GRADLE)
-        self.assertIn("versionCode = 114", GRADLE)
-        self.assertIn("الإصدار 1.113.0", MAIN)
+        self.assertIn('versionName = "1.114.0"', GRADLE)
+        self.assertIn("versionCode = 115", GRADLE)
+        self.assertIn("الإصدار 1.114.0", MAIN)
 
     def test_lightweight_shell_before_engine_init(self):
         shell = MAIN.index("جارٍ فتح آخر طبقة ومكان")
@@ -67,7 +67,7 @@ class StartupHangLayersRegressionTest(unittest.TestCase):
 
     def test_recent_heavy_repeats_guarded(self):
         self.assertIn("lastLiveNamesSignature", MAIN)
-        self.assertIn("delay(8000L)\n        if (!appResumed || !mapStyleReady)", MAIN)
+        self.assertIn("while (!appResumed || !mapStyleReady) delay(200L)", MAIN)
         self.assertIn("if (catalogRefreshToken == 0) delay(5000L)", MAIN)
 
 

@@ -911,6 +911,13 @@ private fun RoadTrackerApp(
     var goToComputing by remember { mutableStateOf(false) }
     var goToPaused by remember { mutableStateOf(false) }
     var goToVoiceArmed by remember { mutableStateOf(false) }
+    // Where the route was drawn: voice stays silent at the
+    // beginning in all three modes (walking, cars, cycling) and
+    // arms only once Hilal has actually travelled from there.
+    // Arming immediately after the first written refresh let the
+    // next location fix speak the remaining distance at the
+    // start in walking/cycling (field report).
+    var goToDrawPoint by remember { mutableStateOf<LatLng?>(null) }
     var goToLastSpokenKey by remember { mutableStateOf("") }
     var goToLastSpokenAt by remember { mutableLongStateOf(0L) }
     val savedDirectionsPreferences = remember {
@@ -1202,6 +1209,20 @@ private fun RoadTrackerApp(
     }
     var placeImportStatus by remember { mutableStateOf("") }
     var placeImportRunning by remember { mutableStateOf(false) }
+    // Labels/style caches key on this version, bumped only when
+    // place data actually changes. Keying them on the status text
+    // (field regression: layer switching very slow, sometimes
+    // hanging) invalidated every cached style and rescanned the
+    // whole places database whenever the status appeared or
+    // cleared four seconds later.
+    var placeLabelsVersion by remember {
+        mutableIntStateOf(appPreferences.getInt("place_labels_version", 0))
+    }
+    fun bumpPlaceLabelsVersion() {
+        placeLabelsVersion++
+        appPreferences.edit()
+            .putInt("place_labels_version", placeLabelsVersion).apply()
+    }
     LaunchedEffect(placeImportStatus, placeImportRunning) {
         if (!placeImportRunning && placeImportStatus.isNotBlank()) {
             delay(4000)
@@ -1233,6 +1254,7 @@ private fun RoadTrackerApp(
                 .getOrDefault(0)
         }
         if (supplementAdded > 0) {
+            bumpPlaceLabelsVersion()
             placeImportStatus = "تمت إضافة $supplementAdded من الأماكن الموثقة إلى الخريطة والبحث دون إنترنت"
         }
         if (packages.isNotEmpty() && seedNeeded) {
@@ -1253,6 +1275,7 @@ private fun RoadTrackerApp(
                 seedPrefs.edit().putInt("seed_version", PLACES_SEED_VERSION).apply()
             }
             val total = successes.sum()
+            if (total > 0) bumpPlaceLabelsVersion()
             placeImportStatus = when {
                 failures.isNotEmpty() && total > 0 ->
                     "تم تجهيز $total من أسماء الأماكن؛ تعذر استيراد بعض المصادر"
@@ -1269,6 +1292,11 @@ private fun RoadTrackerApp(
         mutableStateOf<List<InstalledOfflineMapPackage>>(emptyList())
     }
     var installedMapPackagesLoaded by remember { mutableStateOf(false) }
+    // Stable identity of the installed set: a rescan that finds
+    // the same packs must not restart the layer effect and reload
+    // the style (switching felt slow/hung after recent fixes).
+    val installedPackagesSignature = installedMapPackages
+        .joinToString(",") { it.packageId + "@" + it.version }
     var activeOfflineMapPackageId by remember {
         mutableStateOf(appPreferences.getString("active_offline_map_package", null))
     }
@@ -1302,7 +1330,7 @@ private fun RoadTrackerApp(
     // carries real zoom-17/18 detail over more of the box.
     LaunchedEffect(
         clearAreasSignature, activeOfflineMapPackageId,
-        installedMapPackages, mapInstance
+        installedPackagesSignature, mapInstance
     ) {
         val map = mapInstance ?: return@LaunchedEffect
         val layerType = installedMapPackages
@@ -1471,6 +1499,7 @@ val installed = stream.use {
                 }
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     placeImportRunning = false
+                    if (result.isSuccess) bumpPlaceLabelsVersion()
                     placeImportStatus = result.fold(
                         onSuccess = { count -> "تم تثبيت $count سجل مكان محلياً دون إنترنت" },
                         onFailure = { error -> "فشل استيراد الحزمة؛ بقيت البيانات السابقة كما هي: ${error.message ?: "ملف غير صالح"}" }
@@ -1815,7 +1844,7 @@ val installed = stream.use {
         goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
         goToComputeGeneration++
         goToComputing = false; goToNoRoute = false; goToNearestIndex = 0
-        goToPaused = false; goToVoiceArmed = false
+        goToPaused = false; goToVoiceArmed = false; goToDrawPoint = null
         goToLastSpokenKey = ""; goToLastSpokenAt = 0L
         locationMessage = "أُوقف اتجاه " + goToTravelMode.arabicLabel + " إلى " + name
         mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
@@ -1844,7 +1873,7 @@ val installed = stream.use {
         goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
         goToRouteKind = ""; goToNoRoute = false; goToNearestIndex = 0
         goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
-        goToPaused = false; goToVoiceArmed = false
+        goToPaused = false; goToVoiceArmed = false; goToDrawPoint = null
         goToLastSpokenKey = ""; goToLastSpokenAt = 0L
         recordingFollowZoomDone = false; tripPanelExpanded = true
         selectedMapCoordinate = null; offlineSearchResults = emptyList()
@@ -1885,6 +1914,18 @@ val installed = stream.use {
         // and target stay, and resume continues the same route.
         // Separate from recording pause/stop.
         if (goToPaused) return
+        // Silent at route-drawing start in walking, cars and
+        // cycling alike: arm voice only after real travel of
+        // 30 m from the draw point, then guidance speaks turns,
+        // off-route, remaining distance and arrival as before.
+        if (!goToVoiceArmed) {
+            val drawnAt = goToDrawPoint
+            if (drawnAt != null &&
+                routeDistanceMeters(point, drawnAt) >= 30.0
+            ) {
+                goToVoiceArmed = true
+            }
+        }
         val straightDistance = routeDistanceMeters(point, target)
         val bearing = routeBearingDegrees(point, target)
         goToBearingDegrees = bearing.toFloat()
@@ -1946,7 +1987,7 @@ val installed = stream.use {
             // Far off the route: recompute from here, street first
             // then labelled dirt shortcut, never a straight line.
             goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
-            goToVoiceArmed = false
+            goToVoiceArmed = false; goToDrawPoint = null
             computeGoToRoute(point)
             return
         }
@@ -2005,18 +2046,14 @@ val installed = stream.use {
         locationMessage = goToStatus
         speakGoTo("resume", goToStatus, force = true)
         // Same route continues; the immediate refresh stays written
-        // so resume is not followed by a second announcement, then
-        // travel guidance is armed again. If the route was never
+        // so resume is not followed by a second announcement.
+        // Guidance re-arms after 30 m of travel in every mode,
+        // exactly like the first draw. If the route was never
         // computed, the next location fix computes it from here.
-        val wasArmed = goToVoiceArmed
         goToVoiceArmed = false
+        goToDrawPoint = goToLocationPoint ?: currentLocationPoint
         goToLocationPoint?.let { updateGoTo(it, initialDraw = true) }
             ?: currentLocationPoint?.let { updateGoTo(it, initialDraw = true) }
-        if (goToTargetPoint != null && goToRoutePoints.size >= 2) {
-            goToVoiceArmed = true
-        } else {
-            goToVoiceArmed = wasArmed && goToRoutePoints.size >= 2
-        }
     }
     computeGoToRoute = compute@{ from ->
         val target = goToTargetPoint ?: return@compute
@@ -2053,9 +2090,11 @@ val installed = stream.use {
                         " في بيانات الطرق المنزّلة. لن أرسم خطًا مخترعًا عبر الصحراء"
                     locationMessage = goToStatus
                     mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
-                    // Written only at drawing; later travel updates
-                    // may speak the general direction.
-                    goToVoiceArmed = true
+                    // Written only at drawing in every mode; after
+                    // 30 m of travel, updates may speak the
+                    // general direction.
+                    goToVoiceArmed = false
+                    goToDrawPoint = goToLocationPoint ?: from
                 } else {
                     goToNoRoute = false
                     goToRoutePoints = route.points.map {
@@ -2079,12 +2118,13 @@ val installed = stream.use {
                         goToRouteKind + " • " + mode.speedAssumptionArabic
                     locationMessage = goToStatus
                     mapInstance?.style?.let { style -> addGoToDirectionLine(style) }
-                    // No voice at the beginning of route drawing:
-                    // first guidance refresh is written only, then
-                    // voice is armed for travel from here on.
+                    // No voice at the beginning of route drawing
+                    // in walking, cars or cycling: the first
+                    // refresh is written only and voice arms after
+                    // 30 m of actual travel from the draw point.
                     goToVoiceArmed = false
+                    goToDrawPoint = goToLocationPoint ?: from
                     goToLocationPoint?.let { updateGoTo(it, initialDraw = true) }
-                    if (goToTargetPoint != null) goToVoiceArmed = true
                 }
             }
         }.start()
@@ -2104,7 +2144,7 @@ val installed = stream.use {
         goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
         goToRouteKind = ""; goToNoRoute = false; goToNearestIndex = 0
         goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
-        goToVoiceArmed = false
+        goToVoiceArmed = false; goToDrawPoint = null
         goToLastSpokenKey = ""; goToLastSpokenAt = 0L
         goToStatus = "جارٍ إعادة حساب طريق " + mode.arabicLabel +
             " إلى " + goToTargetName + " دون إنترنت…"
@@ -2530,9 +2570,7 @@ val installed = stream.use {
             clearAreaStyleTick
         } else 0
         return selectedPackageId + "|" + areasSignature + "|" + tick + "|" +
-            installedMapPackages.joinToString(",") {
-                it.packageId + "@" + it.version
-            } + "|" + placeImportStatus.hashCode()
+            installedPackagesSignature + "|" + placeLabelsVersion
     }
     // Place labels are computed once and shared by all four layer
     // styles as a local file. Inlining the whole label GeoJSON
@@ -2541,11 +2579,21 @@ val installed = stream.use {
     // the file path, and the database scan/dedupe runs once.
     val placeLabelsFileCache = remember { arrayOfNulls<String>(2) }
     fun placeLabelsFileUrl(): String? {
-        val key = placeImportStatus.hashCode().toString() + "|" +
-            installedMapPackages.joinToString(",") {
-                it.packageId + "@" + it.version
-            }
+        val key = placeLabelsVersion.toString() + "|" +
+            PLACES_SEED_VERSION + "|" + installedPackagesSignature
         if (placeLabelsFileCache[0] == key) return placeLabelsFileCache[1]
+        // Across restarts too: the labels file for this exact data
+        // version is remembered, so the first layer switch after
+        // reopening does not rescan the whole places database.
+        val remembered = appPreferences.getString("place_labels_file", null)
+        if (remembered != null &&
+            appPreferences.getString("place_labels_file_key", null) == key &&
+            java.io.File(remembered.removePrefix("file://")).isFile
+        ) {
+            placeLabelsFileCache[0] = key
+            placeLabelsFileCache[1] = remembered
+            return remembered
+        }
         // Originals only, computed once: written/edited/hidden
         // names live in a live overlay updated in place, so adding
         // or deleting a name never rebuilds this file or the style
@@ -2569,6 +2617,8 @@ val installed = stream.use {
         }
         val url = "file://" + file.absolutePath
         placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = url
+        appPreferences.edit().putString("place_labels_file", url)
+            .putString("place_labels_file_key", key).apply()
         return url
     }
     // A cached satellite/hybrid style built before an area was
@@ -2672,10 +2722,11 @@ val installed = stream.use {
                             ?: activeOfflineLayerType.takeIf {
                                 selectedPackageId == activeOfflineMapPackageId
                             }
-                        val downloadedAreas = clearAreaManager.completeAreas()
-                        if (downloadedAreas.isNotEmpty() &&
-                            layerType in setOf("satellite", "hybrid")
-                        ) {
+                        val downloadedAreas =
+                            if (layerType in setOf("satellite", "hybrid")) {
+                                clearAreaManager.completeAreas()
+                            } else emptyList()
+                        if (downloadedAreas.isNotEmpty()) {
                             val clearSources =
                                 clearAreaManager.sourcesJson(downloadedAreas)
                             clearSources.keys().forEach { key ->
@@ -2711,23 +2762,37 @@ val installed = stream.use {
                 }
             }
     }
-    LaunchedEffect(installedMapPackages, clearAreasSignature, clearAreaStyleTick) {
-        // The layer Hilal closed on is restored from its saved
-        // style on the first frame and rebuilt by the effect below;
-        // prebuilding the other layers must not compete with it at
-        // startup and delay that first layer (field report). They
-        // are prepared just after, still before a layer tap.
-        delay(8000L)
-        if (!appResumed || !mapStyleReady) return@LaunchedEffect
-        installedMapPackages.filter {
-            it.region == "OM" && it.packageId != activeOfflineMapPackageId
-        }
-            .forEach { pack ->
+    LaunchedEffect(
+        installedPackagesSignature, clearAreasSignature,
+        clearAreaStyleTick, mapStyleReady, placeLabelsVersion
+    ) {
+        // Prepare every layer style in the background as soon as
+        // the restored layer is on screen, so a tap only hands
+        // MapLibre a ready style. The 1.113.0 audit delayed this
+        // eight seconds, spaced builds 750 ms apart, skipped the
+        // active layer and gave up forever if the screen was off
+        // or the style not ready at that one moment; Hilal then
+        // found switching very slow and sometimes hanging. Now it
+        // waits instead of giving up, yields while a switch the
+        // user asked for is loading, and caches the active layer
+        // too so switching back is ready as well.
+        if (!mapStyleReady) return@LaunchedEffect
+        delay(250L)
+        val packs = installedMapPackages.filter { it.region == "OM" }
+            .sortedBy {
+                if (it.packageId == activeOfflineMapPackageId) 1 else 0
+            }
+        val currentKeys = packs.map {
+            layerStyleCacheKey(it.packageId, clearAreasSignature)
+        }.toSet()
+        layerStyleCache.keys.retainAll(currentKeys)
+        for (pack in packs) {
+            while (!appResumed || !mapStyleReady) delay(200L)
             val key = layerStyleCacheKey(pack.packageId, clearAreasSignature)
             if (cachedLayerStyle(pack.packageId, clearAreasSignature) == null) {
                 buildLayerStyle(pack.packageId, clearAreasSignature)
                     ?.let { layerStyleCache[key] = it }
-                delay(750L)
+                delay(120L)
             }
         }
     }
@@ -2735,7 +2800,8 @@ val installed = stream.use {
     LaunchedEffect(
         mapInstance, mapAppearance, activeOfflineMapPackageId,
         clearAreasSignature, clearAreaStyleTick,
-        installedMapPackagesLoaded, installedMapPackages
+        installedMapPackagesLoaded, installedPackagesSignature,
+        placeLabelsVersion
     ) {
         val map = mapInstance ?: return@LaunchedEffect
         val selectedPackageId = activeOfflineMapPackageId
@@ -6864,7 +6930,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.113.0")
+                        Text("الإصدار 1.114.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

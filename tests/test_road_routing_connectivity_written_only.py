@@ -9,9 +9,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class RoadRoutingConnectivityTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.113.0"', GRADLE)
-        self.assertIn("versionCode = 114", GRADLE)
-        self.assertIn('Text("الإصدار 1.113.0")', MAIN)
+        self.assertIn('versionName = "1.114.0"', GRADLE)
+        self.assertIn("versionCode = 115", GRADLE)
+        self.assertIn('Text("الإصدار 1.114.0")', MAIN)
     def test_manifest_asset_is_truth(self):
         self.assertIn('asset.optString("sourceLayer") != "roads"', ROUTER)
         self.assertIn('json.optString("layerType") == "road"', ROUTER)
@@ -46,7 +46,7 @@ class RoadRoutingConnectivityTest(unittest.TestCase):
         self.assertIn("goToVoiceArmed = false", MAIN[start:pause])
         self.assertIn("دون صوت عند بدء رسم الطريق", MAIN)
         self.assertIn("updateGoTo(it, initialDraw = true)", MAIN)
-        self.assertIn("if (goToTargetPoint != null) goToVoiceArmed = true", MAIN)
+        self.assertIn("routeDistanceMeters(point, drawnAt) >= 30.0", MAIN)
         self.assertIn('speakGoTo("turn-" + nextTurn.pointIndex', MAIN)
         self.assertIn('speakGoTo("off-route"', MAIN)
         self.assertIn("val speakArrival = goToVoiceArmed && !initialDraw", MAIN)

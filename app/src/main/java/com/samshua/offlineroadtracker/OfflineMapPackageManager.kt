@@ -32,6 +32,7 @@ internal class OfflineMapPackageManager(context: Context) {
     // little). The key carries every installed pack id and version,
     // so a pack update can never serve a stale style.
     private val styleCache = ConcurrentHashMap<String, String>()
+    @Volatile private var glyphsDirectoryCache: File? = null
     @Volatile private var worldBaseFile: File? = null
 
     // The world base is referenced as a local file, never inlined
@@ -502,17 +503,42 @@ internal class OfflineMapPackageManager(context: Context) {
     }
 
     /** Local glyphs from any installed package, so satellite/terrain can draw labels offline. */
-    fun localGlyphsDirectory(): File? = synchronized(packageLock) {
-        root.listFiles()?.filter { it.isDirectory }
-            ?.map { File(it, "glyphs") }
-            ?.firstOrNull { dir -> dir.walkTopDown().any { it.isFile && it.name.endsWith(".pbf") } }
+    fun localGlyphsDirectory(): File? {
+        // Cached: walking every package tree on each style build
+        // taxed every layer switch.
+        glyphsDirectoryCache?.takeIf { it.isDirectory }?.let { return it }
+        return synchronized(packageLock) {
+            root.listFiles()?.filter { it.isDirectory }
+                ?.map { File(it, "glyphs") }
+                ?.firstOrNull { dir -> dir.walkTopDown().any { it.isFile && it.name.endsWith(".pbf") } }
+                .also { glyphsDirectoryCache = it }
+        }
     }
 
-    fun buildOfflineStyleJson(packageId: String): String? = synchronized(packageLock) {
-        val key = packageId + "|" + listInstalledLocked()
-            .joinToString(",") { it.packageId + "@" + it.version }
-        styleCache[key] ?: buildOfflineStyleJsonLocked(packageId)
-            ?.also { styleCache[key] = it }
+    // Cheap identity of the installed set from directory and
+    // manifest stamps only: reading and parsing every manifest
+    // (plus the interrupted-install scan) under the package lock
+    // on every style build made switching wait on disk work.
+    // A staging/transaction directory changes the stamp, so a
+    // build during an install still misses and takes the locked
+    // path below instead of reading a half-installed pack.
+    private fun installedStamp(): String =
+        root.listFiles()?.filter { it.isDirectory }
+            ?.sortedBy { it.name }
+            ?.joinToString(",") { dir ->
+                val manifest = File(dir, "manifest.json")
+                dir.name + "@" + manifest.length() + "@" +
+                    manifest.lastModified()
+            } ?: ""
+
+    fun buildOfflineStyleJson(packageId: String): String? {
+        val key = packageId + "|" + installedStamp()
+        styleCache[key]?.let { return it }
+        return synchronized(packageLock) {
+            val lockedKey = packageId + "|" + installedStamp()
+            styleCache[lockedKey] ?: buildOfflineStyleJsonLocked(packageId)
+                ?.also { styleCache[lockedKey] = it }
+        }
     }
 
     // World/road base under (and, for the opaque JPEG imagery,

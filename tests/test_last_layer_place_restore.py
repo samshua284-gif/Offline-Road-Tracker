@@ -37,15 +37,15 @@ class LastLayerPlaceRestoreTest(unittest.TestCase):
     def test_identical_rebuild_does_not_reload_or_flash(self):
         self.assertIn("if (offlineStyleJson == lastAppliedStyleJson)", MAIN)
         self.assertIn("delay(8000L)", MAIN)
-        self.assertIn("it.packageId != activeOfflineMapPackageId", MAIN)
+        self.assertIn("while (!appResumed || !mapStyleReady) delay(200L)", MAIN)
     def test_safe_fallback_and_preserved_features(self):
         for text in ("latitude in -90.0..90.0", "zoom.coerceIn(0.0, 20.0)",
                      "clearSearchWriting()", "CoordinateSearch.parse(query)",
                      "حذف اسمي", "إخفاء الأصلي فقط"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 114", GRADLE)
-        self.assertIn('versionName = "1.113.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.113.0")', MAIN)
+        self.assertIn("versionCode = 115", GRADLE)
+        self.assertIn('versionName = "1.114.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.114.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

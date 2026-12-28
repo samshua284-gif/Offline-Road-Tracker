@@ -24,9 +24,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class FastLayerSwitchingTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 114", GRADLE)
-        self.assertIn('versionName = "1.113.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.113.0")', MAIN)
+        self.assertIn("versionCode = 115", GRADLE)
+        self.assertIn('versionName = "1.114.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.114.0")', MAIN)
 
     def test_labels_file_not_inlined(self):
         self.assertIn("fun placeLabelsFileUrl()", MAIN)
@@ -43,11 +43,13 @@ class FastLayerSwitchingTest(unittest.TestCase):
         self.assertNotIn("JSONObject(text)", MGR)
 
     def test_preload_after_restored_active_layer(self):
-        # Active layer is restored on first frame; other layers
-        # preload just after so they cannot delay it at startup.
-        self.assertIn("delay(8000L)", MAIN)
+        # Active layer is restored on first frame; every layer
+        # preloads as soon as it is ready (1.114.0: the eight
+        # second delay made switching very slow, sometimes hung).
         self.assertIn("readLastLayerStyle(restoredPackageId)", MAIN)
-        self.assertIn("it.packageId != activeOfflineMapPackageId", MAIN)
+        self.assertIn("while (!appResumed || !mapStyleReady) delay(200L)", MAIN)
+        self.assertIn("layerStyleCache.keys.retainAll(currentKeys)", MAIN)
+        self.assertNotIn("placeImportStatus.hashCode()", MAIN)
 
     def test_feather_tick_only_imagery_layers(self):
         self.assertIn(

@@ -19,7 +19,7 @@ class AlwaysOnTest(unittest.TestCase):
         self.assertIn("fun sourcesJson(areas: List<ClearAreaInfo>)", MGR)
         self.assertIn("areas.flatMap { layersJson(layerType, it) }", MGR)
         self.assertIn("fun featherLayerId(areaId: String, step: Int)", MGR)
-        self.assertIn("val downloadedAreas = clearAreaManager.completeAreas()", MAIN)
+        self.assertIn("clearAreaManager.completeAreas()", MAIN)
         self.assertIn("sourcesJson(downloadedAreas)", MAIN)
         self.assertIn("layersJson(layerType, downloadedAreas)", MAIN)
         self.assertIn("clearAreasSignature", MAIN)
@@ -30,9 +30,9 @@ class AlwaysOnTest(unittest.TestCase):
         self.assertIn("clearAreaStyleTick++", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 114", GRADLE)
-        self.assertIn('versionName = "1.113.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.113.0")', MAIN)
+        self.assertIn("versionCode = 115", GRADLE)
+        self.assertIn('versionName = "1.114.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.114.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()
