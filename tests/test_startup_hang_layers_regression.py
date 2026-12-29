@@ -8,13 +8,13 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class StartupHangLayersRegressionTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.133.0"', GRADLE)
-        self.assertIn("versionCode = 134", GRADLE)
-        self.assertIn("الإصدار 1.133.0", MAIN)
+        self.assertIn('versionName = "1.134.0"', GRADLE)
+        self.assertIn("versionCode = 135", GRADLE)
+        self.assertIn("الإصدار 1.134.0", MAIN)
 
     def test_lightweight_shell_before_engine_init(self):
         shell = MAIN.index("جارٍ فتح آخر طبقة ومكان")
-        init = MAIN.index("initializeAfterFirstFrame(startupAttempt)")
+        init = MAIN.index("initializeAfterFirstFrame(startupAttempt)", shell)
         engine = MAIN.index("MapLibre.getInstance(this)")
         self.assertLess(shell, init)
         self.assertIn("window.decorView.post", MAIN)

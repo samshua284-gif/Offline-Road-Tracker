@@ -528,6 +528,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun currentAppVersionCode(): Long = runCatching {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode
+        else @Suppress("DEPRECATION") info.versionCode.toLong()
+    }.getOrDefault(0L)
+
+    private fun currentAppVersionName(): String = runCatching {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    }.getOrDefault("")
+
     private fun installStartupCrashCapture() {
         val reportFile = java.io.File(filesDir, "startup-crash-report.txt")
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -537,8 +547,9 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 reportFile.writeText(
                     "Offline Road Tracker startup crash\\n" +
+                        "App version: ${currentAppVersionName()}\\n" +
+                        "App versionCode: ${currentAppVersionCode()}\\n" +
                         "Android: ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\\n" +
-                        "Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\\n" +
                         "Thread: ${thread.name}\\n\\n" + trace.toString(),
                     Charsets.UTF_8
                 )
@@ -582,9 +593,16 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }) { Text("نسخ تقرير الخطأ") }
                                 OutlinedButton(onClick = {
-                                    Thread { runCatching { crashReportFile.delete() } }.start()
-                                    recreate()
-                                }) { Text("إعادة محاولة تشغيل التطبيق") }
+                                    // Delete synchronously and continue in this
+                                    // same launch. The old code deleted on a
+                                    // side thread then recreated at once, so
+                                    // the same report could be read again and
+                                    // block every start.
+                                    runCatching { crashReportFile.delete() }
+                                    previousCrashReport = null
+                                    crashReportChecked = true
+                                    initializeAfterFirstFrame(startupAttempt)
+                                }) { Text("تشغيل التطبيق الآن") }
                             }
                         }
                     }
@@ -635,8 +653,24 @@ class MainActivity : ComponentActivity() {
         }
         Thread {
             val report = runCatching {
-                crashReportFile.takeIf { it.isFile }
+                val saved = crashReportFile.takeIf { it.isFile }
                     ?.readText(Charsets.UTF_8)?.take(20000)
+                // A report written by an older app version (or by a
+                // version before reports carried a versionCode) must not
+                // block the fixed update: clear it and start normally.
+                // Only a crash from this exact version is shown.
+                val savedCode = saved?.let {
+                    Regex("""App versionCode: (\d+)""").find(it)
+                        ?.groupValues?.getOrNull(1)?.toLongOrNull()
+                }
+                if (!saved.isNullOrBlank() &&
+                    (savedCode == null || savedCode < currentAppVersionCode())
+                ) {
+                    runCatching { crashReportFile.delete() }
+                    null
+                } else {
+                    saved
+                }
             }.getOrNull()
             startupHandler.post {
                 previousCrashReport = report
@@ -8277,7 +8311,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.133.0")
+                        Text("الإصدار 1.134.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
