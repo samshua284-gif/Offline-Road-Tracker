@@ -8,9 +8,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class ScreenOffNotRespondingTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 133", GRADLE)
-        self.assertIn('versionName = "1.132.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.132.0")', MAIN)
+        self.assertIn("versionCode = 134", GRADLE)
+        self.assertIn('versionName = "1.133.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.133.0")', MAIN)
 
     def test_ui_polling_sleeps_when_paused(self):
         self.assertIn("var appResumed by remember", MAIN)

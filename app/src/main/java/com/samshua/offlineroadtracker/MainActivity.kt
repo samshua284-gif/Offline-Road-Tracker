@@ -820,15 +820,21 @@ private fun RoadTrackerApp(
     // pack or clear-area file can leave MapLibre on a black screen
     // with no callback at all. Reject it before handing it over so
     // the layer rebuilds from the packs that are really present.
-    fun styleFileReferencesExist(json: String): Boolean {
-        val pattern = Regex("file://([^\"\\]+)")
-        return pattern.findAll(json).all { match ->
-            val rawPath = match.groupValues[1]
-                .substringBefore("{")
-                .trimEnd('/')
-            rawPath.isBlank() || java.io.File(rawPath).exists()
-        }
-    }
+    fun styleFileReferencesExist(json: String): Boolean =
+        // Raw string, no backslash before the closing bracket:
+        // the old pattern escaped that bracket, so Android ICU
+        // threw PatternSyntaxException (missing closing bracket)
+        // from cachedLayerStyle and the app exited by itself.
+        // A style check must degrade to "rebuild", never crash.
+        runCatching {
+            val pattern = Regex("""file://([^"\s]+)""")
+            pattern.findAll(json).all { match ->
+                val rawPath = match.groupValues[1]
+                    .substringBefore("{")
+                    .trimEnd('/')
+                rawPath.isBlank() || java.io.File(rawPath).exists()
+            }
+        }.getOrDefault(false)
     // A style without glyphs or without the shared place-label
     // source/layers draws geometry with every name missing
     // (field report: all map names disappeared, map empty).
@@ -2412,6 +2418,10 @@ val installed = stream.use {
     }
     var lastLiveNamesSignature by remember { mutableStateOf<String?>(null) }
     fun applyLiveNames(style: Style, force: Boolean = false) {
+        // A style being swapped/rotated can reject overlay edits;
+        // that must never exit the app. Reset the signature so
+        // the next style/rotation retries the written names.
+        try {
         // Audit of recent instant-name work: this used to rebuild
         // overlay + every symbol filter on every location/style
         // effect. Names still update instantly when their signature
@@ -2618,6 +2628,10 @@ val installed = stream.use {
                             originalField)))
                 }
             }
+        } catch (failure: Throwable) {
+            lastLiveNamesSignature = null
+            liveNamesStyle = null
+        }
     }
 
     LaunchedEffect(userNamesLoaded, mapInstance) {
@@ -3136,6 +3150,7 @@ val installed = stream.use {
     // draws above road, satellite, hybrid, terrain, clear-area imagery,
     // geometry and labels alike.
     fun addCurrentLocationDot(style: Style, point: LatLng) {
+        try {
         val feature = org.maplibre.geojson.Feature.fromGeometry(
             org.maplibre.geojson.Point.fromLngLat(point.longitude, point.latitude)
         )
@@ -3161,6 +3176,9 @@ val installed = stream.use {
                 )
             )
         }
+        } catch (failure: Throwable) {
+            // Overlay on a swapping style: degrade, never exit.
+        }
     }
 
     // Hilal field fault: while walking the blue dot showed but the
@@ -3170,6 +3188,7 @@ val installed = stream.use {
     // as a top GeoJSON line (white casing + blue line) just below the
     // blue dot, rebuilt after every style load/layer switch.
     fun addRecordingRouteLine(style: Style, points: List<LatLng>, visible: Boolean) {
+        try {
         val feature = if (visible && points.size >= 2) {
             org.maplibre.geojson.Feature.fromGeometry(
                 org.maplibre.geojson.LineString.fromLngLats(
@@ -3214,8 +3233,10 @@ val installed = stream.use {
         // all four layers and stays above them.
         addGoToDirectionLine(style)
         applyLiveNames(style)
+        } catch (failure: Throwable) {
+            // Overlay on a swapping style: degrade, never exit.
+        }
     }
-
 
     fun displayedRoutePoints(): List<LatLng> {
         val head = currentLocationPoint
@@ -3643,9 +3664,17 @@ val installed = stream.use {
                 }
                 deferred.complete(built)
                 return built
+            } catch (cancelled: CancellationException) {
+                deferred.completeExceptionally(cancelled)
+                throw cancelled
             } catch (failure: Throwable) {
-                deferred.completeExceptionally(failure)
-                throw failure
+                // One layer failing to build (labels, glyphs,
+                // clear areas, memory) must not exit the app:
+                // keep the visible map, drop this style from
+                // caches, and let Hilal switch to another layer.
+                layerStyleCache.remove(buildKey)
+                deferred.complete(null)
+                return null
             } finally {
                 synchronized(layerStyleBuildsInFlight) {
                     if (layerStyleBuildsInFlight[buildKey] === deferred) {
@@ -8248,7 +8277,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.132.0")
+                        Text("الإصدار 1.133.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

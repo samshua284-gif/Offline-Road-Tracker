@@ -531,13 +531,15 @@ internal class OfflineMapPackageManager(context: Context) {
             File(dir, "Noto Sans Regular/1536-1791.pbf").isFile &&
                 File(dir, "Noto Sans Regular/0-255.pbf").isFile
         glyphsDirectoryCache?.takeIf { complete(it) }?.let { return it }
-        return synchronized(packageLock) {
-            root.listFiles()
-                ?.filter { it.isDirectory && !it.name.startsWith(".") }
-                ?.map { File(it, "glyphs") }
-                ?.firstOrNull { complete(it) }
-                .also { glyphsDirectoryCache = it }
-        }
+        return runCatching {
+            synchronized(packageLock) {
+                root.listFiles()
+                    ?.filter { it.isDirectory && !it.name.startsWith(".") }
+                    ?.map { File(it, "glyphs") }
+                    ?.firstOrNull { complete(it) }
+                    .also { glyphsDirectoryCache = it }
+            }
+        }.getOrNull()
     }
 
     // Cheap identity of the installed set from directory and
