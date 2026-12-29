@@ -2,12 +2,16 @@
 #!/usr/bin/env python3
 """Build a cloud-screened, Oman-clipped Sentinel-2 true-colour raster PMTiles package.
 
-This first production-processing pass is deliberately artifact-only: publication is
-gated on inspecting pixel coverage and the rendered raster before catalog release.
+The mosaic is built as independent horizontal strips in parallel.  A
+finished strip is cached beside the output with a content key, so a
+rerun in the same workspace resumes from finished strips instead of
+re-reading every Sentinel-2 scene.  Publication remains gated on at
+least 99% real clear pixels inside Oman.
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import hashlib
 import json
@@ -27,20 +31,21 @@ from rasterio.features import geometry_mask
 from rasterio.transform import from_origin
 from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window, transform as window_transform
+from shapely import from_wkb, to_wkb
 from shapely.geometry import box, mapping, shape
 from shapely.ops import transform as transform_geometry
 from pyproj import Transformer
 
-RESOLUTION_METRES = 10  # Sentinel-2 visual native 10 m; 20 m averaging was the field blur
-BLOCK_SIZE = 1024
+RESOLUTION_METRES = 10
+BLOCK_SIZE = 2048
+STRIP_HEIGHT = 4096
 MIN_TILE_ZOOM = 5
-MAX_TILE_ZOOM = 14  # z14 pixel ~9.6 m matches native 10 m; z13 overzoom blurred towns
-OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64, 128, 256, 512)
-MAX_OUTPUT_PIXELS = 12_000_000_000  # Oman bbox at native 10 m
-MAX_PACKAGE_BYTES = 1280 * 1024 * 1024  # native 10 m pack; strict cap, build fails rather than publish oversize
+MAX_TILE_ZOOM = 14
+MAX_OUTPUT_PIXELS = 12_000_000_000
+MAX_PACKAGE_BYTES = 1280 * 1024 * 1024
 # Cloud-free gate (Hilal 2026-12-29): refuse publication unless at
-# least 99% of Oman pixels are real clear acquisitions. The workflow
-# still passes 90; build() enforces this floor regardless.
+# least 99% of Oman pixels are real clear acquisitions.  The workflow
+# still passes 90; required_clear_coverage() enforces this floor.
 # Trigger priority: satellite publishes first in the shared
 # oman-offline-data-release concurrency group; hybrid follows via
 # workflow_run on satellite success and the country bundle follows
@@ -49,11 +54,24 @@ MAX_PACKAGE_BYTES = 1280 * 1024 * 1024  # native 10 m pack; strict cap, build fa
 # cancelling the pending satellite/hybrid runs.
 DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT = 99.0
 CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
+CLOUD_CLASS_LUT = np.zeros(256, dtype=bool)
+CLOUD_CLASS_LUT[sorted(CLOUD_CLASSES)] = True
 ALLOWED_ASSET_HOSTS = {
     "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com",
     "sentinel-cogs.s3.us-west-2.amazonaws.com",
 }
 ATTRIBUTION = "Contains modified Copernicus Sentinel data"
+# Highlight rolloff as a lookup table: identical curve to the former
+# float32 calculation (255->191, 200->177, 128->120), without
+# allocating a float array for every block.
+_TONE = np.arange(256, dtype=np.float32)
+TONE_LUT = np.clip(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2), 0, 255).astype(np.uint8)
+STRIP_CACHE_VERSION = 2
+
+
+def required_clear_coverage(requested: float) -> float:
+    """The 99% cloud-free floor always wins over a lower request."""
+    return max(float(requested), DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT)
 
 
 def sha256(path: Path) -> str:
@@ -63,8 +81,8 @@ def sha256(path: Path) -> str:
             digest.update(chunk)
     return digest.hexdigest()
 
+
 def write_rgba_block(dst, rgb: np.ndarray, alpha: np.ndarray, window: Window) -> None:
-    """Write three RGB bands and the separate alpha band into a four-band raster."""
     if rgb.ndim != 3 or rgb.shape[0] != 3:
         raise ValueError("RGB block must have exactly three bands")
     if alpha.shape != rgb.shape[1:]:
@@ -74,13 +92,8 @@ def write_rgba_block(dst, rgb: np.ndarray, alpha: np.ndarray, window: Window) ->
 
 
 def dilate_mask(mask: np.ndarray, radius: int = 2) -> np.ndarray:
-    """Grow a boolean mask by radius pixels (cloud-edge safety margin).
-
-    SCL is 20 m while the visual bands are 10 m, so cloud edges and
-    thin haze leak one SCL pixel past the classified cloud; dilating
-    the excluded mask removes that fringe and another scene fills it.
-    """
-    grown = mask.copy()
+    """Grow a boolean mask by radius pixels (cloud-edge safety)."""
+    grown = mask
     for _ in range(radius):
         padded = np.pad(grown, 1, mode="constant", constant_values=False)
         grown = (
@@ -93,13 +106,7 @@ def dilate_mask(mask: np.ndarray, radius: int = 2) -> np.ndarray:
 
 
 def spectral_cloud(values: np.ndarray) -> np.ndarray:
-    """Conservative bright low-chroma blue-leaning cloud screen.
-
-    Catches thin cloud/haze the SCL classes missed. Thresholds are
-    deliberately strict (measured on Hilal's field screenshot: cloud
-    min>=140 with blue/red about 0.90, desert sand blue/red about
-    0.74) so bright sand and rock survive and only cloud is removed.
-    """
+    """Conservative bright low-chroma blue-leaning cloud screen."""
     red = values[0].astype(np.int16)
     green = values[1].astype(np.int16)
     blue = values[2].astype(np.int16)
@@ -171,12 +178,213 @@ def prepare_scenes(audit: dict):
         })
     if not scenes:
         raise ValueError("No selected scenes have valid visual and SCL assets")
-    # Clearest scene first, newest among equally clear: a recent scene
-    # whose cloud the SCL mask missed must never beat an older clear
-    # acquisition of the same ground.
     scenes.sort(key=lambda s: s["datetime"], reverse=True)
     scenes.sort(key=lambda s: s["cloudCoverPercent"])
     return scenes
+
+
+def _strip_cache_key(task: dict) -> str:
+    payload = {
+        "version": STRIP_CACHE_VERSION,
+        "row": task["row"], "height": task["stripHeight"],
+        "width": task["width"], "gridHeight": task["gridHeight"],
+        "west": task["west"], "north": task["north"],
+        "boundary": task["boundaryWkb"],
+        "scenes": [
+            [s["itemId"], s["datetime"], s["visualUrl"], s["sclUrl"]]
+            for s in task["scenes"]
+        ],
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def _cached_strip(task: dict, key: str):
+    strip = Path(task["stripPath"])
+    record_path = strip.with_suffix(".json")
+    if not strip.is_file() or not record_path.is_file():
+        return None
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        if record.get("key") != key:
+            return None
+        with rasterio.open(strip) as dataset:
+            if (dataset.width != task["width"]
+                    or dataset.height != task["stripHeight"]
+                    or dataset.count != 4):
+                return None
+        return {
+            "row": task["row"], "path": str(strip),
+            "clearPixels": int(record["clearPixels"]),
+            "boundaryPixels": int(record["boundaryPixels"]),
+            "cached": True,
+        }
+    except Exception:
+        return None
+
+
+def _build_strip(task: dict) -> dict:
+    """Build (or resume) one horizontal strip of the Oman mosaic."""
+    key = _strip_cache_key(task)
+    cached = _cached_strip(task, key)
+    if cached is not None:
+        return cached
+
+    width = task["width"]
+    strip_height = task["stripHeight"]
+    row0 = task["row"]
+    grid_transform = from_origin(
+        task["west"], task["north"], RESOLUTION_METRES, RESOLUTION_METRES)
+    strip_transform = from_origin(
+        task["west"], task["north"] - row0 * RESOLUTION_METRES,
+        RESOLUTION_METRES, RESOLUTION_METRES)
+    boundary_3857 = from_wkb(bytes.fromhex(task["boundaryWkb"]))
+    strip_bounds = rasterio.windows.bounds(
+        Window(0, row0, width, strip_height), grid_transform)
+    # Only scenes whose footprint bbox meets this strip are opened.
+    candidates = [
+        s for s in task["scenes"]
+        if not (s["bounds"][2] < strip_bounds[0]
+                or s["bounds"][0] > strip_bounds[2]
+                or s["bounds"][3] < strip_bounds[1]
+                or s["bounds"][1] > strip_bounds[3])
+    ]
+    strip = Path(task["stripPath"])
+    strip.parent.mkdir(parents=True, exist_ok=True)
+    temporary = strip.with_suffix(".tmp.tif")
+    profile = {
+        "driver": "GTiff", "width": width, "height": strip_height,
+        "count": 4, "dtype": "uint8", "crs": "EPSG:3857",
+        "transform": strip_transform, "nodata": None, "tiled": True,
+        "blockxsize": 512, "blockysize": 512,
+        # ZSTD level 1 is several times faster than DEFLATE on this
+        # photographic mosaic; the strip is an intermediate only.
+        "compress": "ZSTD", "zstd_level": 1, "predictor": 2,
+        "BIGTIFF": "IF_SAFER", "NUM_THREADS": 1, "SPARSE_OK": "YES",
+    }
+    clear_pixels = 0
+    boundary_pixels = 0
+    opened = []
+    try:
+        with rasterio.Env(
+            GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+            CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.TIF",
+            GDAL_HTTP_MULTIRANGE="YES",
+            GDAL_HTTP_MULTIPLEX="YES",
+            GDAL_HTTP_VERSION="2",
+            VSI_CACHE="TRUE",
+            CPL_VSIL_CURL_CACHE_SIZE=67108864,
+            GDAL_CACHEMAX=128,
+        ):
+            for scene in candidates:
+                visual = rasterio.open(scene["visualUrl"])
+                scl = rasterio.open(scene["sclUrl"])
+                if visual.count < 3 or scl.count != 1:
+                    visual.close()
+                    scl.close()
+                    raise ValueError(
+                        f"Unexpected Sentinel asset bands for {scene['itemId']}")
+                visual_vrt = WarpedVRT(
+                    visual, crs="EPSG:3857", transform=grid_transform,
+                    width=width, height=task["gridHeight"],
+                    resampling=Resampling.cubic,
+                    src_nodata=0, nodata=0, num_threads=1,
+                )
+                scl_vrt = WarpedVRT(
+                    scl, crs="EPSG:3857", transform=grid_transform,
+                    width=width, height=task["gridHeight"],
+                    resampling=Resampling.nearest,
+                    src_nodata=0, nodata=0, num_threads=1,
+                )
+                opened.append((scene, visual, scl, visual_vrt, scl_vrt))
+
+            with rasterio.open(temporary, "w", **profile) as dst:
+                dst.update_tags(
+                    AREA_OR_POINT="Area",
+                    CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,7,8,9,10,11 excluded, mask dilated 2px, plus spectral cloud screen; clearest of up to six scenes per MGRS tile over two years",
+                )
+                for row in range(0, strip_height, BLOCK_SIZE):
+                    for col in range(0, width, BLOCK_SIZE):
+                        h = min(BLOCK_SIZE, strip_height - row)
+                        w = min(BLOCK_SIZE, width - col)
+                        grid_window = Window(col, row0 + row, w, h)
+                        inside = geometry_mask(
+                            [mapping(boundary_3857)], out_shape=(h, w),
+                            transform=window_transform(
+                                grid_window, grid_transform),
+                            invert=True, all_touched=False,
+                        )
+                        boundary_pixels += int(inside.sum())
+                        if not inside.any():
+                            continue
+                        rgb = np.zeros((3, h, w), dtype=np.uint8)
+                        alpha = np.zeros((h, w), dtype=np.uint8)
+                        remaining = inside.copy()
+                        block_bounds = rasterio.windows.bounds(
+                            grid_window, grid_transform)
+                        for scene, _v, _s, visual_vrt, scl_vrt in opened:
+                            if not remaining.any():
+                                break
+                            fb = scene["bounds"]
+                            if (fb[2] < block_bounds[0]
+                                    or fb[0] > block_bounds[2]
+                                    or fb[3] < block_bounds[1]
+                                    or fb[1] > block_bounds[3]):
+                                continue
+                            # Later scenes only read the bounding box of
+                            # the pixels still missing (padded for the
+                            # dilation), not the whole 2048px block.
+                            rows = np.flatnonzero(remaining.any(axis=1))
+                            cols = np.flatnonzero(remaining.any(axis=0))
+                            y0 = max(0, int(rows[0]) - 2)
+                            y1 = min(h, int(rows[-1]) + 3)
+                            x0 = max(0, int(cols[0]) - 2)
+                            x1 = min(w, int(cols[-1]) + 3)
+                            sub_window = Window(
+                                col + x0, row0 + row + y0, x1 - x0, y1 - y0)
+                            sub_remaining = remaining[y0:y1, x0:x1]
+                            classes = scl_vrt.read(1, window=sub_window)
+                            excluded = dilate_mask(
+                                CLOUD_CLASS_LUT[classes], radius=2)
+                            valid = ~excluded
+                            valid &= sub_remaining
+                            if not valid.any():
+                                continue
+                            values = visual_vrt.read(
+                                (1, 2, 3), window=sub_window)
+                            valid &= np.all(values > 0, axis=0)
+                            valid &= ~dilate_mask(
+                                spectral_cloud(values), radius=1)
+                            if not valid.any():
+                                continue
+                            rgb[:, y0:y1, x0:x1][:, valid] = TONE_LUT[
+                                values[:, valid]]
+                            alpha[y0:y1, x0:x1][valid] = 255
+                            remaining[y0:y1, x0:x1][valid] = False
+                        clear_pixels += int((alpha > 0).sum())
+                        write_rgba_block(
+                            dst, rgb, alpha, Window(col, row, w, h))
+    finally:
+        for _scene, visual, scl, visual_vrt, scl_vrt in opened:
+            visual_vrt.close()
+            scl_vrt.close()
+            visual.close()
+            scl.close()
+    temporary.replace(strip)
+    record = {
+        "key": key, "clearPixels": clear_pixels,
+        "boundaryPixels": boundary_pixels,
+    }
+    record_path = strip.with_suffix(".json")
+    record_tmp = record_path.with_suffix(".json.tmp")
+    record_tmp.write_text(json.dumps(record), encoding="utf-8")
+    record_tmp.replace(record_path)
+    return {
+        "row": row0, "path": str(strip),
+        "clearPixels": clear_pixels,
+        "boundaryPixels": boundary_pixels, "cached": False,
+    }
 
 
 def build(args: argparse.Namespace) -> dict:
@@ -186,7 +394,8 @@ def build(args: argparse.Namespace) -> dict:
 
     from audit_oman_sources import load_oman_satellite_boundary
     boundary, boundary_release = load_oman_satellite_boundary()
-    to_mercator = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True).transform
+    to_mercator = Transformer.from_crs(
+        "EPSG:4326", "EPSG:3857", always_xy=True).transform
     boundary_3857 = transform_geometry(to_mercator, boundary)
     if boundary_3857.is_empty or not boundary_3857.is_valid:
         raise ValueError("Projected Oman boundary is invalid")
@@ -197,139 +406,97 @@ def build(args: argparse.Namespace) -> dict:
     height = int(math.ceil((north - south) / RESOLUTION_METRES))
     pixel_count = width * height
     if pixel_count <= 0 or pixel_count > MAX_OUTPUT_PIXELS:
-        raise ValueError(f"Satellite output grid is outside safe bounds: {width}x{height}")
-    grid_transform = from_origin(west, north, RESOLUTION_METRES, RESOLUTION_METRES)
+        raise ValueError(
+            f"Satellite output grid is outside safe bounds: {width}x{height}")
 
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     work = output.parent / "satellite-work"
-    work.mkdir(parents=True, exist_ok=True)
-    mosaic = work / "oman-satellite-rgb.tif"
+    strips_dir = work / "strips"
+    strips_dir.mkdir(parents=True, exist_ok=True)
     mbtiles = work / "oman-satellite.mbtiles"
     pmtiles = work / "oman-satellite.pmtiles"
-    profile = {
-        "driver": "GTiff", "width": width, "height": height, "count": 4,
-        "dtype": "uint8", "crs": "EPSG:3857", "transform": grid_transform,
-        "nodata": None, "tiled": True, "blockxsize": BLOCK_SIZE,
-        "blockysize": BLOCK_SIZE, "compress": "DEFLATE",
-        "predictor": 2, "BIGTIFF": "IF_SAFER",
-    }
+    mosaic_vrt = work / "oman-satellite-rgb.vrt"
 
-    opened = []
-    clear_pixels = 0
-    boundary_pixels = 0
-    try:
-        with rasterio.Env(
-            GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
-            CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.TIF",
-            GDAL_HTTP_MULTIRANGE="YES",
-            GDAL_CACHEMAX=256,
-        ):
-            for scene in scenes:
-                visual = rasterio.open(scene["visualUrl"])
-                scl = rasterio.open(scene["sclUrl"])
-                if visual.count < 3 or scl.count != 1:
-                    visual.close()
-                    scl.close()
-                    raise ValueError(f"Unexpected Sentinel asset bands for {scene['itemId']}")
-                visual_vrt = WarpedVRT(
-                    visual, crs="EPSG:3857", transform=grid_transform,
-                    width=width, height=height, resampling=Resampling.cubic,
-                    src_nodata=0, nodata=0,
-                )
-                scl_vrt = WarpedVRT(
-                    scl, crs="EPSG:3857", transform=grid_transform,
-                    width=width, height=height, resampling=Resampling.nearest,
-                    src_nodata=0, nodata=0,
-                )
-                projected_footprint = transform_geometry(to_mercator, scene["footprint"])
-                opened.append((scene, visual, scl, visual_vrt, scl_vrt, projected_footprint, projected_footprint.bounds))
+    scene_records = []
+    for scene in scenes:
+        footprint = transform_geometry(to_mercator, scene["footprint"])
+        scene_records.append({
+            "itemId": scene["itemId"], "datetime": scene["datetime"],
+            "visualUrl": scene["visualUrl"], "sclUrl": scene["sclUrl"],
+            "bounds": list(footprint.bounds),
+        })
+    boundary_wkb = to_wkb(boundary_3857).hex()
+    tasks = []
+    for row in range(0, height, STRIP_HEIGHT):
+        tasks.append({
+            "row": row,
+            "stripHeight": min(STRIP_HEIGHT, height - row),
+            "width": width, "gridHeight": height,
+            "west": west, "north": north,
+            "boundaryWkb": boundary_wkb,
+            "scenes": scene_records,
+            "stripPath": str(strips_dir / f"strip-{row:06d}.tif"),
+        })
 
-            with rasterio.open(mosaic, "w", **profile) as dst:
-                for row in range(0, height, BLOCK_SIZE):
-                    for col in range(0, width, BLOCK_SIZE):
-                        h = min(BLOCK_SIZE, height - row)
-                        w = min(BLOCK_SIZE, width - col)
-                        window = Window(col, row, w, h)
-                        inside = geometry_mask(
-                            [mapping(boundary_3857)], out_shape=(h, w),
-                            transform=window_transform(window, grid_transform),
-                            invert=True, all_touched=False,
-                        )
-                        boundary_pixels += int(inside.sum())
-                        rgb = np.zeros((3, h, w), dtype=np.uint8)
-                        alpha = np.zeros((h, w), dtype=np.uint8)
-                        block_bounds = rasterio.windows.bounds(window, grid_transform)
-                        block_geom = box(*block_bounds)
-                        for scene, _visual, _scl, visual_vrt, scl_vrt, footprint, fb in opened:
-                            # Cheap bbox rejection before the shapely test:
-                            # most scenes miss most blocks of the country grid.
-                            if fb[2] < block_bounds[0] or fb[0] > block_bounds[2] or fb[3] < block_bounds[1] or fb[1] > block_bounds[3]:
-                                continue
-                            if not footprint.intersects(block_geom):
-                                continue
-                            remaining = inside & (alpha == 0)
-                            if not remaining.any():
-                                break
-                            classes = scl_vrt.read(1, window=window)
-                            excluded = dilate_mask(
-                                np.isin(classes, list(CLOUD_CLASSES)), radius=2
-                            )
-                            valid = ~excluded
-                            valid &= remaining
-                            if not valid.any():
-                                continue
-                            values = visual_vrt.read((1, 2, 3), window=window)
-                            valid &= np.all(values > 0, axis=0)
-                            valid &= ~dilate_mask(spectral_cloud(values), radius=1)
-                            if not valid.any():
-                                continue
-                            # Highlight rolloff: Sentinel-2 visual desert is
-                            # blown white in the field; compress only the top
-                            # of the range (255->191, 200->177, 128->120) so
-                            # sand/rock detail survives, shadows untouched.
-                            tone = values[:, valid].astype(np.float32)
-                            rgb[:, valid] = np.clip(tone * (1.0 - 0.25 * (tone / 255.0) ** 2), 0, 255).astype(np.uint8)
-                            alpha[valid] = 255
-                        clear_pixels += int((alpha > 0).sum())
-                        write_rgba_block(dst, rgb, alpha, window)
-                        dst.update_tags(
-                            AREA_OR_POINT="Area",
-                            CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,7,8,9,10,11 excluded, mask dilated 2px, plus spectral cloud screen; clearest of up to six scenes per MGRS tile over two years",
-                        )
-    finally:
-        for _scene, visual, scl, visual_vrt, scl_vrt, _footprint, _fb in opened:
-            visual_vrt.close()
-            scl_vrt.close()
-            visual.close()
-            scl.close()
-
+    workers = int(os.environ.get(
+        "SATELLITE_WORKERS", min(4, os.cpu_count() or 1)))
+    workers = max(1, min(workers, len(tasks)))
+    print(
+        f"Satellite mosaic: {len(tasks)} strips, {workers} workers, "
+        f"{len(scenes)} scenes", flush=True)
+    results = []
+    if workers == 1:
+        for task in tasks:
+            result = _build_strip(task)
+            results.append(result)
+            print(
+                f"Strip row {result['row']} done"
+                f"{' (cached)' if result['cached'] else ''}", flush=True)
+    else:
+        with concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers) as pool:
+            futures = [pool.submit(_build_strip, task) for task in tasks]
+            for future in concurrent.futures.as_completed(futures):
+                result = future.result()
+                results.append(result)
+                print(
+                    f"Strip row {result['row']} done"
+                    f"{' (cached)' if result['cached'] else ''}",
+                    flush=True)
+    results.sort(key=lambda r: r["row"])
+    clear_pixels = sum(r["clearPixels"] for r in results)
+    boundary_pixels = sum(r["boundaryPixels"] for r in results)
     if boundary_pixels <= 0:
         raise ValueError("No Oman boundary pixels were represented in the output grid")
     coverage = clear_pixels / boundary_pixels * 100.0
-    required = max(float(args.minimum_clear_coverage),
-                   DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT)
+    required = required_clear_coverage(args.minimum_clear_coverage)
+    print(
+        f"Clear-pixel coverage {coverage:.4f}% (required {required:.2f}%)",
+        flush=True)
     if coverage < required:
         raise ValueError(
             f"Clear-pixel coverage {coverage:.2f}% is below required "
             f"{required:.2f}%; refusing package"
         )
 
-    # JPEG quality 85 keeps native detail in the zoom-14 pack
-    # where PNG at this resolution would exceed it several times over;
-    # explicit zoom bounds pin the full 5-14 pyramid. Average resampling is
-    # the correct area sampling for zoom-out overviews: cubic/linear double
-    # smoothing was part of the zoom-out blur reported in the field.
+    # The MBTILES driver builds the whole MINZOOM..MAXZOOM pyramid in
+    # this one pass; the former separate gdaladdo run rebuilt the
+    # overviews a second time and was a large share of the timeout.
+    subprocess.run(
+        ["gdalbuildvrt", "-overwrite", str(mosaic_vrt)]
+        + [r["path"] for r in results],
+        check=True,
+    )
+    env = dict(os.environ, GDAL_CACHEMAX="1024")
     subprocess.run([
-        "gdal_translate", "-of", "MBTILES", "-co", "TILE_FORMAT=JPEG",
-        "-co", "QUALITY=85", "-co", f"MINZOOM={MIN_TILE_ZOOM}",
+        "gdal_translate", "-of", "MBTILES",
+        "-multi", "-wo", "NUM_THREADS=ALL_CPUS",
+        "-co", "TILE_FORMAT=JPEG", "-co", "QUALITY=85",
+        "-co", f"MINZOOM={MIN_TILE_ZOOM}",
         "-co", f"MAXZOOM={MAX_TILE_ZOOM}",
-        "-co", "RESAMPLING=AVERAGE", str(mosaic), str(mbtiles),
-    ], check=True)
-    subprocess.run([
-        "gdaladdo", "-r", "average", str(mbtiles),
-        *(str(factor) for factor in OVERVIEW_FACTORS),
-    ], check=True)
+        "-co", "RESAMPLING=AVERAGE", str(mosaic_vrt), str(mbtiles),
+    ], check=True, env=env)
     subprocess.run(["pmtiles", "convert", str(mbtiles), str(pmtiles)], check=True)
     tile_info = validate_pmtiles(pmtiles)
     if pmtiles.stat().st_size > MAX_PACKAGE_BYTES:
@@ -339,7 +506,7 @@ def build(args: argparse.Namespace) -> dict:
     manifest = {
         "packageSchemaVersion": 1,
         "packageId": "oman-satellite-sentinel2",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".5",  # revision: cloud-free mosaic (two-year clearest scenes, dilated SCL + spectral screen, 99% gate); hybrid inherits .5
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".5",
         "dataUpdatedAt": latest or dt.datetime.now(dt.timezone.utc).isoformat(),
         "region": "OM", "layerType": "satellite",
         "sources": [{
@@ -364,27 +531,36 @@ def build(args: argparse.Namespace) -> dict:
         "dataQuality": {
             "nativeResolutionMetres": 10,
             "processingResolutionMetres": RESOLUTION_METRES,
-            "crs": "EPSG:3857", "cloudMask": "Sentinel-2 SCL dilated 2px plus spectral cloud screen, clearest-scene compositing",
+            "crs": "EPSG:3857",
+            "cloudMask": "Sentinel-2 SCL dilated 2px plus spectral cloud screen, clearest-scene compositing",
             "maskedSclClasses": sorted(CLOUD_CLASSES),
             "selectedSceneCount": len(scenes),
             "clearPixelCoveragePercent": round(coverage, 4),
-            "clearPixelCount": clear_pixels, "boundaryPixelCount": boundary_pixels,
-            "tileCount": tile_info["tileCount"], "minZoom": tile_info["minZoom"],
+            "clearPixelCount": clear_pixels,
+            "boundaryPixelCount": boundary_pixels,
+            "tileCount": tile_info["tileCount"],
+            "minZoom": tile_info["minZoom"],
             "maxZoom": tile_info["maxZoom"],
             "coverageMethod": "Valid non-cloud SCL pixels inside geoBoundaries Oman ADM0; not scene footprint union.",
         },
     }
     temporary = output.with_suffix(output.suffix + ".tmp")
     try:
-        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as archive:
-            archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+        with zipfile.ZipFile(
+                temporary, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr(
+                "manifest.json",
+                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
             archive.write(pmtiles, "assets/oman-satellite.pmtiles")
+        # One streaming pass verifies both CRC and SHA-256; the former
+        # testzip()+read() read the whole package twice.
         with zipfile.ZipFile(temporary) as archive:
-            if archive.testzip() is not None:
-                raise ValueError("Satellite package ZIP failed CRC verification")
             stored = json.loads(archive.read("manifest.json"))
-            digest = hashlib.sha256(archive.read("assets/oman-satellite.pmtiles")).hexdigest()
-            if digest != stored["assets"][0]["sha256"]:
+            digest = hashlib.sha256()
+            with archive.open("assets/oman-satellite.pmtiles") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != stored["assets"][0]["sha256"]:
                 raise ValueError("Satellite PMTiles checksum mismatch")
         temporary.replace(output)
     finally:
@@ -393,8 +569,10 @@ def build(args: argparse.Namespace) -> dict:
         "package": str(output), "packageBytes": output.stat().st_size,
         "sha256": sha256(output), "sceneCount": len(scenes),
         "clearPixelCoveragePercent": round(coverage, 4),
-        "boundaryPixelCount": boundary_pixels, "clearPixelCount": clear_pixels,
-        "grid": {"width": width, "height": height, "resolutionMetres": RESOLUTION_METRES},
+        "boundaryPixelCount": boundary_pixels,
+        "clearPixelCount": clear_pixels,
+        "grid": {"width": width, "height": height,
+                 "resolutionMetres": RESOLUTION_METRES},
         "tileInfo": tile_info,
     }
 
@@ -403,7 +581,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audit", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--minimum-clear-coverage", type=float, default=DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT)
+    parser.add_argument(
+        "--minimum-clear-coverage", type=float,
+        default=DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT)
     args = parser.parse_args()
     if not 1 <= args.minimum_clear_coverage <= 100:
         parser.error("--minimum-clear-coverage must be between 1 and 100")

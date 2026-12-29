@@ -1,9 +1,6 @@
-import json
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
-from unittest.mock import patch
 
 from rasterio.transform import from_origin
 from rasterio.windows import Window
@@ -11,14 +8,41 @@ from rasterio.io import MemoryFile
 import numpy as np
 
 from scripts.build_oman_satellite_package import (
-    CLOUD_CLASSES, DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, prepare_scenes, validate_asset_url, validate_pmtiles, window_transform,
-    write_rgba_block,
+    CLOUD_CLASSES, DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, TONE_LUT,
+    prepare_scenes, required_clear_coverage, validate_asset_url,
+    validate_pmtiles, window_transform, write_rgba_block,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = (ROOT / "scripts/build_oman_satellite_package.py").read_text(
+    encoding="utf-8")
 
 
 class OmanSatellitePackageTests(unittest.TestCase):
     def test_default_clear_pixel_coverage_gate_is_ninety_nine_percent(self):
         self.assertEqual(DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, 99.0)
+
+    def test_workflow_ninety_is_raised_to_ninety_nine_floor(self):
+        # The workflow still passes --minimum-clear-coverage 90; the
+        # builder must enforce 99 regardless.
+        self.assertEqual(required_clear_coverage(90), 99.0)
+        self.assertEqual(required_clear_coverage(99), 99.0)
+        self.assertEqual(required_clear_coverage(99.5), 99.5)
+
+    def test_mosaic_builds_parallel_resumable_strips(self):
+        self.assertIn("ProcessPoolExecutor", SCRIPT)
+        self.assertIn("_cached_strip", SCRIPT)
+        self.assertIn("STRIP_CACHE_VERSION", SCRIPT)
+        self.assertIn('"compress": "ZSTD"', SCRIPT)
+        # The MBTILES pass builds the pyramid; no second gdaladdo pass.
+        self.assertNotIn('"gdaladdo"', SCRIPT)
+        self.assertIn("NUM_THREADS=ALL_CPUS", SCRIPT)
+
+    def test_tone_lut_matches_highlight_rolloff_curve(self):
+        self.assertEqual(int(TONE_LUT[255]), 191)
+        self.assertEqual(int(TONE_LUT[200]), 177)
+        self.assertEqual(int(TONE_LUT[128]), 120)
+        self.assertEqual(int(TONE_LUT[0]), 0)
 
     def test_window_transform_receives_window_before_base_transform(self):
         base = from_origin(100, 200, 10, 10)
