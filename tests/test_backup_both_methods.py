@@ -29,8 +29,8 @@ def canonical(value):
 
 class BackupBothMethodsTest(unittest.TestCase):
     def test_version_bumped(self):
-        self.assertIn('versionName = "1.129.0"', GRADLE)
-        self.assertIn("versionCode = 130", GRADLE)
+        self.assertIn('versionName = "1.130.0"', GRADLE)
+        self.assertIn("versionCode = 131", GRADLE)
 
     def test_file_backup_is_versioned_validated_and_checksummed(self):
         for token in [
@@ -166,3 +166,32 @@ class BackupBothMethodsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class RestoreNamesBlackMapRegressionTest(unittest.TestCase):
+    def test_legacy_backup_checksum_raw_or_sanitised(self):
+        self.assertIn("canonical(rawData)", BACKUP)
+        self.assertIn("canonical(data)", BACKUP)
+        self.assertIn("older backup is rejected", BACKUP)
+        # Simulate a pre-font backup: checksum over raw data without
+        # textSizeSp/colorHex differs from sanitised data, so raw
+        # verification is the deciding path.
+        raw = {"savedPlaces": [{"id": 1, "name": "اسم"}]}
+        sanitised = {"savedPlaces": [{"id": 1, "name": "اسم",
+                                      "textSizeSp": 14.0,
+                                      "colorHex": "#4A148C"}]}
+        self.assertNotEqual(
+            hashlib.sha256(canonical(raw).encode()).hexdigest(),
+            hashlib.sha256(canonical(sanitised).encode()).hexdigest())
+
+    def test_restore_readback_and_id_repair(self):
+        self.assertIn("لم تُقرأ البيانات المستعادة بعد حفظها", BACKUP)
+        self.assertIn("assign a", BACKUP)
+        self.assertIn("rawId", BACKUP)
+
+    def test_black_map_silent_recovery(self):
+        self.assertIn("styleFileReferencesExist", MAIN)
+        self.assertIn("styleSilentRecoveryFor", MAIN)
+        self.assertIn("10000L", MAIN)
+        self.assertIn("setBackgroundColor", MAIN)
+        self.assertIn("Sequential, not one async waiter", MAIN)
+        self.assertIn("rawSnapshot", MAIN)

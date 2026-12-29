@@ -1,4 +1,4 @@
-"""1.129.0: layer switching very slow now, sometimes hangs (Hilal).
+"""1.130.0: layer switching very slow now, sometimes hangs (Hilal).
 
 Audit of the recent startup/layers fixes found the causes:
 - prebuilding other layers waited 8 s, spaced builds 750 ms,
@@ -34,9 +34,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class LayerSwitchFastAgainTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 130", GRADLE)
-        self.assertIn('versionName = "1.129.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.129.0")', MAIN)
+        self.assertIn("versionCode = 131", GRADLE)
+        self.assertIn('versionName = "1.130.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.130.0")', MAIN)
 
     def test_prebuild_all_four_without_giving_up(self):
         self.assertIn("delay(2000L)", MAIN)

@@ -815,6 +815,19 @@ private fun RoadTrackerApp(
                 .build()
         }
     }
+    // A saved/disk style that points at a deleted labels, glyph,
+    // pack or clear-area file can leave MapLibre on a black screen
+    // with no callback at all. Reject it before handing it over so
+    // the layer rebuilds from the packs that are really present.
+    fun styleFileReferencesExist(json: String): Boolean {
+        val pattern = Regex("file://([^\"\\]+)")
+        return pattern.findAll(json).all { match ->
+            val rawPath = match.groupValues[1]
+                .substringBefore("{")
+                .trimEnd('/')
+            rawPath.isBlank() || java.io.File(rawPath).exists()
+        }
+    }
     fun lastLayerStyleFile(): java.io.File =
         java.io.File(context.filesDir, "last-offline-layer-style.json")
     fun readLastLayerStyle(packageId: String?): String? {
@@ -830,7 +843,8 @@ private fun RoadTrackerApp(
             // the string MapLibre is about to parse itself (OOM).
             if (json.contains("\"version\":8") &&
                 json.contains("\"sources\"") && json.contains("\"layers\"") &&
-                json.contains("\"mapLabelRulesVersion\":" + MAP_LABEL_RULES_VERSION)
+                json.contains("\"mapLabelRulesVersion\":" + MAP_LABEL_RULES_VERSION) &&
+                styleFileReferencesExist(json)
             ) json else null
         }.getOrNull()
     }
@@ -1126,6 +1140,7 @@ private fun RoadTrackerApp(
         }
     }
     var styleFailureHandledFor by remember { mutableStateOf<String?>(null) }
+    var styleSilentRecoveryFor by remember { mutableStateOf<Int?>(null) }
     var lastAppliedMaxZoom by remember { mutableStateOf<Double?>(null) }
     // Identity of the downloaded-area set: any download, upgrade
     // or delete changes it and rebuilds satellite/hybrid styles
@@ -1190,7 +1205,8 @@ private fun RoadTrackerApp(
     var savedPlaces by remember { mutableStateOf<List<SavedPlace>>(emptyList()) }
     var userNamesLoaded by remember { mutableStateOf(false) }
     fun loadSavedPlaces(): List<SavedPlace> = runCatching {
-        val array = JSONArray(savedPlacesPreferences.getString("items", "[]") ?: "[]")
+        val rawSnapshot = savedPlacesPreferences.getString("items", "[]") ?: "[]"
+        val array = JSONArray(rawSnapshot)
         val parsed = (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
             val lat = item.optDouble("latitude", Double.NaN)
@@ -1212,7 +1228,13 @@ private fun RoadTrackerApp(
                 put("textSizeSp", place.textSizeSp.toDouble())
                 put("colorHex", place.colorHex)
             }) }
-            savedPlacesPreferences.edit().putString("items", migrated.toString()).apply()
+            // Never let a slow first load overwrite a restore that
+            // landed while it was parsing: write the migration only
+            // if the stored value is still the snapshot we read.
+            if (savedPlacesPreferences.getString("items", "[]") == rawSnapshot) {
+                savedPlacesPreferences.edit()
+                    .putString("items", migrated.toString()).apply()
+            }
         }
         unique
     }.getOrDefault(emptyList())
@@ -1459,6 +1481,27 @@ private fun RoadTrackerApp(
                     workInfo.state == WorkInfo.State.BLOCKED
             }
             val now = System.currentTimeMillis()
+            // Black screen with no style callback: silently drop
+            // the saved/disk style and rebuild once after 10 s,
+            // instead of leaving Hilal on black until the 30 s
+            // card. No card is shown for this recovery.
+            if (!downloadActive && !mapStyleReady &&
+                styleSilentRecoveryFor != generation &&
+                now - mapStyleLoadStartedAt >= 10000L
+            ) {
+                styleSilentRecoveryFor = generation
+                lastAppliedStyleJson = null
+                Thread {
+                    runCatching { lastLayerStyleFile().delete() }
+                    runCatching {
+                        context.cacheDir.listFiles()
+                            ?.filter { it.name.startsWith("layer-style-") }
+                            ?.forEach { it.delete() }
+                    }
+                }.start()
+                clearAreaStyleTick++
+                return@LaunchedEffect
+            }
             if (!downloadActive &&
                 now - waitStartedAt >= 30000L &&
                 now - mapStyleLoadStartedAt >= 30000L
@@ -3369,7 +3412,8 @@ val installed = stream.use {
                     file.readText(Charsets.UTF_8).takeIf {
                         it.contains("\"version\":8") &&
                             it.contains("\"sources\"") &&
-                            it.contains("\"layers\"")
+                            it.contains("\"layers\"") &&
+                            styleFileReferencesExist(it)
                     }
                 }
             }.getOrNull()
@@ -3587,11 +3631,12 @@ val installed = stream.use {
         // pack starved the phone and the app hung. The tapped
         // layer builds through buildLayerStyle's own dedupe, so
         // yielding here never delays his switch.
-        val prewarmGate = Semaphore(1)
-        coroutineScope {
-            packs.filter { it.packageId != activeOfflineMapPackageId }
-                .map { pack ->
-                async(Dispatchers.IO) {
+        // Sequential, not one async waiter per layer: piled-up
+        // delay loops plus builds starved startup (black/hang).
+        for (pack in packs.filter {
+            it.packageId != activeOfflineMapPackageId
+        }) {
+            withContext(Dispatchers.IO) {
                     val key = layerStyleCacheKey(
                         pack.packageId, clearAreasSignature
                     )
@@ -3602,7 +3647,7 @@ val installed = stream.use {
                         while (mapStyleLoadInProgress &&
                             pack.packageId != activeOfflineMapPackageId
                         ) delay(150L)
-                        prewarmGate.withPermit {
+                        run {
                             // Never prewarm into a nearly full heap:
                             // the tapped layer still builds on demand
                             // through buildLayerStyle, so skipping
@@ -3617,8 +3662,7 @@ val installed = stream.use {
                             }
                         }
                     }
-                }
-            }.awaitAll()
+            }
         }
     }
 
@@ -3789,6 +3833,8 @@ val installed = stream.use {
     val lifecycleOwner = LocalLifecycleOwner.current
     val mapView = remember {
         MapView(context).apply {
+            // Never a black rectangle while the first style loads.
+            setBackgroundColor(android.graphics.Color.rgb(233, 230, 223))
             onCreate(null)
             addOnDidFailLoadingMapListener { _ ->
                 // Regression found in audit: mapInstance used to be
@@ -4919,7 +4965,10 @@ val installed = stream.use {
 
     MaterialTheme {
         Scaffold { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
+            Box(
+                Modifier.fillMaxSize().padding(padding)
+                    .background(Color(0xFFE9E6DF))
+            ) {
                 AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
                 if (mapStartupTimedOut) {
                     Card(
@@ -8110,7 +8159,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.129.0")
+                        Text("الإصدار 1.130.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

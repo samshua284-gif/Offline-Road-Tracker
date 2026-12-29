@@ -1,4 +1,4 @@
-"""1.129.0: folded name list keeps last two added; sizes 14/16/18/22."""
+"""1.130.0: folded name list keeps last two added; sizes 14/16/18/22."""
 import pathlib, unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").read_text(encoding="utf-8")
@@ -63,9 +63,9 @@ class NameManagerLastTwoSizesTest(unittest.TestCase):
         self.assertIn("textHaloBlur(0.5f)", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 130", GRADLE)
-        self.assertIn('versionName = "1.129.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.129.0")', MAIN)
+        self.assertIn("versionCode = 131", GRADLE)
+        self.assertIn('versionName = "1.130.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.130.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

@@ -103,7 +103,16 @@ internal class BackupManager(context: Context) {
         require(expectedChecksum.matches(Regex("[0-9a-fA-F]{64}"))) {
             "بصمة النسخة الاحتياطية مفقودة أو غير صالحة"
         }
-        require(sha256(canonical(data)).equals(expectedChecksum, ignoreCase = true)) {
+        // Backups made before per-name font size/colour (and other
+        // optional fields) carry a checksum over the raw data as
+        // written then. Sanitising adds today's defaults, so verify
+        // against the raw data first and the sanitised form second;
+        // otherwise every older backup is rejected as "damaged" and
+        // its names never restore (field report, manager showed 0).
+        val checksumOk =
+            sha256(canonical(rawData)).equals(expectedChecksum, ignoreCase = true) ||
+                sha256(canonical(data)).equals(expectedChecksum, ignoreCase = true)
+        require(checksumOk) {
             "النسخة الاحتياطية تالفة أو معدّلة؛ لم يتم تغيير أي بيانات"
         }
         return ParsedBackup(data, summary(createdAt, data))
@@ -263,12 +272,22 @@ internal class BackupManager(context: Context) {
 
     private fun sanitizePlaces(raw: JSONArray): JSONArray {
         val out = JSONArray()
+        val usedIds = mutableSetOf<Long>()
+        var nextId = 1L
         for (index in 0 until raw.length()) {
             val item = raw.optJSONObject(index)
                 ?: throw IllegalArgumentException("اسم محفوظ غير صالح في النسخة")
-            val id = longValue(item, "id")
+            val rawId = longValue(item, "id", 0L)
             val name = stringValue(item, "name", 200)
-            require(id > 0L && name.isNotBlank()) { "اسم محفوظ غير صالح في النسخة" }
+            require(name.isNotBlank()) { "اسم محفوظ غير صالح في النسخة" }
+            // Older names may carry id 0 or a repeated id; assign a
+            // fresh positive id instead of rejecting the whole backup
+            // and losing every restored name with it.
+            val id = if (rawId > 0L && usedIds.add(rawId)) rawId else {
+                while (!usedIds.add(nextId)) nextId++
+                nextId++
+            }
+            nextId = maxOf(nextId, id + 1)
             out.put(
                 JSONObject()
                     .put("id", id)
@@ -341,18 +360,25 @@ internal class BackupManager(context: Context) {
 
     private fun sanitizeDirections(raw: JSONArray): JSONArray {
         val out = JSONArray()
+        val usedIds = mutableSetOf<Long>()
+        var nextId = 1L
         for (index in 0 until raw.length()) {
             val item = raw.optJSONObject(index)
                 ?: throw IllegalArgumentException("اتجاه محفوظ غير صالح في النسخة")
-            val id = longValue(item, "id")
+            val rawId = longValue(item, "id", 0L)
             val name = stringValue(item, "name", 200)
             val distance = doubleValue(item, "distanceMeters", 0.0)
             val estimated = longValue(item, "estimatedSeconds", 0L)
             val mode = stringValue(item, "travelMode", 40)
                 .ifBlank { "walking" }
-            require(id > 0L && name.isNotBlank()) {
+            require(name.isNotBlank()) {
                 "اتجاه محفوظ غير صالح في النسخة"
             }
+            val id = if (rawId > 0L && usedIds.add(rawId)) rawId else {
+                while (!usedIds.add(nextId)) nextId++
+                nextId++
+            }
+            nextId = maxOf(nextId, id + 1)
             require(distance in 0.0..10_000_000.0) {
                 "مسافة اتجاه غير صالحة في النسخة"
             }
@@ -846,6 +872,19 @@ internal class BackupManager(context: Context) {
                 }
             }
             check(editor.commit()) { "تعذر حفظ الإعدادات المستعادة" }
+            // Read every store back before declaring success: a
+            // restore that reports success while the name manager
+            // still shows 0 must fail here and roll back instead.
+            check(
+                JSONArray(placesPrefs.getString("items", "[]") ?: "[]")
+                    .length() == places.length() &&
+                    JSONArray(placesPrefs.getString("overrides", "[]") ?: "[]")
+                        .length() == overrides.length() &&
+                    JSONArray(directionsPrefs.getString("items", "[]") ?: "[]")
+                        .length() == directions.length() &&
+                    JSONArray(routesPrefs.getString("items", "[]") ?: "[]")
+                        .length() == routes.length()
+            ) { "لم تُقرأ البيانات المستعادة بعد حفظها" }
         } catch (error: Throwable) {
             // Roll every store back. A failed restore must leave the phone
             // exactly as it was, including downloaded clear-area tiles.

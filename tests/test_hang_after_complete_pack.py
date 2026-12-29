@@ -9,9 +9,9 @@ DRIVE = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/GoogleDriveBac
 
 class HangAfterCompletePackTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 130", GRADLE)
-        self.assertIn('versionName = "1.129.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.129.0")', MAIN)
+        self.assertIn("versionCode = 131", GRADLE)
+        self.assertIn('versionName = "1.130.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.130.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_style_cache_thread_safe(self):
@@ -32,8 +32,8 @@ class HangAfterCompletePackTest(unittest.TestCase):
         self.assertIn("PLACES_SEED_VERSION", key_part)
 
     def test_prewarm_capped_and_yields_to_user_switch(self):
-        self.assertIn("val prewarmGate = Semaphore(1)", MAIN)
-        self.assertIn("prewarmGate.withPermit", MAIN)
+        self.assertIn("Sequential, not one async waiter", MAIN)
+        self.assertIn("for (pack in packs.filter", MAIN)
         self.assertIn("while (mapStyleLoadInProgress &&", MAIN)
 
     def test_email_display_preserved(self):
