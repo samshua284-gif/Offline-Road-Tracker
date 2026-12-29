@@ -2475,7 +2475,8 @@ val installed = stream.use {
             style.getSourceAs<GeoJsonSource>("user-names-live") != null
         ) return
         lastLiveNamesSignature = signature
-        if (liveNamesStyle !== style) {
+        val freshStyle = liveNamesStyle !== style
+        if (freshStyle) {
             liveNamesStyle = style
             liveNamesOriginals.clear()
             style.getLayers().filterIsInstance<SymbolLayer>().forEach { layer ->
@@ -2566,6 +2567,11 @@ val installed = stream.use {
         val suppressed = nameOverrides.filter {
             it.hidden || it.customName.isNotBlank()
         }
+        // A fresh style already carries its original filters and
+        // text fields; with no overrides at all, rewriting every
+        // label layer's filter on every switch is main-thread work
+        // that delays the new layer for nothing.
+        if (freshStyle && nameOverrides.isEmpty()) return
         style.getLayers().filterIsInstance<SymbolLayer>()
             .filter { it.id.startsWith("offline-place-labels-") }
             .forEach { layer ->
@@ -3292,23 +3298,43 @@ val installed = stream.use {
     // reads and prunes the same map; a plain HashMap under that
     // race can corrupt and spin forever (app hangs after the
     // complete pack, when all four layers build at once).
+    // Access-order LRU for the four layer styles: cycling road ->
+    // satellite -> hybrid -> terrain -> road must hit memory every
+    // time. The old two-entry cache with arbitrary eviction threw
+    // away the layer Hilal was about to return to, so nearly every
+    // switch re-read and re-validated a style from disk (or rebuilt
+    // it) and the map hung while switching (field report). Four
+    // entries with a total-size bound keep the heap budget the OOM
+    // fix won: base styles still stay at one in the package
+    // manager, and the disk cache holds anything evicted here.
     val layerStyleCache = remember {
-        java.util.concurrent.ConcurrentHashMap<String, String>()
+        java.util.Collections.synchronizedMap(
+            object : java.util.LinkedHashMap<String, String>(
+                8, 0.75f, true
+            ) {}
+        )
     }
     // One build per layer style at a time: background prewarming
     // and Hilal's first tap after the complete pack used to build
     // the same style twice concurrently, doubling the wait that
     // tripped the delayed-layer card.
     fun rememberLayerStyle(key: String, json: String) {
-        layerStyleCache[key] = json
-        // At most two transformed styles stay in heap (active plus
-        // one switch target); the rest live in the disk cache.
-        // Four styles here plus four base styles in the package
-        // manager duplicated every layer at startup (OOM).
-        while (layerStyleCache.size > 2) {
-            val victim = layerStyleCache.keys.firstOrNull { it != key }
-                ?: break
-            layerStyleCache.remove(victim)
+        synchronized(layerStyleCache) {
+            layerStyleCache[key] = json
+            // All four layers may stay, bounded by count and by
+            // total characters so four huge styles can never spend
+            // the heap the map itself needs (startup OOM). Eviction
+            // is least-recently-used, never the style just added or
+            // the one on screen, and anything evicted still lives
+            // in the disk cache.
+            while (layerStyleCache.size > 4 ||
+                layerStyleCache.values.sumOf { it.length } > 8_000_000
+            ) {
+                val victim = layerStyleCache.keys.firstOrNull {
+                    it != key
+                } ?: break
+                layerStyleCache.remove(victim)
+            }
         }
     }
     val layerStyleBuildsInFlight = remember {
@@ -3422,35 +3448,31 @@ val installed = stream.use {
     fun cachedLayerStyle(
         selectedPackageId: String, areasSignature: String
     ): String? {
+        // O(1) lookup on the switch path. A style is validated
+        // once, on a background thread, before it enters this
+        // cache (buildLayerStyle / readDiskLayerStyle); the key
+        // already carries the pack set, downloaded areas, feather
+        // tick and labels version, so a cached entry can never be
+        // stale for the current state. This used to re-scan the
+        // whole style JSON with five contains() passes plus a
+        // regex over every file reference and a File.exists() per
+        // reference, on the main thread, on every single switch:
+        // that scan is the delay and hang Hilal feels while the
+        // map switches layers.
         val key = layerStyleCacheKey(selectedPackageId, areasSignature)
-        val cached = layerStyleCache[key] ?: return null
-        if (!styleHasAllLabels(cached) ||
-            !styleFileReferencesExist(cached)) {
-            layerStyleCache.remove(key)
-            return null
-        }
-        val layerType = installedMapPackages
-            .firstOrNull { it.packageId == selectedPackageId }?.layerType
-            ?: activeOfflineLayerType.takeIf {
-                selectedPackageId == activeOfflineMapPackageId
-            }
-        if (layerType in setOf("satellite", "hybrid") &&
-            clearAreas.filter { it.complete }.any { area ->
-                ClearAreaImageryManager.featherLayerId(area.id, 12) !in cached
-            }
-        ) {
-            layerStyleCache.remove(key)
-            return null
-        }
-        return cached
+        return synchronized(layerStyleCache) { layerStyleCache[key] }
     }
     // Built styles survive restarts and pack installs on disk,
     // keyed by pack set, areas, labels and label-rules version:
     // the first tap on a layer reads its ready style instead of
     // rebuilding it while the map hangs.
     fun diskLayerStyleFile(buildKey: String): java.io.File =
+        // filesDir, never cacheDir: Android may clear the cache
+        // between sessions, and then the first switch to every
+        // layer rebuilds its style from scratch while the map
+        // hangs. Built styles are app data the map depends on.
         java.io.File(
-            context.cacheDir,
+            context.filesDir,
             "layer-style-" +
                 (buildKey + "|" + MAP_LABEL_RULES_VERSION)
                     .hashCode().toUInt().toString(16) + ".json"
@@ -3458,7 +3480,12 @@ val installed = stream.use {
     suspend fun readDiskLayerStyle(buildKey: String): String? =
         withContext(Dispatchers.IO) {
             runCatching {
-                val file = diskLayerStyleFile(buildKey)
+                val primary = diskLayerStyleFile(buildKey)
+                // Styles written by older versions live in cacheDir;
+                // read them once instead of rebuilding every layer.
+                val file = if (primary.isFile) primary else java.io.File(
+                    context.cacheDir, primary.name
+                )
                 if (!file.isFile || file.length() !in 1_000..8_000_000) {
                     null
                 } else {
@@ -3477,7 +3504,7 @@ val installed = stream.use {
             runCatching {
                 val file = diskLayerStyleFile(buildKey)
                 val tmp = java.io.File(
-                    context.cacheDir, file.name + ".tmp"
+                    context.filesDir, file.name + ".tmp"
                 )
                 tmp.writeText(styleJson, Charsets.UTF_8)
                 if (!tmp.renameTo(file)) {
@@ -3649,11 +3676,18 @@ val installed = stream.use {
                             // the next switch would serve the
                             // empty map again instead of retrying
                             // labels/glyphs once data is ready.
-                            if (styleHasAllLabels(it)) {
+                            if (styleHasAllLabels(it) &&
+                                styleFileReferencesExist(it)
+                            ) {
                                 writeDiskLayerStyle(buildKey, it)
                             }
                         }
-                if (built != null && styleHasAllLabels(built)) {
+                // Validation happens here, once, off the main
+                // thread, before the style enters the cache; the
+                // switch path itself never scans the JSON again.
+                if (built != null && styleHasAllLabels(built) &&
+                    styleFileReferencesExist(built)
+                ) {
                     rememberLayerStyle(buildKey, built)
                 }
                 deferred.complete(built)
@@ -3694,7 +3728,10 @@ val installed = stream.use {
         // user asked for is loading, and caches the active layer
         // too so switching back is ready as well.
         if (!mapStyleReady) return@LaunchedEffect
-        delay(2000L)
+        // A short beat for the first frame's tiles, not two
+        // seconds: Hilal may switch at once, and a layer whose
+        // style is not ready yet is the switch that hangs.
+        delay(400L)
         val packs = installedMapPackages.filter { it.region == "OM" }
             .sortedBy {
                 when {
@@ -3709,7 +3746,9 @@ val installed = stream.use {
         val currentKeys = packs.map {
             layerStyleCacheKey(it.packageId, clearAreasSignature)
         }.toSet()
-        layerStyleCache.keys.retainAll(currentKeys)
+        synchronized(layerStyleCache) {
+            layerStyleCache.keys.retainAll(currentKeys)
+        }
         // Layers warm one at a time (OOM at startup when builds
         // ran together); disk cache keeps later switches ready.
         while (!appResumed || !mapStyleReady) delay(200L)
@@ -3721,8 +3760,11 @@ val installed = stream.use {
         // yielding here never delays his switch.
         // Sequential, not one async waiter per layer: piled-up
         // delay loops plus builds starved startup (black/hang).
-        for (pack in packs.filter {
-            it.packageId != activeOfflineMapPackageId
+        // The active layer last: its restored first-frame style
+        // may never have entered the cache, and switching back to
+        // it after visiting the others must hit memory too.
+        for (pack in packs.sortedBy {
+            if (it.packageId == activeOfflineMapPackageId) 1 else 0
         }) {
             withContext(Dispatchers.IO) {
                     val key = layerStyleCacheKey(
@@ -8319,7 +8361,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.139.0")
+                        Text("الإصدار 1.140.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

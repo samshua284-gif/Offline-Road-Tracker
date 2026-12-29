@@ -12,9 +12,9 @@ MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt")
 GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 class WorldZoomCleanTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 140", GRADLE)
-        self.assertIn('versionName = "1.139.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.139.0")', MAIN)
+        self.assertIn("versionCode = 141", GRADLE)
+        self.assertIn('versionName = "1.140.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.140.0")', MAIN)
     def test_oman_tint_and_imagery_fade(self):
         self.assertIn('"world-oman-tint"', MGR)
         self.assertIn('.put(4.5).put(0.95).put(6.5).put(0.0)', MGR)

@@ -6,9 +6,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class AllLabelsRestored(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 140", GRADLE)
-        self.assertIn('versionName = "1.139.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.139.0")', MAIN)
+        self.assertIn("versionCode = 141", GRADLE)
+        self.assertIn('versionName = "1.140.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.140.0")', MAIN)
         self.assertIn("MAP_LABEL_RULES_VERSION = 193", MANAGER)
 
     def test_label_less_style_never_served_or_cached(self):
@@ -17,8 +17,8 @@ class AllLabelsRestored(unittest.TestCase):
                        'offline-place-labels-4', 'offline-place-labels-12'):
             self.assertIn(marker, MAIN)
         # saved, memory and disk caches all validate; disk write gated
-        self.assertGreaterEqual(MAIN.count("styleHasAllLabels("), 6)
-        self.assertIn("if (styleHasAllLabels(it))", MAIN)
+        self.assertGreaterEqual(MAIN.count("styleHasAllLabels("), 5)
+        self.assertIn("styleHasAllLabels(it) &&", MAIN)
         self.assertIn("built != null && styleHasAllLabels(built)", MAIN)
 
     def test_labels_file_persistent_and_complete(self):

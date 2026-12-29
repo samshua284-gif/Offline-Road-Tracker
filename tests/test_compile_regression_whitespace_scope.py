@@ -5,8 +5,8 @@ DB=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDat
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class WhitespaceScope(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 140',GRADLE)
-        self.assertIn('versionName = "1.139.0"',GRADLE)
+        self.assertIn('versionCode = 141',GRADLE)
+        self.assertIn('versionName = "1.140.0"',GRADLE)
     def test_top_level_regex_defined_before_use(self):
         self.assertIn('private val whitespaceRegex = Regex("\\\\s+")',DB)
         self.assertLess(DB.index('private val whitespaceRegex'),DB.index('fun cleanBuiltInMapName'))

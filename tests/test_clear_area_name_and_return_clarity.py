@@ -25,15 +25,17 @@ class ClearAreaNameReturnTest(unittest.TestCase):
     def test_clarity_rebuilt_on_return_and_switch(self):
         self.assertIn("clearAreaStyleTick++", MAIN)
         self.assertIn("fun cachedLayerStyle(", MAIN)
-        self.assertIn("featherLayerId(area.id, 12) !in cached", MAIN)
-        self.assertIn("layerStyleCache.remove(key)", MAIN)
+        # Key carries areas signature + feather tick, so a stale
+        # style is a cache miss, never served (no main-thread scan).
+        self.assertIn("selectedPackageId + \"|\" + areasSignature", MAIN)
+        self.assertIn("layerStyleCache.keys.retainAll(currentKeys)", MAIN)
         self.assertIn("buildLayerStyle(selectedPackageId, clearAreasSignature)", MAIN)
         self.assertIn("if (area.complete) {", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 140", GRADLE)
-        self.assertIn('versionName = "1.139.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.139.0")', MAIN)
+        self.assertIn("versionCode = 141", GRADLE)
+        self.assertIn('versionName = "1.140.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.140.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

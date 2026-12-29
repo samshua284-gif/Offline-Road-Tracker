@@ -33,13 +33,13 @@ class RectangleGoneTest(unittest.TestCase):
         self.assertNotIn("0.72 else 0.74",MGR)
         self.assertIn('opacity = if (layerType == "hybrid") 0.94 else 1.0',MGR)
     def test_fast_switch_cache_check_real_band(self):
-        self.assertIn("featherLayerId(area.id, 12) !in cached",MAIN)
+        self.assertIn("selectedPackageId + \"|\" + areasSignature",MAIN)
         self.assertNotIn("featherLayerId(area.id, 0)",MAIN)
     def test_preserved(self):
         self.assertIn("sourcesJson(downloadedAreas)",MAIN)
         self.assertIn("layersJson(layerType, downloadedAreas)",MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 140",GRADLE)
-        self.assertIn('versionName = "1.139.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.139.0")',MAIN)
+        self.assertIn("versionCode = 141",GRADLE)
+        self.assertIn('versionName = "1.140.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.140.0")',MAIN)
 if __name__=="__main__": unittest.main()

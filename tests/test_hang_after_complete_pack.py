@@ -9,15 +9,15 @@ DRIVE = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/GoogleDriveBac
 
 class HangAfterCompletePackTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 140", GRADLE)
-        self.assertIn('versionName = "1.139.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.139.0")', MAIN)
+        self.assertIn("versionCode = 141", GRADLE)
+        self.assertIn('versionName = "1.140.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.140.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_style_cache_thread_safe(self):
         # Background prewarming writes from IO threads while the UI
         # reads/prunes: a plain HashMap can corrupt and spin.
-        self.assertIn("java.util.concurrent.ConcurrentHashMap<String, String>()", MAIN)
+        self.assertIn("java.util.Collections.synchronizedMap(", MAIN)
         self.assertNotIn("val layerStyleCache = remember { mutableMapOf", MAIN)
 
     def test_place_labels_scan_once_and_pack_independent(self):
@@ -33,7 +33,7 @@ class HangAfterCompletePackTest(unittest.TestCase):
 
     def test_prewarm_capped_and_yields_to_user_switch(self):
         self.assertIn("Sequential, not one async waiter", MAIN)
-        self.assertIn("for (pack in packs.filter", MAIN)
+        self.assertIn("for (pack in packs.sortedBy", MAIN)
         self.assertIn("while (mapStyleLoadInProgress &&", MAIN)
 
     def test_email_display_preserved(self):
