@@ -2695,7 +2695,6 @@ val installed = stream.use {
     var pendingBackupSource by remember { mutableStateOf("") }
     var backupReplaceConfirm by remember { mutableStateOf(false) }
     var pendingDriveAction by remember { mutableStateOf("") }
-    var showFirstOpenRestorePrompt by remember { mutableStateOf(false) }
     // Display only: the last Google account that successfully saved or
     // restored. It is never put in a backup file and grants no access;
     // clearing it only hides the line, the next Drive operation shows
@@ -2731,12 +2730,6 @@ val installed = stream.use {
             "اتجاهات محفوظة: ${summary.savedDirections} • " +
             "مسارات محفوظة: ${summary.savedRoutes}\n" +
             "مناطق واضحة (الاسم والحدود فقط): ${summary.clearAreas}"
-    }
-    fun markFirstOpenRestorePromptDone() {
-        appPreferences.edit()
-            .putBoolean("backup_first_open_prompt_done", true)
-            .apply()
-        showFirstOpenRestorePrompt = false
     }
     fun refreshAfterBackupRestore(
         parsed: ParsedBackup,
@@ -2808,7 +2801,6 @@ val installed = stream.use {
         }.start()
         userNamesTick++
         mapInstance?.style?.let { applyLiveNames(it, force = true) }
-        markFirstOpenRestorePromptDone()
         val driveAccountNote = when {
             pendingBackupSource != "Google Drive" -> ""
             googleDriveConnectedEmail.isNotBlank() ->
@@ -3106,43 +3098,6 @@ val installed = stream.use {
                 )
             }
         }.start()
-    }
-
-    // First open after deleting and reinstalling the app: offer restore
-    // once, from a file or from the chosen Google account. It is optional,
-    // never blocks the offline map, and is not repeated after a choice.
-    LaunchedEffect(Unit) {
-        delay(1200L)
-        val hasUserData = withContext(Dispatchers.IO) {
-            fun arrayHasItems(prefsName: String, key: String): Boolean =
-                runCatching {
-                    JSONArray(
-                        context.getSharedPreferences(
-                            prefsName, android.content.Context.MODE_PRIVATE
-                        ).getString(key, "[]") ?: "[]"
-                    ).length() > 0
-                }.getOrDefault(false)
-            arrayHasItems("saved_places", "items") ||
-                arrayHasItems("saved_places", "overrides") ||
-                arrayHasItems("saved_directions", "items") ||
-                arrayHasItems("trip_history", "items") ||
-                clearAreaManager.list().isNotEmpty()
-        }
-        if (hasUserData) {
-            if (!appPreferences.getBoolean(
-                    "backup_first_open_prompt_done", false
-                )
-            ) {
-                appPreferences.edit()
-                    .putBoolean("backup_first_open_prompt_done", true)
-                    .apply()
-            }
-        } else if (!appPreferences.getBoolean(
-                "backup_first_open_prompt_done", false
-            )
-        ) {
-            showFirstOpenRestorePrompt = true
-        }
     }
 
     // If restore happened before the map packs were downloaded, activate
@@ -7377,44 +7332,6 @@ val installed = stream.use {
                 }
             )
         }
-        if (showFirstOpenRestorePrompt && pendingBackupImport == null) {
-            AlertDialog(
-                onDismissRequest = { markFirstOpenRestorePromptDone() },
-                title = { Text("هل لديك نسخة احتياطية؟") },
-                text = {
-                    Text(
-                        "يمكنك استعادة أسمائك المكتوبة والمعدّلة والمخفية " +
-                            "ومساراتك واتجاهاتك وإعداداتك من ملف أو من " +
-                            "Google Drive. ستظهر الأسماء تلقائيًا في الطبقات " +
-                            "الأربع، وبعد تنزيل حزم الخرائط أيضًا. هذا اختياري، " +
-                            "والتطبيق يعمل دون حساب."
-                    )
-                },
-                confirmButton = {
-                    Column {
-                        TextButton(onClick = {
-                            markFirstOpenRestorePromptDone()
-                            backupImportLauncher.launch(
-                                arrayOf(
-                                    "application/json",
-                                    "text/plain",
-                                    "application/octet-stream"
-                                )
-                            )
-                        }) { Text("استعادة من ملف") }
-                        TextButton(onClick = {
-                            markFirstOpenRestorePromptDone()
-                            startGoogleDriveBackup("restore")
-                        }) { Text("استعادة من Google Drive") }
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = {
-                        markFirstOpenRestorePromptDone()
-                    }) { Text("ليس الآن") }
-                }
-            )
-        }
         pendingBackupImport?.let { parsed ->
             if (!backupReplaceConfirm) {
                 AlertDialog(
@@ -8402,7 +8319,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.138.0")
+                        Text("الإصدار 1.139.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

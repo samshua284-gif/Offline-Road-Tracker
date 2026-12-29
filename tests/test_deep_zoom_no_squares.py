@@ -24,7 +24,7 @@ class DeepZoomNoSquaresTest(unittest.TestCase):
         self.assertIn('deepWidthKm(widthKm, bandZoom)', MGR)
         self.assertIn('(12..area.maxZoom.coerceAtLeast(12))', MGR)
     def test_clear_deep_taper_full_detail_centre(self):
-        # 1.138.0: clear tiles are real at every band zoom, so
+        # 1.139.0: clear tiles are real at every band zoom, so
         # no contrast/saturation wash taper (it read as blur at
         # intermediate zoom-out); feathered edges keep the
         # square from printing, grade stays at medium values.
@@ -33,8 +33,8 @@ class DeepZoomNoSquaresTest(unittest.TestCase):
         self.assertIn('.put("raster-resampling", "linear")', MGR)
         self.assertIn('.put("raster-fade-duration", 100)', MGR)
     def test_version(self):
-        self.assertIn("versionCode = 139", GRADLE)
-        self.assertIn('versionName = "1.138.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.138.0")', MAIN)
+        self.assertIn("versionCode = 140", GRADLE)
+        self.assertIn('versionName = "1.139.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.139.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

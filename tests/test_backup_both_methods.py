@@ -29,8 +29,8 @@ def canonical(value):
 
 class BackupBothMethodsTest(unittest.TestCase):
     def test_version_bumped(self):
-        self.assertIn('versionName = "1.138.0"', GRADLE)
-        self.assertIn("versionCode = 139", GRADLE)
+        self.assertIn('versionName = "1.139.0"', GRADLE)
+        self.assertIn("versionCode = 140", GRADLE)
 
     def test_file_backup_is_versioned_validated_and_checksummed(self):
         for token in [
@@ -150,13 +150,15 @@ class BackupBothMethodsTest(unittest.TestCase):
         # A later manual layer/online choice cancels the pending restore layer.
         self.assertGreaterEqual(MAIN.count('.remove("backup_pending_layer_type")'), 5)
 
-    def test_first_open_restore_prompt_optional_once(self):
-        self.assertIn("backup_first_open_prompt_done", MAIN)
-        self.assertIn("هل لديك نسخة احتياطية؟", MAIN)
-        self.assertIn("استعادة من ملف", MAIN)
-        self.assertIn("استعادة من Google Drive", MAIN)
-        self.assertIn("ليس الآن", MAIN)
-        self.assertIn("never blocks the offline map", MAIN)
+    def test_no_startup_restore_prompt_restore_stays_in_settings(self):
+        # Hilal ordered the startup restore prompt removed entirely;
+        # restore remains available only from settings.
+        self.assertNotIn("backup_first_open_prompt_done", MAIN)
+        self.assertNotIn("showFirstOpenRestorePrompt", MAIN)
+        self.assertNotIn("هل لديك نسخة احتياطية؟", MAIN)
+        self.assertIn("النسخ الاحتياطي والاستعادة", MAIN)
+        self.assertIn("استيراد واستعادة من ملف", MAIN)
+        self.assertIn("استعادة نسخة من Google Drive", MAIN)
 
     def test_no_real_name_or_secret_in_new_backup_code(self):
         combined = BACKUP + DRIVE

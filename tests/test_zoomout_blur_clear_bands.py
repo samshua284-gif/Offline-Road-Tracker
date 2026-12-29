@@ -1,4 +1,4 @@
-"""1.138.0: blur at zoom-out, clear only at maximum zoom (Hilal).
+"""1.139.0: blur at zoom-out, clear only at maximum zoom (Hilal).
 
 Cause: clear-area underlay bands declared tileSize 512 while their
 tiles are really 256px, so MapLibre covered the camera with tiles
@@ -51,10 +51,10 @@ class ZoomOutBlurClearBandsTest(unittest.TestCase):
         self.assertIn("MAP_LABEL_RULES_VERSION = 193", PKG)
 
     def test_version(self):
-        self.assertIn("versionCode = 139", GRADLE)
-        self.assertIn('versionName = "1.138.0"', GRADLE)
+        self.assertIn("versionCode = 140", GRADLE)
+        self.assertIn('versionName = "1.139.0"', GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.138.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.139.0")', MAIN)
 
 
 if __name__ == "__main__":
