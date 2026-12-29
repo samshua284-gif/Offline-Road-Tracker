@@ -25,7 +25,7 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("keepScreenAwakeActive(", follow)
         self.assertIn("maxOf(map.cameraPosition.zoom, 15.0)", follow)
         # Heading-up: route ahead points up, dot centred, zoom kept.
-        self.assertIn(".target(point)", follow)
+        self.assertIn(".target(headingUpCameraTarget(point, bearing, aheadMeters))", follow)
         self.assertIn(".bearing(bearing)", follow)
 
     def test_stop_names_and_saves_route(self):
@@ -51,9 +51,9 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 148", GRADLE)
-        self.assertIn('versionName = "1.147.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.147.0")', MAIN)
+        self.assertIn("versionCode = 149", GRADLE)
+        self.assertIn('versionName = "1.148.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.148.0")', MAIN)
 
 
 if __name__ == "__main__":

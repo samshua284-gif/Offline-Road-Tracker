@@ -26,9 +26,9 @@ def smooth(current, desired):
 
 class HeadingUpScreenAwakeTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.147.0"', GRADLE)
-        self.assertIn("versionCode = 148", GRADLE)
-        self.assertIn("الإصدار 1.147.0", MAIN)
+        self.assertIn('versionName = "1.148.0"', GRADLE)
+        self.assertIn("versionCode = 149", GRADLE)
+        self.assertIn("الإصدار 1.148.0", MAIN)
 
     def test_smoothing_measured(self):
         # Turns toward the route, capped, no spin from jitter,
@@ -60,7 +60,7 @@ class HeadingUpScreenAwakeTest(unittest.TestCase):
         self.assertIn("goToRoutePoints, goToNearestIndex", follow)
         self.assertIn("travelBearing(routePoints, point)", follow)
         self.assertIn(".bearing(bearing)", follow)
-        self.assertIn(".target(point)", follow)
+        self.assertIn(".target(headingUpCameraTarget(point, bearing, aheadMeters))", follow)
         self.assertIn("map.cameraPosition.zoom", follow)
         self.assertIn("headingUpBearing = null", follow)
 

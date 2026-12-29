@@ -349,6 +349,29 @@ internal fun smoothHeadingBearing(current: Double, desired: Double): Double {
     val step = (diff * 0.4).coerceIn(-30.0, 30.0)
     return (current + step + 360.0) % 360.0
 }
+// Camera target ahead of Hilal along the route bearing, so his
+// blue dot sits below screen centre and above the trip panel while
+// the route ahead fills the upper screen (heading-up).
+internal fun headingUpCameraTarget(
+    point: LatLng, bearing: Double, aheadMeters: Double
+): LatLng {
+    val angular = aheadMeters / 6371000.0
+    val theta = Math.toRadians(bearing)
+    val lat1 = Math.toRadians(point.latitude)
+    val lon1 = Math.toRadians(point.longitude)
+    val lat2 = kotlin.math.asin(
+        kotlin.math.sin(lat1) * kotlin.math.cos(angular) +
+            kotlin.math.cos(lat1) * kotlin.math.sin(angular) *
+            kotlin.math.cos(theta)
+    )
+    val lon2 = lon1 + kotlin.math.atan2(
+        kotlin.math.sin(theta) * kotlin.math.sin(angular) *
+            kotlin.math.cos(lat1),
+        kotlin.math.cos(angular) -
+            kotlin.math.sin(lat1) * kotlin.math.sin(lat2)
+    )
+    return LatLng(Math.toDegrees(lat2), Math.toDegrees(lon2))
+}
 // Bearing from Hilal toward a point about 60 m ahead on the route
 // he is following, so bends ahead already lean the map their way.
 // Null when the route end is too close to name a direction.
@@ -5072,7 +5095,7 @@ val installed = stream.use {
     // the screen, the blue dot centred above the trip panel and
     // Hilal's zoom preserved. Pausing stops the follow and the
     // turning; the compass button still returns the map to north.
-    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, goToTargetPoint, goToPaused, goToRoutePoints) {
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
         map.style?.let { style ->
@@ -5099,19 +5122,27 @@ val installed = stream.use {
             }?.let { routeBearingDegrees(point, it) }
             else -> travelBearing(routePoints, point)
         }
-        val currentBearing = headingUpBearing ?: map.cameraPosition.bearing
-        val bearing = desiredBearing?.let {
-            smoothHeadingBearing(currentBearing, it)
-        } ?: currentBearing
+        // First heading-up frame of a trip turns straight to the
+        // route direction (smoothly animated below); later frames
+        // ease by the capped step so bends never jerk the map.
+        val bearing = desiredBearing?.let { desired ->
+            headingUpBearing?.let { smoothHeadingBearing(it, desired) }
+                ?: desired
+        } ?: (headingUpBearing ?: map.cameraPosition.bearing)
         headingUpBearing = bearing
         val zoom = if (!recordingFollowZoomDone) {
             recordingFollowZoomDone = true
             maxOf(map.cameraPosition.zoom, 15.0)
         } else map.cameraPosition.zoom
+        // Dot centred above the trip panel: aim the camera ahead
+        // of Hilal along the route by 18% of the screen height.
+        val aheadMeters = map.projection
+            .getMetersPerPixelAtLatitude(point.latitude) *
+            map.height * 0.18
         map.animateCamera(
             org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                 org.maplibre.android.camera.CameraPosition.Builder(map.cameraPosition)
-                    .target(point)
+                    .target(headingUpCameraTarget(point, bearing, aheadMeters))
                     .zoom(zoom)
                     .bearing(bearing)
                     .build()
@@ -8488,7 +8519,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.147.0")
+                        Text("الإصدار 1.148.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
