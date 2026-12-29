@@ -26,9 +26,9 @@ def smooth(current, desired):
 
 class HeadingUpScreenAwakeTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.143.0"', GRADLE)
-        self.assertIn("versionCode = 144", GRADLE)
-        self.assertIn("الإصدار 1.143.0", MAIN)
+        self.assertIn('versionName = "1.144.0"', GRADLE)
+        self.assertIn("versionCode = 145", GRADLE)
+        self.assertIn("الإصدار 1.144.0", MAIN)
 
     def test_smoothing_measured(self):
         # Turns toward the route, capped, no spin from jitter,

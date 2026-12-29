@@ -50,7 +50,7 @@ class WadiNotQanatLabelsTest(unittest.TestCase):
         self.assertIn('"bahla" to "بهلاء"', PKG)
         self.assertIn('"andam" to "عندام"', PKG)
         # Saved style from an older app cannot redraw قنات first frame.
-        self.assertIn("MAP_LABEL_RULES_VERSION = 196", PKG)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 197", PKG)
         self.assertIn('mapLabelRulesVersion', MAIN)
 
     def test_search_map_and_nearest_share_cleaner(self):
@@ -67,9 +67,9 @@ class WadiNotQanatLabelsTest(unittest.TestCase):
         self.assertIn('nameSource == "user-override"', DB)
 
     def test_version(self):
-        self.assertIn("versionCode = 144", GRADLE)
-        self.assertIn('versionName = "1.143.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.143.0")', MAIN)
+        self.assertIn("versionCode = 145", GRADLE)
+        self.assertIn('versionName = "1.144.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.144.0")', MAIN)
 
 
 if __name__ == "__main__":

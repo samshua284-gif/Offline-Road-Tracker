@@ -1,4 +1,4 @@
-"""1.143.0: complete pack stalled at 87% with speed 0.
+"""1.144.0: complete pack stalled at 87% with speed 0.
 
 Seven of eight segments were done; the last connection was dead or
 trickling, so the read timeout never fired, and integer MB/s division
@@ -13,9 +13,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class PackDownloadStallResume(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 144", GRADLE)
-        self.assertIn('versionName = "1.143.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.143.0")', MAIN)
+        self.assertIn("versionCode = 145", GRADLE)
+        self.assertIn('versionName = "1.144.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.144.0")', MAIN)
         # Blur fix from 1.137.0 stays merged underneath.
         self.assertTrue((ROOT/"tests/test_zoomout_blur_clear_bands.py").exists())
 

@@ -1422,9 +1422,8 @@ private fun RoadTrackerApp(
     // Each package replaces only its own declared source IDs, preserving other
     // installed datasets and all user-saved places.
     LaunchedEffect(offlinePlaceDatabase) {
-        // Place seed/supplement work is background work; let the
-        // restored layer paint first instead of competing with it.
-        delay(3000L)
+        // No delay: a style built before the seed lands has no
+        // place labels, and Hilal may switch at once.
         val assetNames = listOf(
             "oman-places-index.zip",
             "oman-geonames-natural-features.zip"
@@ -3715,14 +3714,13 @@ val installed = stream.use {
                 if (valid != null) {
                     writeDiskLayerStyle(buildKey, valid)
                     rememberLayerStyle(buildKey, valid)
-                } else if (built != null) {
-                    // Appearance first: a missing labels/glyphs/
-                    // clear-area reference must not leave all
-                    // four layers absent. Keep the fallback only
-                    // in memory (never disk), so a later switch
-                    // can repair labels without a dead map now.
-                    rememberLayerStyle(buildKey, built)
                 }
+                // Appearance first, but an invalid fallback is
+                // NEVER cached: caching it in memory (1.144.0)
+                // served the label-less style on every later
+                // switch and repair never ran again. Returning
+                // it uncached shows the layer now and lets the
+                // next switch rebuild with labels.
                 val result = valid ?: built
                 deferred.complete(result)
                 return result
@@ -3825,7 +3823,8 @@ val installed = stream.use {
                             if (used <= runtime.maxMemory() * 6 / 10) {
                                 buildLayerStyle(
                                     pack.packageId, clearAreasSignature
-                                )?.let { rememberLayerStyle(key, it) }
+                                )?.takeIf { styleHasAllLabels(it) }
+                                    ?.let { rememberLayerStyle(key, it) }
                             }
                         }
                     }
@@ -3858,8 +3857,13 @@ val installed = stream.use {
             activeOfflineLayerType = selectedPack.layerType
             val cacheKey = layerStyleCacheKey(selectedPackageId, clearAreasSignature)
             val offlineStyleJson = cachedLayerStyle(selectedPackageId, clearAreasSignature)
+                ?.takeIf { styleHasAllLabels(it) }
                 ?: buildLayerStyle(selectedPackageId, clearAreasSignature)
-                    ?.also { rememberLayerStyle(cacheKey, it) }
+                    ?.also {
+                        if (styleHasAllLabels(it)) {
+                            rememberLayerStyle(cacheKey, it)
+                        }
+                    }
             if (offlineStyleJson == null) {
                 // Keep Hilal's chosen layer recorded; one unreadable
                 // pack must not erase the choice or kill the other
@@ -8423,7 +8427,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.143.0")
+                        Text("الإصدار 1.144.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

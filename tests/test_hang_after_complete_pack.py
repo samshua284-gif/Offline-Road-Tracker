@@ -9,9 +9,9 @@ DRIVE = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/GoogleDriveBac
 
 class HangAfterCompletePackTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 144", GRADLE)
-        self.assertIn('versionName = "1.143.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.143.0")', MAIN)
+        self.assertIn("versionCode = 145", GRADLE)
+        self.assertIn('versionName = "1.144.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.144.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_style_cache_thread_safe(self):

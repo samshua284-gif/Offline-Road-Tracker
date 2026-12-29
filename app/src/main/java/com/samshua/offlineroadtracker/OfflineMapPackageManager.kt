@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 196
+internal const val MAP_LABEL_RULES_VERSION = 197
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -520,9 +520,51 @@ internal class OfflineMapPackageManager(context: Context) {
         }.getOrDefault(emptyMap())
     }
 
-    /** Local glyphs from any installed package, so satellite/terrain can draw labels offline. */
+    /** Glyphs bundled in the APK itself: labels must never depend
+     * on a downloaded pack carrying its font folder (field
+     * screenshot: terrain geometry with every name missing).
+     * Extracted once to filesDir; MapLibre reads them as files. */
+    fun bundledGlyphsDirectory(): File? = runCatching {
+        val ranges = listOf("0-255", "256-511", "1536-1791",
+            "1792-2047", "2048-2303", "64256-64511", "64512-64767",
+            "64768-65023", "65024-65279")
+        val rootDir = File(appContext.filesDir, "bundled-glyphs")
+        val fontDir = File(rootDir, "Noto Sans Regular")
+        val complete = ranges.all {
+            File(fontDir, "$it.pbf").length() > 10_000
+        }
+        if (!complete) {
+            if (!fontDir.isDirectory) fontDir.mkdirs()
+            // One bundled archive in the APK, decoded once.
+            val encoded = appContext.assets.open("glyphs.b64")
+                .bufferedReader().use { it.readText() }
+            val zipBytes = android.util.Base64.decode(
+                encoded, android.util.Base64.DEFAULT)
+            ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    val name = entry.name.substringAfterLast('/')
+                    if (name.removeSuffix(".pbf") in ranges) {
+                        val target = File(fontDir, name)
+                        val tmp = File(fontDir, "$name.tmp")
+                        tmp.outputStream().buffered().use { zip.copyTo(it) }
+                        if (!tmp.renameTo(target)) {
+                            tmp.copyTo(target, overwrite = true); tmp.delete()
+                        }
+                    }
+                    entry = zip.nextEntry
+                }
+            }
+        }
+        rootDir.takeIf {
+            File(it, "Noto Sans Regular/1536-1791.pbf").isFile &&
+                File(it, "Noto Sans Regular/0-255.pbf").isFile
+        }
+    }.getOrNull()
+    /** Bundled glyphs first, then any installed package. */
     fun clearGlyphsDirectoryCache() { glyphsDirectoryCache = null }
     fun localGlyphsDirectory(): File? {
+        bundledGlyphsDirectory()?.let { return it }
         // Cached: walking every package tree on each style build
         // taxed every layer switch. Complete means the Arabic
         // and Latin ranges of the one font every label names;
@@ -1584,7 +1626,10 @@ internal class OfflineMapPackageManager(context: Context) {
                 .put("name", "Offline ${installed.layerType} • ${installed.region}")
                 .put("sources", sources)
                 .put("layers", renderedLayers)
-            if (manifest.optJSONObject("glyphs") != null &&
+            val bundledGlyphs = bundledGlyphsDirectory()
+            if (bundledGlyphs != null) {
+                style.put("glyphs", "file://" + bundledGlyphs.absolutePath + "/{fontstack}/{range}.pbf")
+            } else if (manifest.optJSONObject("glyphs") != null &&
                 File(directory, "glyphs/Noto Sans Regular/1536-1791.pbf").isFile) {
                 style.put("glyphs", "file://" + directory.absolutePath + "/glyphs/{fontstack}/{range}.pbf")
             } else {
@@ -1614,11 +1659,11 @@ internal class OfflineMapPackageManager(context: Context) {
                     }?.let { JSONObject(it) }
                     if (roadStyle != null) {
                         val roadSources = roadStyle.getJSONObject("sources")
-                        val roadSourceKeys = roadSources.keys()
-                        while (roadSourceKeys.hasNext()) {
-                            val key = roadSourceKeys.next()
-                            sources.put("overlay-$key", roadSources.getJSONObject(key))
-                        }
+                        // Sources are copied below, only those a
+                        // kept overlay layer actually references:
+                        // copying every road source (world GeoJSON
+                        // twice, all twelve PMTiles) made MapLibre
+                        // load unused sources on every switch.
                         val ownSourceLayers = (0 until assets.length())
                             .map { assets.getJSONObject(it).optString("sourceLayer") }
                             .filter { it.isNotBlank() }.toSet()
@@ -1644,7 +1689,13 @@ internal class OfflineMapPackageManager(context: Context) {
                                     "financial_services")) continue
                             layer.put("id", "overlay-" + layer.optString("id"))
                             if (layer.has("source")) {
-                                layer.put("source", "overlay-" + layer.optString("source"))
+                                val sourceKey = layer.optString("source")
+                                if (!sources.has("overlay-$sourceKey") &&
+                                    roadSources.has(sourceKey)) {
+                                    sources.put("overlay-$sourceKey",
+                                        roadSources.getJSONObject(sourceKey))
+                                }
+                                layer.put("source", "overlay-$sourceKey")
                             }
                             renderedLayers.put(layer)
                         }

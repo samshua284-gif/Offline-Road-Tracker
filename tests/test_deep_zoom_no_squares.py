@@ -25,7 +25,7 @@ class DeepZoomNoSquaresTest(unittest.TestCase):
         self.assertIn('deepWidthKm(widthKm, bandZoom)', MGR)
         self.assertIn('(12..area.maxZoom.coerceAtLeast(12))', MGR)
     def test_clear_deep_taper_full_detail_centre(self):
-        # 1.143.0: proven taper restored after 1.137.0 made
+        # 1.144.0: proven taper restored after 1.137.0 made
         # every level blurrier; one sharp native band on top.
         self.assertIn('val contrast: Any = taper(0.04, -0.22)', MGR)
         self.assertIn('taper(if (layerType == "hybrid") -0.10 else -0.06, -0.24)', MGR)
@@ -33,8 +33,8 @@ class DeepZoomNoSquaresTest(unittest.TestCase):
         self.assertIn('.put("raster-resampling", "linear")', MGR)
         self.assertIn('.put("raster-fade-duration", 100)', MGR)
     def test_version(self):
-        self.assertIn("versionCode = 144", GRADLE)
-        self.assertIn('versionName = "1.143.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.143.0")', MAIN)
+        self.assertIn("versionCode = 145", GRADLE)
+        self.assertIn('versionName = "1.144.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.144.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

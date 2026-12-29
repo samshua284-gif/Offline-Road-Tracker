@@ -1,4 +1,4 @@
-"""1.143.0: after the 1.137.0 blur fix every level went blurry (Hilal).
+"""1.144.0: after the 1.137.0 blur fix every level went blurry (Hilal).
 
 Cause: declaring all seven stacked clear bands tileSize 256 made
 each band request four times the tiles of a 512 band; the tile
@@ -50,13 +50,13 @@ class ZoomOutBlurClearBandsTest(unittest.TestCase):
         self.assertIn('if (installed.layerType == "terrain") 0.0', PKG)
 
     def test_cached_styles_invalidated(self):
-        self.assertIn("MAP_LABEL_RULES_VERSION = 196", PKG)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 197", PKG)
 
     def test_version(self):
-        self.assertIn("versionCode = 144", GRADLE)
-        self.assertIn('versionName = "1.143.0"', GRADLE)
+        self.assertIn("versionCode = 145", GRADLE)
+        self.assertIn('versionName = "1.144.0"', GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.143.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.144.0")', MAIN)
 
 
 if __name__ == "__main__":
