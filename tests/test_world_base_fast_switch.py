@@ -26,9 +26,9 @@ ASSET = ROOT / "app/src/main/assets/world-base.geojson"
 
 class WorldBaseTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 142", GRADLE)
-        self.assertIn('versionName = "1.141.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.141.0")', MAIN)
+        self.assertIn("versionCode = 143", GRADLE)
+        self.assertIn('versionName = "1.142.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.142.0")', MAIN)
 
     def test_asset_neighbours_sea_and_mask(self):
         self.assertLess(ASSET.stat().st_size, 400_000)
@@ -77,7 +77,7 @@ class FastSwitchTest(unittest.TestCase):
         self.assertIn("suspend fun buildLayerStyle", MAIN)
         # Restored active layer first; every Oman layer preloads
         # as soon as it is ready, without the eight second wait.
-        self.assertIn("delay(400L)", MAIN)
+        self.assertIn("delay(1200L)", MAIN)
         self.assertIn("while (!appResumed || !mapStyleReady) delay(200L)", MAIN)
         # Blue dot added to loaded style, no whole-style re-parse.
         self.assertNotIn("withCurrentLocationDot(offlineStyleJson", MAIN)

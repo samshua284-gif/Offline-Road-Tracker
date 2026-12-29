@@ -13,9 +13,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class TahayimSupplementDeepZoomSwitchTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 142", GRADLE)
-        self.assertIn('versionName = "1.141.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.141.0")', MAIN)
+        self.assertIn("versionCode = 143", GRADLE)
+        self.assertIn('versionName = "1.142.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.142.0")', MAIN)
 
     def test_tahayim_variants(self):
         for variant in ["الطحايم", "الطحائم", "Tahayem", "Al Tahayem", "Al Tahayam"]:
@@ -51,7 +51,7 @@ class TahayimSupplementDeepZoomSwitchTest(unittest.TestCase):
         # Raster cross-fade shorter so a switch shows at once.
         self.assertIn('.put("raster-fade-duration", 100)', PKG)
         self.assertIn('.put("raster-fade-duration", 100)', CLEAR)
-        # 1.141.0: light underlay bands restored (512) with
+        # 1.142.0: light underlay bands restored (512) with
         # exactly one sharp 256 band in its camera window;
         # seven sharp bands thrashed the tile cache and every
         # level fell back to upscaled parent tiles.

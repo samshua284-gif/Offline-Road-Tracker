@@ -875,10 +875,12 @@ private fun RoadTrackerApp(
     // Such a style must never be restored or served from any
     // cache; it is rebuilt instead, in all four layers.
     fun styleHasAllLabels(json: String): Boolean =
-        json.contains("\"glyphs\"") &&
+        json.contains("\"glyphs\":\"file://") &&
             json.contains("\"offline-place-labels\"") &&
-            json.contains("\"offline-place-labels-4\"") &&
-            json.contains("\"offline-place-labels-12\"") &&
+            (4..12).all { bucket ->
+                json.contains("\"offline-place-labels-" + bucket + "\"")
+            } &&
+            json.contains("Noto Sans Regular") &&
             json.contains("\"mapLabelRulesVersion\":" + MAP_LABEL_RULES_VERSION)
     fun lastLayerStyleFile(): java.io.File =
         java.io.File(context.filesDir, "last-offline-layer-style.json")
@@ -2571,8 +2573,9 @@ val installed = stream.use {
         // text fields; with no overrides at all, rewriting every
         // label layer's filter on every switch is main-thread work
         // that delays the new layer for nothing.
-        if (freshStyle && nameOverrides.isEmpty()) return
-        style.getLayers().filterIsInstance<SymbolLayer>()
+        if (freshStyle && suppressed.isEmpty()) {
+            // Fresh style already has original place-label filters.
+        } else style.getLayers().filterIsInstance<SymbolLayer>()
             .filter { it.id.startsWith("offline-place-labels-") }
             .forEach { layer ->
                 val original = liveNamesOriginals[layer.id]?.first
@@ -2639,7 +2642,13 @@ val installed = stream.use {
                     Expression.literal(numeric)))
             }
         style.getLayers().filterIsInstance<SymbolLayer>()
-            .filter { it.sourceLayer in setOf("waterways", "roads", "railways") }
+            .filter { layer ->
+                layer.sourceLayer in setOf("waterways", "roads", "railways") &&
+                    (!freshStyle || nameOverrides.any { o ->
+                        val e = effectiveLine(o)
+                        e != null && e.first == layer.sourceLayer
+                    })
+            }
             .forEach { layer ->
                 val applicable = nameOverrides.mapNotNull { o ->
                     val e = effectiveLine(o) ?: return@mapNotNull null
@@ -3298,15 +3307,12 @@ val installed = stream.use {
     // reads and prunes the same map; a plain HashMap under that
     // race can corrupt and spin forever (app hangs after the
     // complete pack, when all four layers build at once).
-    // Access-order LRU for the four layer styles: cycling road ->
-    // satellite -> hybrid -> terrain -> road must hit memory every
-    // time. The old two-entry cache with arbitrary eviction threw
-    // away the layer Hilal was about to return to, so nearly every
-    // switch re-read and re-validated a style from disk (or rebuilt
-    // it) and the map hung while switching (field report). Four
-    // entries with a total-size bound keep the heap budget the OOM
-    // fix won: base styles still stay at one in the package
-    // manager, and the disk cache holds anything evicted here.
+    // One transformed style resident in heap: retaining all four
+    // (1.140.0) starved MapLibre's own tile/glyph/label caches, so
+    // switching hung and labels vanished while tiles reloaded
+    // (field report on 1.141.0). Ready styles for other layers
+    // live in the disk cache, read on IO at tap time; the heap
+    // belongs to the map on screen.
     val layerStyleCache = remember {
         java.util.Collections.synchronizedMap(
             object : java.util.LinkedHashMap<String, String>(
@@ -3321,14 +3327,8 @@ val installed = stream.use {
     fun rememberLayerStyle(key: String, json: String) {
         synchronized(layerStyleCache) {
             layerStyleCache[key] = json
-            // All four layers may stay, bounded by count and by
-            // total characters so four huge styles can never spend
-            // the heap the map itself needs (startup OOM). Eviction
-            // is least-recently-used, never the style just added or
-            // the one on screen, and anything evicted still lives
-            // in the disk cache.
-            while (layerStyleCache.size > 4 ||
-                layerStyleCache.values.sumOf { it.length } > 8_000_000
+            while (layerStyleCache.size > 1 ||
+                layerStyleCache.values.sumOf { it.length } > 3_000_000
             ) {
                 val victim = layerStyleCache.keys.firstOrNull {
                     it != key
@@ -3540,13 +3540,15 @@ val installed = stream.use {
                             java.io.File(glyphsDirPath,
                                 "Noto Sans Regular/0-255.pbf").isFile
                         if (!glyphsComplete) {
-                            offlineMapPackageManager.localGlyphsDirectory()?.let { glyphsDir ->
-                                style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
-                            }
+                            val glyphsDir =
+                                offlineMapPackageManager.localGlyphsDirectory()
+                                    ?: return@runCatching null
+                            style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
                         }
-                        if (style.has("glyphs")) {
+                        run {
                             val labelsUrl = placeLabelsFileUrl()
-                            if (labelsUrl != null) {
+                                ?: return@runCatching null
+                            run {
                                 style.getJSONObject("sources").put(
                                     "offline-place-labels",
                                     JSONObject().put("type", "geojson")
@@ -3641,8 +3643,8 @@ val installed = stream.use {
                             }
                             style.put("layers", rebuilt)
                         }
-                        style.toString()
-                    }.getOrDefault(baseStyle)
+                        style.toString().takeIf { styleHasAllLabels(it) }
+                    }.getOrNull()
                 }
             }
     }
@@ -3668,30 +3670,42 @@ val installed = stream.use {
                 }
             }
             try {
-                val built = cachedLayerStyle(selectedPackageId, areasSignature)
+                var built = cachedLayerStyle(selectedPackageId, areasSignature)
                     ?: readDiskLayerStyle(buildKey)
                     ?: buildLayerStyleOnce(selectedPackageId, areasSignature)
-                        ?.also {
-                            // Never persist a label-less style:
-                            // the next switch would serve the
-                            // empty map again instead of retrying
-                            // labels/glyphs once data is ready.
-                            if (styleHasAllLabels(it) &&
-                                styleFileReferencesExist(it)
-                            ) {
-                                writeDiskLayerStyle(buildKey, it)
-                            }
-                        }
-                // Validation happens here, once, off the main
-                // thread, before the style enters the cache; the
-                // switch path itself never scans the JSON again.
-                if (built != null && styleHasAllLabels(built) &&
-                    styleFileReferencesExist(built)
+                if (built == null || !styleHasAllLabels(built) ||
+                    !styleFileReferencesExist(built)
                 ) {
-                    rememberLayerStyle(buildKey, built)
+                    // Never hand MapLibre a label-less style: the
+                    // old code applied the base style when labels
+                    // or glyphs failed, so every name vanished on
+                    // switch. Drop stale caches and rebuild once;
+                    // still invalid means keep the visible map.
+                    synchronized(layerStyleCache) {
+                        layerStyleCache.remove(buildKey)
+                    }
+                    withContext(Dispatchers.IO) {
+                        runCatching { diskLayerStyleFile(buildKey).delete() }
+                        synchronized(placeLabelsFileLock) {
+                            placeLabelsFileCache[0] = null
+                            placeLabelsFileCache[1] = null
+                        }
+                        offlineMapPackageManager.clearGlyphsDirectoryCache()
+                    }
+                    delay(500L)
+                    built = buildLayerStyleOnce(
+                        selectedPackageId, areasSignature
+                    )
                 }
-                deferred.complete(built)
-                return built
+                val valid = built?.takeIf {
+                    styleHasAllLabels(it) && styleFileReferencesExist(it)
+                }
+                if (valid != null) {
+                    writeDiskLayerStyle(buildKey, valid)
+                    rememberLayerStyle(buildKey, valid)
+                }
+                deferred.complete(valid)
+                return valid
             } catch (cancelled: CancellationException) {
                 deferred.completeExceptionally(cancelled)
                 throw cancelled
@@ -3715,7 +3729,8 @@ val installed = stream.use {
 
     LaunchedEffect(
         installedPackagesSignature, clearAreasSignature,
-        clearAreaStyleTick, mapStyleReady, placeLabelsVersion
+        clearAreaStyleTick, mapStyleReady, placeLabelsVersion,
+        activeOfflineMapPackageId
     ) {
         // Prepare every layer style in the background as soon as
         // the restored layer is on screen, so a tap only hands
@@ -3731,7 +3746,7 @@ val installed = stream.use {
         // A short beat for the first frame's tiles, not two
         // seconds: Hilal may switch at once, and a layer whose
         // style is not ready yet is the switch that hangs.
-        delay(400L)
+        delay(1200L)
         val packs = installedMapPackages.filter { it.region == "OM" }
             .sortedBy {
                 when {
@@ -3785,7 +3800,7 @@ val installed = stream.use {
                             // for not crashing at startup (OOM).
                             val runtime = Runtime.getRuntime()
                             val used = runtime.totalMemory() - runtime.freeMemory()
-                            if (used <= runtime.maxMemory() * 7 / 10) {
+                            if (used <= runtime.maxMemory() * 6 / 10) {
                                 buildLayerStyle(
                                     pack.packageId, clearAreasSignature
                                 )?.let { rememberLayerStyle(key, it) }
@@ -3806,6 +3821,7 @@ val installed = stream.use {
         val selectedPackageId = activeOfflineMapPackageId
         if (selectedPackageId != null) {
             beginMapStyleLoad()
+            val loadGeneration = mapStyleLoadGeneration
             // Package scan is deferred for fast opening. Until it
             // finishes, the restored last layer stays on screen;
             // an empty temporary list must never clear it.
@@ -3827,7 +3843,8 @@ val installed = stream.use {
                 // pack must not erase the choice or kill the other
                 // three layers. He can switch at once.
                 mapPackageStatus = "تعذر قراءة هذه الطبقة؛ اختر طبقة أخرى من الطبقات الأربع"
-                mapStartupTimedOut = true
+                mapStyleLoadInProgress = false
+                if (!mapStyleEverReady) mapStartupTimedOut = true
                 return@LaunchedEffect
             }
             mapPackageStatus = "جارٍ تحميل طبقة الخرائط المحلية..."
@@ -3862,6 +3879,9 @@ val installed = stream.use {
             // landed (map hangs, then opens).
             if (!mapStyleEverReady) mapStyleReady = false
             map.setStyle(Style.Builder().fromJson(offlineStyleJson)) { style ->
+                if (loadGeneration != mapStyleLoadGeneration ||
+                    selectedPackageId != activeOfflineMapPackageId
+                ) return@setStyle
                 lastAppliedStyleJson = offlineStyleJson
                 persistLastLayerStyle(selectedPackageId, offlineStyleJson)
                 addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
@@ -5061,6 +5081,26 @@ val installed = stream.use {
     // and layer prewarming, and made landscape switching slow.
     // configChanges keeps the same map; here the resized surface
     // is laid out and repainted at once in the new orientation.
+    // Returning from background must never leave a hung map:
+    // if a style callback was missed while paused, the load flag
+    // stayed set forever, prewarming waited on it and the surface
+    // never repainted (field report). On resume, repaint at once
+    // and rebuild the current layer only if its load is stale.
+    LaunchedEffect(appResumed) {
+        if (!appResumed) return@LaunchedEffect
+        mapView.post {
+            mapView.requestLayout()
+            mapView.invalidate()
+            mapInstance?.style?.let { applyLiveNames(it, force = true) }
+        }
+        if (mapStyleEverReady && mapStyleLoadInProgress &&
+            System.currentTimeMillis() - mapStyleLoadStartedAt >= 10000L
+        ) {
+            mapStyleLoadInProgress = false
+            lastAppliedStyleJson = null
+            clearAreaStyleTick++
+        }
+    }
     val mapConfiguration = LocalConfiguration.current
     LaunchedEffect(
         mapConfiguration.orientation,
@@ -8361,7 +8401,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.141.0")
+                        Text("الإصدار 1.142.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -30,8 +30,8 @@ class ChangedNameSearchTest(unittest.TestCase):
         for text in ("حذف اسمي", "إخفاء الأصلي فقط", "حذف الإخفاء"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 142", GRADLE)
-        self.assertIn('versionName = "1.141.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.141.0")', MAIN)
+        self.assertIn("versionCode = 143", GRADLE)
+        self.assertIn('versionName = "1.142.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.142.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

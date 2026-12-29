@@ -5,8 +5,8 @@ MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageMan
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class LayerSwitchNoHangTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.141.0"',GRADLE);self.assertIn("versionCode = 142",GRADLE)
-        self.assertIn("الإصدار 1.141.0",MAIN)
+        self.assertIn('versionName = "1.142.0"',GRADLE);self.assertIn("versionCode = 143",GRADLE)
+        self.assertIn("الإصدار 1.142.0",MAIN)
     def test_no_global_lock_around_layer_builds(self):
         self.assertIn("styleBuildLocks",MGR)
         self.assertIn("val installInFlight",MGR)
@@ -23,6 +23,6 @@ class LayerSwitchNoHangTest(unittest.TestCase):
         self.assertIn("if (mapStartupTimedOut) {",MAIN)
     def test_disk_style_cache(self):
         self.assertIn("readDiskLayerStyle(buildKey)",MAIN)
-        self.assertIn("writeDiskLayerStyle(buildKey, it)",MAIN)
+        self.assertIn("writeDiskLayerStyle(buildKey, valid)",MAIN)
         self.assertIn("MAP_LABEL_RULES_VERSION",MAIN)
 if __name__=="__main__": unittest.main()

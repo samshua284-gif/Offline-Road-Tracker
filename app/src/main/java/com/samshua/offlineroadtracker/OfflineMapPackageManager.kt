@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 194
+internal const val MAP_LABEL_RULES_VERSION = 195
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -521,6 +521,7 @@ internal class OfflineMapPackageManager(context: Context) {
     }
 
     /** Local glyphs from any installed package, so satellite/terrain can draw labels offline. */
+    fun clearGlyphsDirectoryCache() { glyphsDirectoryCache = null }
     fun localGlyphsDirectory(): File? {
         // Cached: walking every package tree on each style build
         // taxed every layer switch. Complete means the Arabic

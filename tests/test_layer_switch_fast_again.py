@@ -34,12 +34,12 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class LayerSwitchFastAgainTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 142", GRADLE)
-        self.assertIn('versionName = "1.141.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.141.0")', MAIN)
+        self.assertIn("versionCode = 143", GRADLE)
+        self.assertIn('versionName = "1.142.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.142.0")', MAIN)
 
     def test_prebuild_all_four_without_giving_up(self):
-        self.assertIn("delay(400L)", MAIN)
+        self.assertIn("delay(1200L)", MAIN)
         self.assertIn("while (!appResumed || !mapStyleReady) delay(200L)", MAIN)
         self.assertIn('installedMapPackages.filter { it.region == "OM" }', MAIN)
         self.assertIn("layerStyleCache.keys.retainAll(currentKeys)", MAIN)

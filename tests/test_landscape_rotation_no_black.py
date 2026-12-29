@@ -8,5 +8,5 @@ class PortraitRotationNoBlack(unittest.TestCase):
   self.assertIn('android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density"',manifest)
   self.assertIn('LocalConfiguration.current',main)
   self.assertIn('mapView.requestLayout()',main);self.assertIn('mapView.invalidate()',main)
-  self.assertIn('versionName = "1.141.0"',(ROOT/'app/build.gradle.kts').read_text())
+  self.assertIn('versionName = "1.142.0"',(ROOT/'app/build.gradle.kts').read_text())
 if __name__=="__main__":unittest.main()
