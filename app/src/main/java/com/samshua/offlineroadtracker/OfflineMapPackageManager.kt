@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 193
+internal const val MAP_LABEL_RULES_VERSION = 194
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -1074,30 +1074,29 @@ internal class OfflineMapPackageManager(context: Context) {
                                 // Medium distance keeps the exact proven
                                 // grade. Only past the native zoom 14,
                                 // where 10 m pixels are overzoomed,
-                                // contrast/saturation taper gently so
-                                // interpolation stays smooth, never
-                                // blocky. The taper is shallower since
-                                // 1.137.0 (contrast -0.10, saturation
-                                // -0.16/-0.14 at zoom 18, was
-                                // -0.22/-0.28/-0.24): the deep wash read
-                                // as blur at intermediate zoom-out on
-                                // Hilal's phone, and linear resampling
-                                // already prevents hard squares.
+                                // contrast/saturation taper (contrast
+                                // -0.22, saturation -0.28/-0.24 at zoom
+                                // 18) so interpolation stays smooth,
+                                // never blocky. The shallower taper
+                                // tried in 1.137.0 was reverted in
+                                // 1.141.0 after Hilal reported every
+                                // level blurrier; the proven grade is
+                                // restored exactly.
                                 .put("raster-contrast", if (installed.layerType == "terrain") 0.0 else
                                     JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(0.06).put(18.0).put(-0.10))
+                                        .put(14.0).put(0.06).put(18.0).put(-0.22))
                                 .put("raster-saturation", when (installed.layerType) {
                                     "terrain" -> 0.0
                                     "hybrid" -> JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(-0.08).put(18.0).put(-0.16)
+                                        .put(14.0).put(-0.08).put(18.0).put(-0.28)
                                     else -> JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(-0.04).put(18.0).put(-0.14)
+                                        .put(14.0).put(-0.04).put(18.0).put(-0.24)
                                 })
                                 .put("raster-brightness-min", 0.0)
                                 .put("raster-brightness-max", when (installed.layerType) {

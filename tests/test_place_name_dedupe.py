@@ -23,8 +23,8 @@ class PlaceNameDedupeTest(unittest.TestCase):
         self.assertIn('.put("text-allow-overlap", false)', MAIN)
         self.assertIn('.put("text-ignore-placement", false)', MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 141", GRADLE)
-        self.assertIn('versionName = "1.140.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.140.0")', MAIN)
+        self.assertIn("versionCode = 142", GRADLE)
+        self.assertIn('versionName = "1.141.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.141.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

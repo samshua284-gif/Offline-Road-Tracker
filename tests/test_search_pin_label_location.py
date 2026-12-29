@@ -14,9 +14,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class SearchPinLabelLocation(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 141", GRADLE)
-        self.assertIn('versionName = "1.140.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.140.0")', MAIN)
+        self.assertIn("versionCode = 142", GRADLE)
+        self.assertIn('versionName = "1.141.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.141.0")', MAIN)
 
     def test_search_pin_twenty_seconds(self):
         self.assertIn("fun showSearchMarker", MAIN)
@@ -54,7 +54,7 @@ class SearchPinLabelLocation(unittest.TestCase):
         self.assertIn('layerType in setOf("satellite", "hybrid") -> 18.0', MAIN)
         self.assertIn("map.setMaxZoomPreference(", MAIN)
         self.assertIn("بدقة ١٠ أمتار", MAIN)
-        self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.10)', PM)
+        self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.22)', PM)
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,12 +17,12 @@ class ClarityTest(unittest.TestCase):
         self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08', KT)
         self.assertIn("if (onImagery) 4.2 else 2.8", KT)
         self.assertIn("maxOf(label.optDouble(\"haloWidth\", 1.25), 2.0)", KT)
-        self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.10)', KT)
-        self.assertIn('.put(14.0).put(-0.08).put(18.0).put(-0.16)', KT)
+        self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.22)', KT)
+        self.assertIn('.put(14.0).put(-0.08).put(18.0).put(-0.28)', KT)
     def test_clearer_packs_triggered(self):
         self.assertIn("RESOLUTION_METRES = 10", SAT); self.assertIn("MAX_TILE_ZOOM = 14", SAT)
         self.assertIn("RESAMPLING=AVERAGE", SAT)
         self.assertIn('"classification": "building", "minZoom": 10', ROAD)
     def test_version(self):
-        self.assertIn("versionCode = 141", GRADLE); self.assertIn('versionName = "1.140.0"', GRADLE)
+        self.assertIn("versionCode = 142", GRADLE); self.assertIn('versionName = "1.141.0"', GRADLE)
 if __name__ == "__main__": unittest.main()

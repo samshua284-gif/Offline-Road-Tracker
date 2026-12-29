@@ -400,7 +400,10 @@ internal class ClearAreaImageryManager(context: Context) {
         return if (oldReady) old else areaDir
     }
 
-    fun sourceJson(area: ClearAreaInfo, bandZoom: Int = area.maxZoom): JSONObject {
+    fun sourceJson(
+        area: ClearAreaInfo, bandZoom: Int = area.maxZoom,
+        sharp: Boolean = false
+    ): JSONObject {
         val dir = featherDir(area, bandZoom)
         val b = bandBounds(area, bandZoom)
         return JSONObject()
@@ -411,20 +414,21 @@ internal class ClearAreaImageryManager(context: Context) {
                     "file://" + dir.absolutePath + "/{z}/{x}/{y}.jpg"
                 )
             )
-            // True tile size for every band (1.137.0 field
-            // report: blurry zoomed out, clear only at maximum
-            // zoom). Declaring underlay bands 512 made MapLibre
-            // cover the camera with tiles one zoom shallower
-            // than the band's real tiles and stretch each 256px
-            // tile over double size, so every intermediate zoom
-            // was blurry by construction while the deepest band
-            // alone, declared 256, stayed clear at maximum
-            // zoom. All bands now declare their true 256, so
-            // the band on top at any camera zoom draws its
-            // native tiles. Layer switching stays bounded by
-            // the one-at-a-time background preparation and the
-            // memory guard, not by blurry underlay tiles.
-            .put("tileSize", 256)
+            // Light underlay bands, one sharp band (1.141.0
+            // field report: after 1.137.0 declared every band
+            // 256, every zoom level went blurry). Seven stacked
+            // 256 bands each request four times the tiles of a
+            // 512 band, so the tile cache thrashes and MapLibre
+            // falls back to upscaled parent tiles at every
+            // level. The proven pre-1.137.0 stack is restored:
+            // underlay bands declare 512 (light, one zoom
+            // shallower) and the deepest band 256. On top of
+            // that, exactly one sharp 256 copy of the band
+            // matching the camera zoom is drawn in its own
+            // one-zoom window (see layersJson), so the centre
+            // draws native tiles at every intermediate zoom
+            // without seven sharp bands competing for cache.
+            .put("tileSize", if (sharp || bandZoom >= area.maxZoom) 256 else 512)
             .put("minzoom", area.minZoom)
             .put("maxzoom", bandZoom)
             .put("bounds", JSONArray(b.toList()))
@@ -447,6 +451,12 @@ internal class ClearAreaImageryManager(context: Context) {
         val sources = JSONObject()
         bandZooms(area).forEach { band ->
             sources.put(featherSourceId(area.id, band), sourceJson(area, band))
+            if (band < area.maxZoom) {
+                sources.put(
+                    featherSourceId(area.id, band) + "-sharp",
+                    sourceJson(area, band, sharp = true)
+                )
+            }
         }
         return sources
     }
@@ -463,16 +473,37 @@ internal class ClearAreaImageryManager(context: Context) {
         return sources
     }
 
-    fun layersJson(layerType: String?, area: ClearAreaInfo): List<JSONObject> =
-        bandZooms(area).map { band ->
+    fun layersJson(layerType: String?, area: ClearAreaInfo): List<JSONObject> {
+        val opacity = if (layerType == "hybrid") 0.94 else 1.0
+        val light = bandZooms(area).map { band ->
             layerJson(
-                opacity = if (layerType == "hybrid") 0.94 else 1.0,
+                opacity = opacity,
                 layerType = layerType,
                 id = featherLayerId(area.id, band),
                 source = featherSourceId(area.id, band),
                 bandZoom = band
             )
         }
+        // One sharp band at a time: band b drawn at tileSize
+        // 256 only while the camera zoom is in [b-1, b), where
+        // MapLibre requests its native zoom-b tiles. Windows
+        // never overlap, so a single sharp band competes for
+        // the tile cache; outside its bounds the light stack
+        // underneath keeps the wider gradient coverage. The
+        // deepest band is already the sharp 256 layer above.
+        val sharp = bandZooms(area).filter { it < area.maxZoom }.map { band ->
+            layerJson(
+                opacity = opacity,
+                layerType = layerType,
+                id = featherLayerId(area.id, band) + "-sharp",
+                source = featherSourceId(area.id, band) + "-sharp",
+                bandZoom = band,
+                minZoom = (band - 1).toDouble(),
+                maxZoom = band.toDouble()
+            )
+        }
+        return light + sharp
+    }
 
     /** Clear layers for every downloaded area at once. */
     fun layersJson(
@@ -484,34 +515,35 @@ internal class ClearAreaImageryManager(context: Context) {
         layerType: String? = "satellite",
         id: String = "clear-area-imagery",
         source: String = "clear-area-imagery",
-        bandZoom: Int = MAX_ZOOM
+        bandZoom: Int = MAX_ZOOM,
+        minZoom: Double? = null,
+        maxZoom: Double? = null
     ): JSONObject {
         // Colour graded to sit on the base imagery, not beside
-        // it: the previous grade (brightness-max 0.72/0.74,
-        // saturation -0.18/-0.14, hue -4) overcorrected and the
-        // downloaded square read grey-brown against the orange
-        // desert around it on Hilal's phone (2026-12-28). The
-        // clear grade tracks the base medium grade
-        // (brightness-max 0.79/0.81 against base 0.80/0.82,
-        // saturation -0.10/-0.06) with only a small correction
-        // for the different sensor. No deep-zoom taper here
-        // (1.137.0): the taper exists for the base imagery,
-        // whose 10 m pixels are overzoomed past zoom 14, but
-        // clear-area tiles are real tiles at every band zoom,
-        // so tapering contrast to -0.22 and saturation to
-        // -0.24 by zoom 18 only washed the intermediate zooms
-        // out and read as blur on Hilal's phone while maximum
-        // zoom still looked clear. Contrast and saturation
-        // now stay at the proven medium values at every zoom;
-        // the feathered band edges, not a washed grade, are
-        // what keep the square from printing against the base.
-        val contrast: Any = 0.04
-        val saturation: Any = if (layerType == "hybrid") -0.10 else -0.06
+        // it, with the proven pre-1.137.0 deep-zoom taper
+        // restored (1.141.0 field report: removing the taper
+        // in 1.137.0 made every level worse). Medium distance
+        // keeps the exact proven grade (brightness-max
+        // 0.79/0.81, saturation -0.10/-0.06, contrast 0.04);
+        // past zoom 14 contrast eases to -0.22 and saturation
+        // to -0.24 by zoom 18 so overzoomed pixels stay
+        // smooth instead of hard squares. The sharp native
+        // band on top carries the detail; the taper only
+        // grades colour, it does not stretch tiles.
+        fun taper(from: Double, to: Double): JSONArray =
+            JSONArray().put("interpolate")
+                .put(JSONArray().put("linear"))
+                .put(JSONArray().put("zoom"))
+                .put(14.0).put(from).put(18.0).put(to)
+        val contrast: Any = taper(0.04, -0.22)
+        val saturation: Any =
+            taper(if (layerType == "hybrid") -0.10 else -0.06, -0.24)
         return JSONObject()
             .put("id", id)
             .put("type", "raster")
             .put("source", source)
-            .put("minzoom", if (bandZoom <= 12) 0.0 else (bandZoom - 1).toDouble())
+            .put("minzoom", minZoom ?: if (bandZoom <= 12) 0.0 else (bandZoom - 1).toDouble())
+            .also { layer -> maxZoom?.let { layer.put("maxzoom", it) } }
             .put(
                 "paint", JSONObject()
                     .put("raster-opacity", opacity)

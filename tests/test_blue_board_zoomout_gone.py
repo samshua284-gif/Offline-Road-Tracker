@@ -25,9 +25,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class BlueBoardZoomOutTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 141", GRADLE)
-        self.assertIn('versionName = "1.140.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.140.0")', MAIN)
+        self.assertIn("versionCode = 142", GRADLE)
+        self.assertIn('versionName = "1.141.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.141.0")', MAIN)
 
     def test_land_fill_low_zoom_source_scales(self):
         self.assertIn('sources.put("world-land-base"', MGR)
@@ -48,7 +48,7 @@ class BlueBoardZoomOutTest(unittest.TestCase):
         # Mask and boundaries keep the full-resolution source.
         self.assertIn('"outside-oman-mask"', MGR)
         self.assertIn('"world-boundaries$suffix"', MGR)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 193", MGR)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 194", MGR)
 
     def test_routing_and_voice_start_only_preserved(self):
         self.assertIn("OfflineRoadRouter", MAIN + str(

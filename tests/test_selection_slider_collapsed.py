@@ -1,4 +1,4 @@
-"""1.140.0: folded selection bar carries the box-size slider.
+"""1.141.0: folded selection bar carries the box-size slider.
 
 Field order (Hilal screenshots, 92x92 km): show the square control
 slider after hiding the menu, because the menu covers the map.
@@ -66,9 +66,9 @@ class SelectionSliderCollapsedTest(unittest.TestCase):
         self.assertIn("textHaloBlur(0.0f)", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 141", GRADLE)
-        self.assertIn('versionName = "1.140.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.140.0")', MAIN)
+        self.assertIn("versionCode = 142", GRADLE)
+        self.assertIn('versionName = "1.141.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.141.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
 if __name__ == "__main__":

@@ -11,9 +11,9 @@ class RouteTravelModesMeasuredTest(unittest.TestCase):
     # cycling 91.85 km/426 min. Nizwa-Izki: walking 32.86 km/395 min,
     # driving 37.58 km/30 min, cycling 37.34 km/180 min.
     def test_version(self):
-        self.assertIn('versionName = "1.140.0"', GRADLE)
-        self.assertIn("versionCode = 141", GRADLE)
-        self.assertIn('Text("الإصدار 1.140.0")', MAIN)
+        self.assertIn('versionName = "1.141.0"', GRADLE)
+        self.assertIn("versionCode = 142", GRADLE)
+        self.assertIn('Text("الإصدار 1.141.0")', MAIN)
 
     def test_three_modes_and_speed_assumptions(self):
         for text in [
