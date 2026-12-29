@@ -108,10 +108,81 @@ class StacResolverTests(unittest.TestCase):
                 {"rel": "next", "href": "https://earth-search.aws.element84.com/v1/search?token=next"}]}
         result = resolve_satellite_source(source,
             now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=fake_get, max_pages=1)
+        # Splitting is attempted first; a search that still cannot
+        # complete in any partition is reported truncated, never
+        # claimed complete, and duplicate split-edge scenes dedupe.
         self.assertFalse(result["paginationComplete"])
         self.assertTrue(result["nextPageAvailable"])
-        self.assertEqual(result["pagesScanned"], 1)
+        self.assertGreater(result["pagesScanned"], 1)
+        self.assertGreater(result["searchPartitions"], 1)
+        self.assertEqual(result["itemsScanned"], 1)
         self.assertEqual(result["selectedSceneCount"], 1)
+
+    def test_satellite_splits_time_and_space_when_search_exceeds_page_budget(self):
+        # Regression: the two-year national search matched over
+        # 10,000 scenes (100 pages x 100) and truncated, so the
+        # cloud-free build refused it. Splitting in time, then in
+        # space, must page every partition to completion.
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
+            "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,
+            "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
+            "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
+            "groundSampleDistanceMetres": 10, "selectionPolicy": "best cloud"}
+        def scene(identifier, tile):
+            return {"id": identifier, "type": "Feature",
+                "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 5, "s2:mgrs_tile": tile},
+                "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}}
+        queries = []
+        def fake_get(url, _hosts):
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            bbox = [float(x) for x in query["bbox"][0].split(",")]
+            start, end = query["datetime"][0].split("/")
+            span_days = (dt.datetime.fromisoformat(end.replace("Z", "+00:00"))
+                         - dt.datetime.fromisoformat(start.replace("Z", "+00:00"))).days
+            queries.append((bbox, span_days))
+            if span_days > 400 or bbox[2] - bbox[0] > 5:
+                return {"numberMatched": 10001, "features": [scene("edge", "40RCP")],
+                        "links": [{"rel": "next", "href": "https://earth-search.aws.element84.com/v1/search?token=x"}]}
+            tile = f"40{chr(82 + int(bbox[0] - 51))}CP"
+            return {"features": [scene("edge", "40RCP"), scene(f"leaf-{bbox[0]}-{start}", tile)], "links": []}
+        result = resolve_satellite_source(source,
+            now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=fake_get)
+        self.assertTrue(result["paginationComplete"])
+        self.assertFalse(result["nextPageAvailable"])
+        self.assertGreaterEqual(result["searchSplits"], 3)
+        self.assertGreaterEqual(result["searchPartitions"], 7)
+        # Both a temporal split and a spatial split were queried.
+        self.assertTrue(any(span <= 400 for _bbox, span in queries))
+        self.assertTrue(any(bbox[2] - bbox[0] <= 5 for bbox, _span in queries))
+        # The shared-edge scene appears once despite many partitions.
+        self.assertGreater(result["itemsScanned"], 5)
+
+    def test_satellite_splits_on_page_exhaustion_without_matched_count(self):
+        source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",
+            "collectionId": "sentinel-2-c1-l2a", "bbox": [51, 16, 60, 27], "lookbackDays": 730,
+            "maxCloudCoverPercent": 35, "assets": ["visual"], "preferredAsset": "visual",
+            "allowedAssetHosts": ["sentinel-cogs.s3.us-west-2.amazonaws.com"],
+            "groundSampleDistanceMetres": 10, "selectionPolicy": "best cloud"}
+        def fake_get(url, _hosts):
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            if "bbox" not in query:
+                return {"features": [], "links": []}
+            bbox = [float(x) for x in query["bbox"][0].split(",")]
+            start, end = query["datetime"][0].split("/")
+            span_days = (dt.datetime.fromisoformat(end.replace("Z", "+00:00"))
+                         - dt.datetime.fromisoformat(start.replace("Z", "+00:00"))).days
+            item = {"id": f"s-{bbox[0]}-{start}", "type": "Feature",
+                "properties": {"datetime": "2025-11-01T00:00:00Z", "eo:cloud_cover": 5,
+                               "s2:mgrs_tile": f"40{chr(82 + int(bbox[0] - 51))}CP"},
+                "assets": {"visual": {"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/a.tif"}}}
+            if span_days > 400 or bbox[2] - bbox[0] > 5:
+                return {"features": [item], "links": [
+                    {"rel": "next", "href": "https://earth-search.aws.element84.com/v1/search?token=y"}]}
+            return {"features": [item], "links": []}
+        result = resolve_satellite_source(source,
+            now=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc), get_json=fake_get, max_pages=1)
+        self.assertTrue(result["paginationComplete"])
+        self.assertGreaterEqual(result["searchSplits"], 3)
 
     def test_satellite_follows_next_pages_until_search_is_complete(self):
         source = {"id": "sentinel", "stacApi": "https://earth-search.aws.element84.com/v1/search",

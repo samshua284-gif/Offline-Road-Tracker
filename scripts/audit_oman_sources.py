@@ -210,42 +210,110 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
     allowed_hosts = {str(host)}
     current = now or dt.datetime.now(dt.timezone.utc)
     start = current - dt.timedelta(days=int(source.get("lookbackDays", 730)))
-    query = {
-        "collections": [source["collectionId"]],
-        "bbox": source["bbox"],
-        "datetime": f"{start.strftime('%Y-%m-%dT%H:%M:%SZ')}/{current.strftime('%Y-%m-%dT%H:%M:%SZ')}",
-        "limit": 100,
-    }
-    url = str(source["stacApi"])
-    items: list[dict[str, Any]] = []
-    visited_page_urls: set[str] = set()
-    for page in range(max_pages):
-        if page == 0:
-            params = urllib.parse.urlencode({
-                "collections": source["collectionId"],
-                "bbox": ",".join(str(x) for x in source["bbox"]),
-                "datetime": query["datetime"],
-                "limit": "100",
-            })
-            page_url = url + "?" + params
-        else:
-            page_url = url
-        page_url = require_https(page_url, allowed_hosts)
-        if page_url in visited_page_urls:
-            raise RuntimeError(f"Sentinel-2 STAC pagination loop detected at page {page + 1}")
-        visited_page_urls.add(page_url)
-        document = get_json(page_url, allowed_hosts)
-        features = document.get("features")
-        if not isinstance(features, list):
-            raise RuntimeError("Sentinel-2 STAC search returned no features array")
-        items.extend(feature for feature in features if isinstance(feature, dict) and isinstance(feature.get("assets"), dict))
-        next_links = [link for link in links(document, "next") if link.get("href")]
-        if not next_links:
-            break
-        next_link = next_links[0]
-        url = require_https(str(next_link["href"]), allowed_hosts)
-        if url in visited_page_urls:
-            raise RuntimeError(f"Sentinel-2 STAC pagination loop detected at page {page + 1}")
+    # A single two-year national search exceeds the per-query page
+    # budget (100 pages x 100 = 10,000 scenes) and was truncated, so
+    # the cloud-free build rightly refused it. Split adaptively
+    # instead: when a partition cannot be paged to completion within
+    # the budget, divide it in time, then in space (longest bbox
+    # axis), alternating, until every leaf partition pages fully.
+    # numberMatched, when the API reports it, triggers the split
+    # after one probe page instead of wasting the whole budget.
+    # Scenes on shared split edges are deduplicated by item id.
+    page_size = 100
+    capacity = max(1, int(max_pages)) * page_size
+    max_partitions = 64
+    stats = {"pages": 0, "partitions": 0, "splits": 0, "truncated": False}
+    items_by_id: dict[str, dict[str, Any]] = {}
+
+    def fmt_coord(value: float) -> str:
+        return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+    def matched_count(document: dict[str, Any]) -> int | None:
+        for value in (document.get("numberMatched"),
+                      (document.get("context") or {}).get("matched")):
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    def split_partition(bbox, span_start, span_end, depth):
+        """Return two child partitions, or None when unsplittable."""
+        if stats["partitions"] + 2 > max_partitions:
+            return None
+        west_, south_, east_, north_ = bbox
+        # Alternate time and space so both dimensions shrink; fall
+        # back to whichever dimension can still divide.
+        for prefer_time in ((depth % 2 == 0), (depth % 2 != 0)):
+            if prefer_time:
+                if span_end - span_start > dt.timedelta(days=2):
+                    mid = span_start + (span_end - span_start) / 2
+                    stats["splits"] += 1
+                    return [(bbox, span_start, mid),
+                            (bbox, mid + dt.timedelta(seconds=1), span_end)]
+            else:
+                if max(east_ - west_, north_ - south_) > 0.5:
+                    stats["splits"] += 1
+                    if east_ - west_ >= north_ - south_:
+                        mid = (west_ + east_) / 2
+                        return [([west_, south_, mid, north_], span_start, span_end),
+                                ([mid, south_, east_, north_], span_start, span_end)]
+                    mid = (south_ + north_) / 2
+                    return [([west_, south_, east_, mid], span_start, span_end),
+                            ([west_, mid, east_, north_], span_start, span_end)]
+        return None
+
+    def fetch_partition(bbox, span_start, span_end, depth):
+        stats["partitions"] += 1
+        params = urllib.parse.urlencode({
+            "collections": source["collectionId"],
+            "bbox": ",".join(fmt_coord(x) for x in bbox),
+            "datetime": (f"{span_start.strftime('%Y-%m-%dT%H:%M:%SZ')}/"
+                         f"{span_end.strftime('%Y-%m-%dT%H:%M:%SZ')}"),
+            "limit": str(page_size),
+        })
+        url = str(source["stacApi"]) + "?" + params
+        visited_page_urls: set[str] = set()
+        for page in range(max(1, int(max_pages))):
+            page_url = require_https(url, allowed_hosts)
+            if page_url in visited_page_urls:
+                raise RuntimeError(f"Sentinel-2 STAC pagination loop detected at page {page + 1}")
+            visited_page_urls.add(page_url)
+            document = get_json(page_url, allowed_hosts)
+            stats["pages"] += 1
+            features = document.get("features")
+            if not isinstance(features, list):
+                raise RuntimeError("Sentinel-2 STAC search returned no features array")
+            if page == 0:
+                matched = matched_count(document)
+                if matched is not None and matched > capacity:
+                    children = split_partition(bbox, span_start, span_end, depth)
+                    if children is not None:
+                        for child in children:
+                            fetch_partition(*child, depth + 1)
+                        return
+            for feature in features:
+                if isinstance(feature, dict) and isinstance(feature.get("assets"), dict):
+                    key = str(feature.get("id") or id(feature))
+                    items_by_id.setdefault(key, feature)
+            next_links = [link for link in links(document, "next") if link.get("href")]
+            if not next_links:
+                return
+            url = require_https(str(next_links[0]["href"]), allowed_hosts)
+            if url in visited_page_urls:
+                raise RuntimeError(f"Sentinel-2 STAC pagination loop detected at page {page + 1}")
+        # Page budget exhausted with a next page still available:
+        # split this partition and page each half to completion.
+        children = split_partition(bbox, span_start, span_end, depth)
+        if children is None:
+            stats["truncated"] = True
+            return
+        for child in children:
+            fetch_partition(*child, depth + 1)
+
+    fetch_partition([float(x) for x in source["bbox"]], start, current, 0)
+    items = list(items_by_id.values())
+    next_links = [{}] if stats["truncated"] else []
     if not items:
         raise RuntimeError("No Sentinel-2 L2A scenes found for Oman in the configured lookback period")
 
@@ -375,7 +443,8 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
         "sourceId": source["id"], "collectionId": source["collectionId"],
         "bbox": source["bbox"], "targetResolutionMetres": source["groundSampleDistanceMetres"],
         "lookbackStart": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "itemsScanned": len(items), "pagesScanned": min(max_pages, page + 1),
+        "itemsScanned": len(items), "pagesScanned": stats["pages"],
+        "searchPartitions": stats["partitions"], "searchSplits": stats["splits"],
         "paginationComplete": not bool(next_links),
         "nextPageAvailable": bool(next_links),
         "selectedSceneCount": len(selected), "selectedScenes": selected,
@@ -517,7 +586,7 @@ def build_report(registry_path: Path = REGISTRY, get_json: Callable[[str], dict[
         "limitations": [
             "This is a source-resolution audit only; it does not download, mosaic, or package map data.",
             "Sentinel-2 scenes are selected inputs, not a cloud-free national mosaic; 10 m is not street-level imagery.",
-            "A Sentinel-2 search that reaches its configured page limit with a next-page link is truncated; its selected scenes are a bounded sample, not complete regional coverage.",
+            "A Sentinel-2 search is split in time and space until every partition pages to completion within the configured per-partition page limit; paginationComplete is false only if a partition still cannot complete, and then its selected scenes are a bounded sample, not complete regional coverage.",
             "Copernicus DEM tile availability is reported against a search bounding box only; unlisted cells are not land-coverage gaps until intersected with an authoritative national boundary.",
             "Copernicus DEM is a DSM, not a bare-earth DTM.",
             "Published HOT PMTiles metadata and GeoParquet schemas are inspected and checksummed for every discovered Oman collection; source data still needs transformation, coverage validation and package generation.",
@@ -531,7 +600,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", default="oman-source-audit.json")
     parser.add_argument("--satellite-max-pages", type=int, default=100,
-                        help="Maximum Sentinel-2 STAC pages to inspect (default: 100; hard limit: 100)")
+                        help="Maximum Sentinel-2 STAC pages per search partition; larger searches split in time and space (default: 100; hard limit: 100)")
     args = parser.parse_args()
     if not 1 <= args.satellite_max_pages <= 100:
         parser.error("--satellite-max-pages must be between 1 and 100")
