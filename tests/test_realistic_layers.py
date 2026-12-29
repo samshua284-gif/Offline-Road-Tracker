@@ -12,10 +12,10 @@ class RealisticLayersTest(unittest.TestCase):
   self.assertIn('12.0 to 0.55, 15.0 to 0.40, 24.0 to 0.34',KT)
   self.assertIn('.put(13.0).put(0.94).put(16.0).put(0.90)',KT)
  def test_all_layers_natural(self):
-  self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.22)',KT)
-  self.assertIn('.put(14.0).put(-0.04).put(18.0).put(-0.24)',KT)
+  self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.10)',KT)
+  self.assertIn('.put(14.0).put(-0.04).put(18.0).put(-0.14)',KT)
   self.assertIn('"#A8C8D8"',KT);self.assertIn('"#D9C2A3"',KT)
   self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08',KT);self.assertIn('.put(6.5).put("#A9C9DA")',KT)
  def test_version(self):
-  self.assertIn('versionCode = 137',GRADLE);self.assertIn('versionName = "1.136.0"',GRADLE)
+  self.assertIn('versionCode = 138',GRADLE);self.assertIn('versionName = "1.137.0"',GRADLE)
 if __name__=='__main__':unittest.main()

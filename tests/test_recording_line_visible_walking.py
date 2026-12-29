@@ -6,7 +6,7 @@ SERVICE=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/TripTrackingServ
 GRADLE=(ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 class RecordingLineVisibleTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 137",GRADLE);self.assertIn('versionName = "1.136.0"',GRADLE);self.assertIn('Text("الإصدار 1.136.0")',MAIN)
+        self.assertIn("versionCode = 138",GRADLE);self.assertIn('versionName = "1.137.0"',GRADLE);self.assertIn('Text("الإصدار 1.137.0")',MAIN)
     def test_top_geojson_line_not_legacy_annotation(self):
         self.assertNotIn("addPolyline",MAIN);self.assertIn('LineLayer("recording-route-line", "recording-route")',MAIN)
         self.assertIn('style.addLayerBelow(layer, "current-location-glow")',MAIN)

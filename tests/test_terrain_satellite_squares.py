@@ -13,8 +13,8 @@ class SquaresTest(unittest.TestCase):
   self.assertIn("0.0 to 0.0, 4.5 to 0.0, 6.5 to 1.25, 9.0 to 1.0",KT)
   self.assertIn('.put(13.0).put(0.94).put(16.0).put(0.90)',KT)
  def test_imagery_detail_not_washed(self):
-  self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.22)',KT)
+  self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.10)',KT)
   self.assertIn('.put("raster-resampling", "linear")',KT)
  def test_version(self):
-  self.assertIn("versionCode = 137",GRADLE);self.assertIn('versionName = "1.136.0"',GRADLE)
+  self.assertIn("versionCode = 138",GRADLE);self.assertIn('versionName = "1.137.0"',GRADLE)
 if __name__=="__main__":unittest.main()

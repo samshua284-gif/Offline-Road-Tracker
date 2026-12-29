@@ -22,8 +22,8 @@ class NavigationVoiceCompileRegressionTest(unittest.TestCase):
 
     def test_version_is_1610(self):
         gradle = GRADLE.read_text(encoding="utf-8")
-        self.assertIn("versionCode = 137", gradle)
-        self.assertIn('versionName = "1.136.0"', gradle)
+        self.assertIn("versionCode = 138", gradle)
+        self.assertIn('versionName = "1.137.0"', gradle)
 
 
 if __name__ == "__main__":

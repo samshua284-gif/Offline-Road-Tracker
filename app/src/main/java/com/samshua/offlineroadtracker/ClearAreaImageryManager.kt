@@ -411,12 +411,20 @@ internal class ClearAreaImageryManager(context: Context) {
                     "file://" + dir.absolutePath + "/{z}/{x}/{y}.jpg"
                 )
             )
-            // Underlay bands (below the deepest) request one zoom
-            // shallower tiles: at deep zoom all bands stack, and
-            // decoding every band at full size delayed layer
-            // switching a little on Hilal's phone. The deepest
-            // band keeps full 256 detail and clarity.
-            .put("tileSize", if (bandZoom < area.maxZoom) 512 else 256)
+            // True tile size for every band (1.137.0 field
+            // report: blurry zoomed out, clear only at maximum
+            // zoom). Declaring underlay bands 512 made MapLibre
+            // cover the camera with tiles one zoom shallower
+            // than the band's real tiles and stretch each 256px
+            // tile over double size, so every intermediate zoom
+            // was blurry by construction while the deepest band
+            // alone, declared 256, stayed clear at maximum
+            // zoom. All bands now declare their true 256, so
+            // the band on top at any camera zoom draws its
+            // native tiles. Layer switching stays bounded by
+            // the one-at-a-time background preparation and the
+            // memory guard, not by blurry underlay tiles.
+            .put("tileSize", 256)
             .put("minzoom", area.minZoom)
             .put("maxzoom", bandZoom)
             .put("bounds", JSONArray(b.toList()))
@@ -483,23 +491,22 @@ internal class ClearAreaImageryManager(context: Context) {
         // saturation -0.18/-0.14, hue -4) overcorrected and the
         // downloaded square read grey-brown against the orange
         // desert around it on Hilal's phone (2026-12-28). The
-        // clear grade now tracks the base grade (brightness-max
-        // 0.80/0.82, saturation -0.08/-0.04, contrast 0.06) with
-        // only a small correction for the different sensor, and
-        // the same deep-zoom taper as the base so interpolation
-        // stays smooth instead of blurry squares. Centre detail
-        // and contrast stay full at real zoom-18 tiles.
-        val contrast: Any = JSONArray().put("interpolate")
-            .put(JSONArray().put("linear"))
-            .put(JSONArray().put("zoom"))
-            .put(14.0).put(0.04).put(18.0).put(-0.22)
-        val saturation: Any = JSONArray().put("interpolate")
-            .put(JSONArray().put("linear"))
-            .put(JSONArray().put("zoom"))
-            .put(14.0)
-            .put(if (layerType == "hybrid") -0.10 else -0.06)
-            .put(18.0)
-            .put(if (layerType == "hybrid") -0.28 else -0.24)
+        // clear grade tracks the base medium grade
+        // (brightness-max 0.79/0.81 against base 0.80/0.82,
+        // saturation -0.10/-0.06) with only a small correction
+        // for the different sensor. No deep-zoom taper here
+        // (1.137.0): the taper exists for the base imagery,
+        // whose 10 m pixels are overzoomed past zoom 14, but
+        // clear-area tiles are real tiles at every band zoom,
+        // so tapering contrast to -0.22 and saturation to
+        // -0.24 by zoom 18 only washed the intermediate zooms
+        // out and read as blur on Hilal's phone while maximum
+        // zoom still looked clear. Contrast and saturation
+        // now stay at the proven medium values at every zoom;
+        // the feathered band edges, not a washed grade, are
+        // what keep the square from printing against the base.
+        val contrast: Any = 0.04
+        val saturation: Any = if (layerType == "hybrid") -0.10 else -0.06
         return JSONObject()
             .put("id", id)
             .put("type", "raster")

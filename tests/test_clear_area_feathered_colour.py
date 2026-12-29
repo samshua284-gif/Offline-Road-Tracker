@@ -6,7 +6,7 @@ MAIN=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").r
 GRADLE=(ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 class FeatheredColourTest(unittest.TestCase):
     def test_measured_colour_match(self):
-        self.assertIn('.put(14.0).put(0.04).put(18.0).put(-0.22)',MGR)
+        self.assertIn('val contrast: Any = 0.04',MGR)  # no wash taper: real tiles every band
         self.assertIn('if (layerType == "hybrid") -0.10 else -0.06',MGR)
         self.assertIn('0.79 else 0.81',MGR)
         self.assertIn('"raster-hue-rotate", -2.0',MGR)
@@ -20,6 +20,6 @@ class FeatheredColourTest(unittest.TestCase):
         self.assertIn('sourcesJson(downloadedAreas)',MAIN)
         self.assertIn('layersJson(layerType, downloadedAreas)',MAIN)
     def test_version(self):
-        self.assertIn('versionCode = 137',GRADLE);self.assertIn('versionName = "1.136.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.136.0")',MAIN)
+        self.assertIn('versionCode = 138',GRADLE);self.assertIn('versionName = "1.137.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.137.0")',MAIN)
 if __name__=="__main__": unittest.main()
