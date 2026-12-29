@@ -8,6 +8,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import re
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,11 @@ def clean_builtin_name(value: str, category: str = "") -> str:
     its proper name. No proper name is invented.
     """
     name = _clean(value)
+    # Hilal's correction: source road typo طيرق is طريق.
+    if category.startswith(("road", "highway")) or name.startswith(
+            ("طيرق ", "الطيرق ")):
+        name = re.sub(r"(?<!\S)الطيرق(?=\s|-|–|—|$)", "الطريق", name)
+        name = re.sub(r"(?<!\S)طيرق(?=\s|-|–|—|$)", "طريق", name)
     generic = ("قنات", "قناة", "qanat")
     if name.casefold() in generic:
         return ""

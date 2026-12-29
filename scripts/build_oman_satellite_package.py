@@ -41,6 +41,12 @@ MAX_PACKAGE_BYTES = 1280 * 1024 * 1024  # native 10 m pack; strict cap, build fa
 # Cloud-free gate (Hilal 2026-12-29): refuse publication unless at
 # least 99% of Oman pixels are real clear acquisitions. The workflow
 # still passes 90; build() enforces this floor regardless.
+# Trigger priority: satellite publishes first in the shared
+# oman-offline-data-release concurrency group; hybrid follows via
+# workflow_run on satellite success and the country bundle follows
+# hybrid. Pushes touching only this file therefore start the chain
+# in order without road/terrain runs competing for the group and
+# cancelling the pending satellite/hybrid runs.
 DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT = 99.0
 CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
 ALLOWED_ASSET_HOSTS = {
