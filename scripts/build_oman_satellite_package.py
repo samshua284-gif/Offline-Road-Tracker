@@ -62,11 +62,14 @@ ALLOWED_ASSET_HOSTS = {
 }
 ATTRIBUTION = "Contains modified Copernicus Sentinel data"
 # Highlight rolloff as a lookup table: identical curve to the former
-# float32 calculation (255->191, 200->177, 128->120), without
-# allocating a float array for every block.
+# float32 curve, rounded to the nearest byte (255->191, 200->169,
+# 128->120, 1->1), without allocating a float array for every block.
+# Truncation instead of rounding would crush shadow value 1 to 0.
 _TONE = np.arange(256, dtype=np.float32)
-TONE_LUT = np.clip(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2), 0, 255).astype(np.uint8)
-STRIP_CACHE_VERSION = 2
+TONE_LUT = np.clip(
+    np.rint(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2)), 0, 255
+).astype(np.uint8)
+STRIP_CACHE_VERSION = 3  # v3: rounded TONE_LUT; do not reuse v2 strips
 
 
 def required_clear_coverage(requested: float) -> float:

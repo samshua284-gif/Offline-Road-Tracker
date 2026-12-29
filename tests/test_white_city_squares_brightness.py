@@ -19,7 +19,7 @@ class T(unittest.TestCase):
     self.assertIn('"terrain" -> 1.0; "hybrid" -> 0.80; else -> 0.82',KT)
     self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.22)',KT)
   def test_satellite_pack_highlight_rolloff_merged(self):
-    self.assertIn("tone * (1.0 - 0.25 * (tone / 255.0) ** 2)",SAT)
+    self.assertIn("np.rint(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2))",SAT)
     self.assertIn('strftime("%Y.%m.%d") + ".5"',SAT)
     # rolloff math: highlights compressed, shadows near-untouched
     f=lambda x: x*(1-0.25*(x/255)**2)

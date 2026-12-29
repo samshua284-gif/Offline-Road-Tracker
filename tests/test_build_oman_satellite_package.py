@@ -40,8 +40,9 @@ class OmanSatellitePackageTests(unittest.TestCase):
 
     def test_tone_lut_matches_highlight_rolloff_curve(self):
         self.assertEqual(int(TONE_LUT[255]), 191)
-        self.assertEqual(int(TONE_LUT[200]), 177)
+        self.assertEqual(int(TONE_LUT[200]), 169)
         self.assertEqual(int(TONE_LUT[128]), 120)
+        self.assertEqual(int(TONE_LUT[1]), 1)
         self.assertEqual(int(TONE_LUT[0]), 0)
 
     def test_window_transform_receives_window_before_base_transform(self):
