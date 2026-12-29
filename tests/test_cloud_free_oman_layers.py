@@ -17,8 +17,10 @@ class CloudFreeOmanTests(unittest.TestCase):
         registry = json.loads((ROOT / "data/sources/oman-geographic-sources.json").read_text())
         source = next(s for s in registry["sources"] if s["id"] == "sentinel-2-oman")
         self.assertEqual(source["lookbackDays"], 730)
-        self.assertLessEqual(source["maxCloudCoverPercent"], 20)
-        self.assertIn("kept >= 6", AUDIT)
+        self.assertLessEqual(source["maxCloudCoverPercent"], 40)
+        self.assertGreaterEqual(source["maxSelectedScenes"], 1600)
+        self.assertIn("kept < 16", AUDIT)
+        self.assertIn("alternate_score", AUDIT)
 
     def test_clearest_scene_composites_first_and_pack_revision_5(self):
         self.assertIn('scenes.sort(key=lambda s: s["cloudCoverPercent"])', SAT)

@@ -66,7 +66,8 @@ class OmanSatellitePackageTests(unittest.TestCase):
                 self.assertTrue(np.all(dataset.read(4) == 255))
 
     def test_cloud_and_shadow_classes_are_excluded(self):
-        self.assertTrue({0, 1, 3, 7, 8, 9, 10, 11}.issubset(CLOUD_CLASSES))
+        self.assertTrue({0, 1, 3, 8, 9, 10, 11}.issubset(CLOUD_CLASSES))
+        self.assertNotIn(7, CLOUD_CLASSES)
         self.assertNotIn(4, CLOUD_CLASSES)
         self.assertNotIn(5, CLOUD_CLASSES)
         self.assertNotIn(6, CLOUD_CLASSES)

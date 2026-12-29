@@ -389,28 +389,43 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
         candidates.remove(best)
 
     # Footprint coverage alone leaves cloud pixels with no other real
-    # acquisition to fill them (Hilal's field cloud). Keep the six
-    # lowest-cloud scenes of every MGRS tile as compositing alternates,
-    # newest first among equally clear scenes.
+    # acquisition to fill them (Hilal's field cloud), and the clearest
+    # scenes of a tile can all be partial swaths missing the same strip
+    # (SCL class 0), which capped clear coverage near 71%. Keep up to
+    # sixteen alternates per MGRS tile chosen greedily for marginal
+    # footprint area weighted by clarity, so footprint diversity fills
+    # the class-0 strips and clarity fills the cloud pixels.
     chosen_ids = {id(record["item"]) for record in selected_records}
     by_tile: dict[str, list[dict[str, Any]]] = {}
     for candidate in candidates:
         by_tile.setdefault(candidate["tile"], []).append(candidate)
     for tile in sorted(by_tile):
-        # Newest among the clearest: stable sort by cloud after date desc.
-        alternates = sorted(
-            sorted(by_tile[tile], key=lambda value: item_timestamp(value["item"]), reverse=True),
-            key=lambda value: value["cloud"],
-        )
-        kept = sum(1 for record in selected_records if record["tile"] == tile)
-        for candidate in alternates:
-            if kept >= 6 or len(selected_records) >= max_scenes:
+        pool = [c for c in by_tile[tile] if id(c["item"]) not in chosen_ids]
+        kept_records = [r for r in selected_records if r["tile"] == tile]
+        kept = len(kept_records)
+        tile_union = None
+        for record in kept_records + pool:
+            tile_union = record["footprint"] if tile_union is None else unary_union([tile_union, record["footprint"]])
+        tile_area = tile_union.area if tile_union is not None else 0.0
+        covered = None
+        for record in kept_records:
+            covered = record["footprint"] if covered is None else unary_union([covered, record["footprint"]])
+        while pool and kept < 16 and len(selected_records) < max_scenes:
+            if (kept >= 8 and covered is not None and tile_area > 0
+                    and covered.area >= 0.999 * tile_area):
                 break
-            if id(candidate["item"]) in chosen_ids:
-                continue
-            selected_records.append(candidate)
-            chosen_ids.add(id(candidate["item"]))
+            def alternate_score(candidate):
+                gain = (candidate["footprint"].area if covered is None
+                        else candidate["footprint"].difference(covered).area)
+                return (gain * (1.0 - candidate["cloud"] / 100.0)
+                        + candidate["footprint"].area * 0.01
+                        * (1.0 - candidate["cloud"] / 100.0))
+            best = max(pool, key=lambda c: (alternate_score(c), -c["cloud"], item_timestamp(c["item"])))
+            pool.remove(best)
+            selected_records.append(best)
+            chosen_ids.add(id(best["item"]))
             kept += 1
+            covered = best["footprint"] if covered is None else unary_union([covered, best["footprint"]])
 
     # Geometry-free records are retained only for legacy STAC fixtures and are never
     # allowed to displace a spatially measured candidate for the same tile.

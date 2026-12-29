@@ -53,7 +53,9 @@ MAX_PACKAGE_BYTES = 1280 * 1024 * 1024
 # in order without road/terrain runs competing for the group and
 # cancelling the pending satellite/hybrid runs.
 DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT = 99.0
-CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
+# SCL 7 (unclassified) is real ground in arid Oman, not cloud; the
+# spectral screen still guards bright cloud the SCL missed.
+CLOUD_CLASSES = {0, 1, 3, 8, 9, 10, 11}
 CLOUD_CLASS_LUT = np.zeros(256, dtype=bool)
 CLOUD_CLASS_LUT[sorted(CLOUD_CLASSES)] = True
 ALLOWED_ASSET_HOSTS = {
@@ -69,7 +71,7 @@ _TONE = np.arange(256, dtype=np.float32)
 TONE_LUT = np.clip(
     np.rint(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2)), 0, 255
 ).astype(np.uint8)
-STRIP_CACHE_VERSION = 3  # v3: rounded TONE_LUT; do not reuse v2 strips
+STRIP_CACHE_VERSION = 4  # v4: SCL 7 allowed, spectral second pass
 
 
 def required_clear_coverage(requested: float) -> float:
@@ -305,7 +307,7 @@ def _build_strip(task: dict) -> dict:
             with rasterio.open(temporary, "w", **profile) as dst:
                 dst.update_tags(
                     AREA_OR_POINT="Area",
-                    CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,7,8,9,10,11 excluded, mask dilated 2px, plus spectral cloud screen; clearest of up to six scenes per MGRS tile over two years",
+                    CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,8,9,10,11 excluded, mask dilated 2px, plus spectral cloud screen; footprint-diverse alternates per MGRS tile over two years",
                 )
                 for row in range(0, strip_height, BLOCK_SIZE):
                     for col in range(0, width, BLOCK_SIZE):
@@ -365,6 +367,44 @@ def _build_strip(task: dict) -> dict:
                                 values[:, valid]]
                             alpha[y0:y1, x0:x1][valid] = 255
                             remaining[y0:y1, x0:x1][valid] = False
+                        if remaining.any():
+                            # Second pass: SCL-clear pixels the spectral
+                            # screen rejected (bright salt flats) are real
+                            # ground; fill only what no scene filled with
+                            # spectrally clean pixels.
+                            for scene, _v, _s, visual_vrt, scl_vrt in opened:
+                                if not remaining.any():
+                                    break
+                                fb = scene["bounds"]
+                                if (fb[2] < block_bounds[0]
+                                        or fb[0] > block_bounds[2]
+                                        or fb[3] < block_bounds[1]
+                                        or fb[1] > block_bounds[3]):
+                                    continue
+                                rows = np.flatnonzero(remaining.any(axis=1))
+                                cols = np.flatnonzero(remaining.any(axis=0))
+                                y0 = max(0, int(rows[0]) - 2)
+                                y1 = min(h, int(rows[-1]) + 3)
+                                x0 = max(0, int(cols[0]) - 2)
+                                x1 = min(w, int(cols[-1]) + 3)
+                                sub_window = Window(
+                                    col + x0, row0 + row + y0, x1 - x0, y1 - y0)
+                                sub_remaining = remaining[y0:y1, x0:x1]
+                                classes = scl_vrt.read(1, window=sub_window)
+                                valid = ~dilate_mask(
+                                    CLOUD_CLASS_LUT[classes], radius=2)
+                                valid &= sub_remaining
+                                if not valid.any():
+                                    continue
+                                values = visual_vrt.read(
+                                    (1, 2, 3), window=sub_window)
+                                valid &= np.all(values > 0, axis=0)
+                                if not valid.any():
+                                    continue
+                                rgb[:, y0:y1, x0:x1][:, valid] = TONE_LUT[
+                                    values[:, valid]]
+                                alpha[y0:y1, x0:x1][valid] = 255
+                                remaining[y0:y1, x0:x1][valid] = False
                         clear_pixels += int((alpha > 0).sum())
                         write_rgba_block(
                             dst, rgb, alpha, Window(col, row, w, h))
