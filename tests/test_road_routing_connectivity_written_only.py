@@ -9,15 +9,15 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class RoadRoutingConnectivityTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.144.0"', GRADLE)
-        self.assertIn("versionCode = 145", GRADLE)
-        self.assertIn('Text("الإصدار 1.144.0")', MAIN)
+        self.assertIn('versionName = "1.145.0"', GRADLE)
+        self.assertIn("versionCode = 146", GRADLE)
+        self.assertIn('Text("الإصدار 1.145.0")', MAIN)
     def test_manifest_asset_is_truth(self):
         self.assertIn('asset.optString("sourceLayer") != "roads"', ROUTER)
         self.assertIn('json.optString("layerType") == "road"', ROUTER)
     def test_node_merge_neighbour_cells(self):
         self.assertIn("for (dx in -1L..1L)", ROUTER)
-        self.assertIn("distanceMeters(nodes[id], point) <= 30.0", ROUTER)
+        self.assertIn("dLat * dLat + dLon * dLon <= 900.0", ROUTER)
     def test_intersection_splitting(self):
         self.assertIn("fun buildEdges()", ROUTER)
         self.assertIn("segmentCrossing(", ROUTER)
@@ -28,7 +28,7 @@ class RoadRoutingConnectivityTest(unittest.TestCase):
         self.assertIn("fun snapCandidates(", ROUTER)
         self.assertIn("connector <= 12_000.0", ROUTER)
         self.assertIn("take(40)", ROUTER)
-        self.assertIn("Multi-source Dijkstra", ROUTER)
+        self.assertIn("Multi-source A*", ROUTER)
         self.assertNotIn("nearestNode", ROUTER)
     def test_corridor_widening_retry(self):
         self.assertIn("zoom to 0.35, zoom to 0.9", ROUTER)

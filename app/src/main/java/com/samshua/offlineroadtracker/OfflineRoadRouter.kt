@@ -109,6 +109,51 @@ internal object OfflineRoadRouter {
         return fallback
     }
 
+    // Roads that carry a long journey between towns. A distant
+    // route decoded every residential street and service alley
+    // in the whole corridor (measured on the real Oman pack:
+    // about 690,000 segments for one long corridor), which took
+    // minutes and exhausted memory so the app exited. The
+    // middle of a long route now uses these through roads only,
+    // with the full detailed network near both endpoints.
+    private val neededRoadKeys = setOf(
+        "highway", "surface", "tracktype", "smoothness", "bridge",
+        "tunnel", "layer", "oneway", "name_ar", "name", "name_en"
+    )
+
+    internal val throughHighways = setOf(
+        "motorway", "motorway_link", "trunk", "trunk_link",
+        "primary", "primary_link", "secondary", "secondary_link",
+        "tertiary", "tertiary_link"
+    )
+
+    internal fun highwayAllowedForMode(
+        highway: String, mode: RouteTravelMode
+    ): Boolean = when (mode) {
+        RouteTravelMode.DRIVING -> highway in motorableHighways
+        RouteTravelMode.WALKING ->
+            (highway in motorableHighways &&
+                highway !in setOf("motorway", "motorway_link")) ||
+                highway in pedestrianHighways
+        RouteTravelMode.CYCLING ->
+            (highway in motorableHighways &&
+                highway !in setOf("motorway", "motorway_link")) ||
+                highway in setOf("cycleway", "path", "bridleway")
+    }
+
+    internal val motorableHighways = setOf(
+        "motorway", "motorway_link", "trunk", "trunk_link",
+        "primary", "primary_link", "secondary", "secondary_link",
+        "tertiary", "tertiary_link", "unclassified", "residential",
+        "living_street", "service", "road", "track",
+        "passing_place", "turning_circle", "turning_loop",
+        "mini_roundabout", "rest_area", "services"
+    )
+    internal val pedestrianHighways = setOf(
+        "footway", "path", "pedestrian", "cycleway", "bridleway",
+        "steps", "corridor", "crossing"
+    )
+
     fun route(
         filesDir: File,
         from: RoutePoint,
@@ -116,9 +161,16 @@ internal object OfflineRoadRouter {
         travelMode: RouteTravelMode = RouteTravelMode.WALKING
     ): RoadRoute? {
         val file = findRoadsPmtiles(filesDir) ?: return null
-        return runCatching {
+        return try {
             routeFromPmtiles(file, from, to, travelMode)
-        }.getOrNull()
+        } catch (error: OutOfMemoryError) {
+            // Never let routing kill the app (Hilal: it exited by
+            // itself). The hierarchical graph should prevent this;
+            // if memory still runs out, say no route plainly.
+            null
+        } catch (error: Exception) {
+            null
+        }
     }
 
     internal fun routeFromPmtiles(
@@ -138,29 +190,73 @@ internal object OfflineRoadRouter {
             else -> 10
         }
         val zoom = wantedZoom.coerceIn(pmtiles.minZoom, pmtiles.maxZoom)
-        // Field failure (Hilal): roads with a street and a dirt
-        // track all failed to route. One corridor is not enough:
-        // if the first corridor finds no connected route, widen
-        // it, and deepen the zoom when the first pass was shallow.
+        // Distant route: hierarchical graph. Through roads in
+        // the corridor plus full detail near both endpoints;
+        // widen, then admit mapped tracks in the middle, only
+        // if the narrower graph truly has no connected route.
+        // The old attempts rebuilt the same huge corridor up to
+        // four times: the tile cap silently lowered the deep
+        // zoom back to the shallow one, so each retry decoded
+        // the identical ~690,000-segment graph again.
+        if (straight > 80_000.0) {
+            val attempts = listOf(
+                Triple(zoom, 0.35, 1),
+                Triple(zoom, 0.9, 1),
+                Triple(zoom, 0.9, 2)
+            )
+            for ((attemptZoom, padFactor, level) in attempts) {
+                val route = routeInCorridor(
+                    pmtiles, from, to, attemptZoom, padFactor, travelMode, level)
+                if (route != null) return route
+            }
+            return null
+        }
         val attempts = mutableListOf(zoom to 0.35, zoom to 0.9)
         if (zoom < pmtiles.maxZoom) {
             attempts.add(pmtiles.maxZoom to 0.35)
             attempts.add(pmtiles.maxZoom to 0.9)
         }
+        val tried = HashSet<Pair<Int, Double>>()
         for ((attemptZoom, padFactor) in attempts.distinct()) {
-            val route = routeInCorridor(pmtiles, from, to, attemptZoom, padFactor, travelMode)
+            val effective = effectiveZoom(
+                pmtiles, from, to, attemptZoom, padFactor)
+            if (!tried.add(effective to padFactor)) continue
+            val route = routeInCorridor(
+                pmtiles, from, to, attemptZoom, padFactor, travelMode, 0)
             if (route != null) return route
         }
         return null
     }
 
+    private fun effectiveZoom(
+        pmtiles: PmtilesReader, from: RoutePoint, to: RoutePoint,
+        startZoom: Int, padFactor: Double
+    ): Int {
+        val straight = distanceMeters(from, to)
+        var zoom = startZoom
+        val padDegrees = max(0.02, straight / 111_000.0 * padFactor)
+        while (zoom > pmtiles.minZoom) {
+            val x0 = lonToTileX(min(from.longitude, to.longitude) - padDegrees, zoom)
+            val x1 = lonToTileX(max(from.longitude, to.longitude) + padDegrees, zoom)
+            val y0 = latToTileY(max(from.latitude, to.latitude) + padDegrees, zoom)
+            val y1 = latToTileY(min(from.latitude, to.latitude) - padDegrees, zoom)
+            if ((x1 - x0 + 1).toLong() * (y1 - y0 + 1).toLong() <= 6_000L) break
+            zoom--
+        }
+        return zoom
+    }
+
+    // level 0: full network. level 1: through roads in the
+    // corridor, full detail near endpoints. level 2: level 1
+    // plus mapped tracks/paths in the corridor middle.
     private fun routeInCorridor(
         pmtiles: PmtilesReader,
         from: RoutePoint,
         to: RoutePoint,
         startZoom: Int,
         padFactor: Double,
-        travelMode: RouteTravelMode
+        travelMode: RouteTravelMode,
+        level: Int
     ): RoadRoute? {
         val straight = distanceMeters(from, to)
         var zoom = startZoom
@@ -183,11 +279,44 @@ internal object OfflineRoadRouter {
         if ((x1 - x0 + 1).toLong() * (y1 - y0 + 1).toLong() > 6_000L) return null
         val graph = RoadGraph()
         var tilesRead = 0
+        // Only roads this travel mode may use enter the graph;
+        // footways in a car graph only cost memory and time.
+        val corridorAccept: (String) -> Boolean = { highway ->
+            highwayAllowedForMode(highway, travelMode) && when (level) {
+                0 -> true
+                1 -> highway in throughHighways
+                else -> highway in throughHighways ||
+                    highway in setOf(
+                        "unclassified", "track", "path", "bridleway")
+            }
+        }
         for (x in x0..x1) {
             for (y in y0..y1) {
                 val tile = pmtiles.tile(zoom, x, y) ?: continue
                 tilesRead++
-                decodeRoadsLayer(tile, zoom, x, y, graph)
+                decodeRoadsLayer(tile, zoom, x, y, graph, corridorAccept)
+            }
+        }
+        if (level > 0) {
+            // Full detailed network near both endpoints at the
+            // pack's deepest zoom, so the first and last streets
+            // connect to the through roads exactly as mapped.
+            val detailZoom = pmtiles.maxZoom
+            val radius = 0.18
+            for (endpoint in listOf(from, to)) {
+                val ex0 = lonToTileX(endpoint.longitude - radius, detailZoom)
+                val ex1 = lonToTileX(endpoint.longitude + radius, detailZoom)
+                val ey0 = latToTileY(endpoint.latitude + radius, detailZoom)
+                val ey1 = latToTileY(endpoint.latitude - radius, detailZoom)
+                for (x in ex0..ex1) {
+                    for (y in ey0..ey1) {
+                        val tile = pmtiles.tile(detailZoom, x, y) ?: continue
+                        tilesRead++
+                        decodeRoadsLayer(tile, detailZoom, x, y, graph) { highway ->
+                            highwayAllowedForMode(highway, travelMode)
+                        }
+                    }
+                }
             }
         }
         if (tilesRead == 0 || graph.nodeCount == 0) return null
@@ -198,6 +327,14 @@ internal object OfflineRoadRouter {
         // the wider mode-allowed network use a mapped dirt track.
         val preferred = graph.shortestPath(
             from, to, travelMode, preferredOnly = true)
+        // A clean preferred route with short connectors cannot
+        // be beaten honestly by a dirt route, so the second
+        // whole-graph search is skipped entirely.
+        if (preferred != null &&
+            max(preferred.startConnectorMeters,
+                preferred.goalConnectorMeters) <= 150.0 &&
+            preferred.dirtMeters <= 30.0
+        ) return preferred
         val withDirt = graph.shortestPath(
             from, to, travelMode, preferredOnly = false)
         return chooseHonestRoute(preferred, withDirt)
@@ -277,7 +414,8 @@ internal object OfflineRoadRouter {
     // ---- MVT decoding (roads layer only) ----
 
     private fun decodeRoadsLayer(
-        tile: ByteArray, zoom: Int, tileX: Int, tileY: Int, graph: RoadGraph
+        tile: ByteArray, zoom: Int, tileX: Int, tileY: Int, graph: RoadGraph,
+        acceptHighway: (String) -> Boolean = { true }
     ) {
         val reader = ProtoReader(tile)
         while (reader.hasMore()) {
@@ -285,7 +423,7 @@ internal object OfflineRoadRouter {
             val field = (tag ushr 3).toInt()
             val wire = (tag and 7L).toInt()
             if (field == 3 && wire == 2) {
-                decodeLayer(reader.bytes(), zoom, tileX, tileY, graph)
+                decodeLayer(reader.bytes(), zoom, tileX, tileY, graph, acceptHighway)
             } else {
                 reader.skip(wire)
             }
@@ -293,7 +431,8 @@ internal object OfflineRoadRouter {
     }
 
     private fun decodeLayer(
-        bytes: ByteArray, zoom: Int, tileX: Int, tileY: Int, graph: RoadGraph
+        bytes: ByteArray, zoom: Int, tileX: Int, tileY: Int, graph: RoadGraph,
+        acceptHighway: (String) -> Boolean = { true }
     ) {
         var name = ""
         var extent = 4096.0
@@ -316,7 +455,7 @@ internal object OfflineRoadRouter {
         }
         if (name != "roads" || extent <= 0.0) return
         features.forEach { feature ->
-            decodeFeature(feature, keys, values, zoom, tileX, tileY, extent, graph)
+            decodeFeature(feature, keys, values, zoom, tileX, tileY, extent, graph, acceptHighway)
         }
     }
 
@@ -337,7 +476,8 @@ internal object OfflineRoadRouter {
         keys: List<String>,
         values: List<String>,
         zoom: Int, tileX: Int, tileY: Int, extent: Double,
-        graph: RoadGraph
+        graph: RoadGraph,
+        acceptHighway: (String) -> Boolean = { true }
     ) {
         var tags: List<Long> = emptyList()
         var type = 0L
@@ -360,13 +500,16 @@ internal object OfflineRoadRouter {
         while (i + 1 < tags.size) {
             val key = keys.getOrNull(tags[i].toInt())
             val value = values.getOrNull(tags[i + 1].toInt())
-            if (key != null && value != null) props[key] = value
+            if (key != null && value != null && key in neededRoadKeys) {
+                props[key] = value
+            }
             i += 2
         }
         // Not routable on foot/by car: construction and proposed
         // ways are not real streets yet.
         val highway = props["highway"].orEmpty()
         if (highway == "construction" || highway == "proposed") return
+        if (!acceptHighway(highway)) return
         // Dirt/track/path classification from the source itself:
         // track/path ways, unpaved surfaces and tracktype grades
         // are dirt shortcuts, never presented as streets.
@@ -483,7 +626,9 @@ internal object OfflineRoadRouter {
                 for (dy in -1L..1L) {
                     val key = ((cx + dx) shl 32) or ((cy + dy) and 0xffffffffL)
                     nodeGrid[key]?.forEach { id ->
-                        if (distanceMeters(nodes[id], point) <= 30.0) return id
+                        val dLat = (nodes[id].latitude - point.latitude) * 111_000.0
+                        val dLon = (nodes[id].longitude - point.longitude) * 104_000.0
+                        if (dLat * dLat + dLon * dLon <= 900.0) return id
                     }
                 }
             }
@@ -521,7 +666,7 @@ internal object OfflineRoadRouter {
          */
         fun buildEdges() {
             val splits = HashMap<Int, MutableList<Int>>()
-            val cell = 0.01
+            val cell = 0.004
             val grid = HashMap<Long, MutableList<Int>>()
             segments.forEachIndexed { index, segment ->
                 val a = nodes[segment.a]
@@ -612,45 +757,26 @@ internal object OfflineRoadRouter {
             val projection: RoutePoint
         )
 
-        private val motorableHighways = setOf(
-            "motorway", "motorway_link", "trunk", "trunk_link",
-            "primary", "primary_link", "secondary", "secondary_link",
-            "tertiary", "tertiary_link", "unclassified", "residential",
-            "living_street", "service", "road", "track",
-            "passing_place", "turning_circle", "turning_loop",
-            "mini_roundabout", "rest_area", "services"
-        )
-        private val pedestrianHighways = setOf(
-            "footway", "path", "pedestrian", "cycleway", "bridleway",
-            "steps", "corridor", "crossing"
-        )
-
         private fun segmentAllowed(
             segment: Segment, mode: RouteTravelMode
-        ): Boolean = when (mode) {
-            RouteTravelMode.DRIVING -> segment.highway in motorableHighways
-            RouteTravelMode.WALKING ->
-                (segment.highway in motorableHighways &&
-                    segment.highway !in setOf("motorway", "motorway_link")) ||
-                    segment.highway in pedestrianHighways
-            RouteTravelMode.CYCLING ->
-                (segment.highway in motorableHighways &&
-                    segment.highway !in setOf("motorway", "motorway_link")) ||
-                    segment.highway in setOf("cycleway", "path", "bridleway")
+        ): Boolean = highwayAllowedForMode(segment.highway, mode)
+
+        private fun edgePreferred(
+            highway: String, dirt: Boolean, mode: RouteTravelMode
+        ): Boolean {
+            if (!highwayAllowedForMode(highway, mode)) return false
+            return when (mode) {
+                RouteTravelMode.DRIVING -> !dirt
+                RouteTravelMode.WALKING -> !dirt ||
+                    highway in pedestrianHighways
+                RouteTravelMode.CYCLING -> !dirt ||
+                    highway == "cycleway"
+            }
         }
 
         private fun segmentPreferred(
             segment: Segment, mode: RouteTravelMode
-        ): Boolean {
-            if (!segmentAllowed(segment, mode)) return false
-            return when (mode) {
-                RouteTravelMode.DRIVING -> !segment.dirt
-                RouteTravelMode.WALKING -> !segment.dirt ||
-                    segment.highway in pedestrianHighways
-                RouteTravelMode.CYCLING -> !segment.dirt ||
-                    segment.highway == "cycleway"
-            }
-        }
+        ): Boolean = edgePreferred(segment.highway, segment.dirt, mode)
 
         private fun speedKmh(
             highway: String, dirt: Boolean, mode: RouteTravelMode
@@ -783,8 +909,12 @@ internal object OfflineRoadRouter {
                 )
             }
 
-            // Multi-source Dijkstra by estimated travel time, while
-            // carrying the true distance of the chosen route.
+            // Multi-source A* by estimated travel time, guided
+            // toward the goal by straight-line time at the mode's
+            // fastest speed (admissible, so the route stays the
+            // fastest). Plain Dijkstra explored the whole graph
+            // in every direction, which made distant routes take
+            // a very long time (Hilal).
             val timeDist = DoubleArray(nodes.size) { Double.POSITIVE_INFINITY }
             val distanceDist = DoubleArray(nodes.size) { Double.POSITIVE_INFINITY }
             val prevNode = IntArray(nodes.size) { -1 }
@@ -794,6 +924,20 @@ internal object OfflineRoadRouter {
             val startDirtMeters = DoubleArray(nodes.size)
             val startConnector = DoubleArray(nodes.size)
             val open = PriorityQueue<Pair<Double, Int>>(compareBy { it.first })
+            val maxSpeedKmh = when (mode) {
+                RouteTravelMode.WALKING -> 5.0
+                RouteTravelMode.CYCLING -> 16.0
+                RouteTravelMode.DRIVING -> 100.0
+            }
+            val heuristicCache = DoubleArray(nodes.size) { Double.NaN }
+            fun heuristicSeconds(nodeId: Int): Double {
+                var value = heuristicCache[nodeId]
+                if (value.isNaN()) {
+                    value = distanceMeters(nodes[nodeId], to) * 3.6 / maxSpeedKmh
+                    heuristicCache[nodeId] = value
+                }
+                return value
+            }
             fun seed(
                 nodeId: Int, seconds: Double, meters: Double,
                 candidate: SnapCandidate
@@ -810,7 +954,7 @@ internal object OfflineRoadRouter {
                     startDirtMeters[nodeId] = if (segment.dirt) {
                         meters - candidate.connectorMeters
                     } else 0.0
-                    open.add(seconds to nodeId)
+                    open.add(seconds + heuristicSeconds(nodeId) to nodeId)
                 }
             }
             for (candidate in startCandidates) {
@@ -878,9 +1022,11 @@ internal object OfflineRoadRouter {
             var bestGoal = -1
             var bestSeconds = Double.POSITIVE_INFINITY
             while (open.isNotEmpty()) {
-                val (seconds, current) = open.poll() ?: break
-                if (seconds >= bestSeconds) break
+                val (estimate, current) = open.poll() ?: break
+                if (estimate >= bestSeconds) break
                 if (closed[current]) continue
+                if (estimate > timeDist[current] +
+                    heuristicSeconds(current) + 0.001) continue
                 closed[current] = true
                 goalEntries[current]?.let { goal ->
                     val total = timeDist[current] + goal.seconds
@@ -890,13 +1036,9 @@ internal object OfflineRoadRouter {
                     }
                 }
                 for (edge in edges[current]) {
-                    if (!segmentAllowed(
-                            Segment(current, edge.to, edge.roadName, edge.dirt,
-                                false, edge.highway, edge.onewayDirection), mode)
-                    ) continue
-                    if (preferredOnly && !segmentPreferred(
-                            Segment(current, edge.to, edge.roadName, edge.dirt,
-                                false, edge.highway, edge.onewayDirection), mode)
+                    if (!highwayAllowedForMode(edge.highway, mode)) continue
+                    if (preferredOnly &&
+                        !edgePreferred(edge.highway, edge.dirt, mode)
                     ) continue
                     if (!directionAllowed(
                             edge.onewayDirection, edge.forward, mode)) continue
@@ -909,7 +1051,8 @@ internal object OfflineRoadRouter {
                         prevName[edge.to] = edge.roadName
                         prevDirt[edge.to] = edge.dirt
                         startProjection[edge.to] = null
-                        open.add(candidateSeconds to edge.to)
+                        open.add(candidateSeconds +
+                            heuristicSeconds(edge.to) to edge.to)
                     }
                 }
             }
@@ -1033,22 +1176,40 @@ internal object OfflineRoadRouter {
             rootEntries = readDirectory(rootOffset, rootLength, internalCompression)
         }
 
+        // Leaf directories are cached and entries binary
+        // searched; the old code rescanned the root list and
+        // re-read and re-decompressed the leaf directory for
+        // every single tile, and opened the file twice per tile.
+        private val leafCache = HashMap<Long, List<Entry>>()
+        private var raf: RandomAccessFile? = null
+
+        @Synchronized
         fun tile(zoom: Int, x: Int, y: Int): ByteArray? {
             val id = tileId(zoom, x, y)
             var entries = rootEntries
-            var base = tileOffset
             while (true) {
-                val entry = entries.lastOrNull { it.tileId <= id } ?: return null
+                var lo = 0
+                var hi = entries.size - 1
+                var found: Entry? = null
+                while (lo <= hi) {
+                    val mid = (lo + hi) / 2
+                    if (entries[mid].tileId <= id) {
+                        found = entries[mid]
+                        lo = mid + 1
+                    } else hi = mid - 1
+                }
+                val entry = found ?: return null
                 if (entry.runLength == 0L) {
-                    // Leaf directory.
-                    entries = readDirectory(
-                        leafOffset + entry.offset, entry.length, internalCompression
-                    )
-                    base = tileOffset
+                    entries = leafCache.getOrPut(entry.tileId) {
+                        readDirectory(
+                            leafOffset + entry.offset, entry.length,
+                            internalCompression
+                        )
+                    }
                     continue
                 }
                 if (id >= entry.tileId + entry.runLength) return null
-                val raw = readBytes(base + entry.offset, entry.length)
+                val raw = readBytes(tileOffset + entry.offset, entry.length)
                 return decompress(raw, tileCompression)
             }
         }
@@ -1076,10 +1237,9 @@ internal object OfflineRoadRouter {
 
         private fun readBytes(offset: Long, length: Long): ByteArray {
             val bytes = ByteArray(length.toInt())
-            RandomAccessFile(file, "r").use { raf ->
-                raf.seek(offset)
-                raf.readFully(bytes)
-            }
+            val handle = raf ?: RandomAccessFile(file, "r").also { raf = it }
+            handle.seek(offset)
+            handle.readFully(bytes)
             return bytes
         }
 

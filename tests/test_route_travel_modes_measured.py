@@ -11,9 +11,9 @@ class RouteTravelModesMeasuredTest(unittest.TestCase):
     # cycling 91.85 km/426 min. Nizwa-Izki: walking 32.86 km/395 min,
     # driving 37.58 km/30 min, cycling 37.34 km/180 min.
     def test_version(self):
-        self.assertIn('versionName = "1.144.0"', GRADLE)
-        self.assertIn("versionCode = 145", GRADLE)
-        self.assertIn('Text("الإصدار 1.144.0")', MAIN)
+        self.assertIn('versionName = "1.145.0"', GRADLE)
+        self.assertIn("versionCode = 146", GRADLE)
+        self.assertIn('Text("الإصدار 1.145.0")', MAIN)
 
     def test_three_modes_and_speed_assumptions(self):
         for text in [
@@ -30,10 +30,10 @@ class RouteTravelModesMeasuredTest(unittest.TestCase):
     def test_mode_allowed_roads(self):
         # Cars never take pedestrian ways; walking and cycling
         # never take motorways; cycling never takes steps/footways.
-        self.assertIn("RouteTravelMode.DRIVING -> segment.highway in motorableHighways", ROUTER)
+        self.assertIn("RouteTravelMode.DRIVING -> highway in motorableHighways", ROUTER)
         self.assertIn('"motorway", "motorway_link"', ROUTER)
         self.assertIn('"footway", "path", "pedestrian", "cycleway", "bridleway"', ROUTER)
-        self.assertIn('segment.highway in setOf("cycleway", "path", "bridleway")', ROUTER)
+        self.assertIn('highway in setOf("cycleway", "path", "bridleway")', ROUTER)
         self.assertIn("preferredOnly = true", ROUTER)
         self.assertIn("preferredOnly = false", ROUTER)
 
