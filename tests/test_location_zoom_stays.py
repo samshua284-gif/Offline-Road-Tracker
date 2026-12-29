@@ -18,8 +18,8 @@ class LocationZoomStaysTest(unittest.TestCase):
         self.assertIn("if (!locationUserMovedMap)", MAIN)
         self.assertIn("locationUserMovedMap = false", MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 131", GRADLE)
-        self.assertIn('versionName = "1.130.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.130.0")', MAIN)
+        self.assertIn("versionCode = 132", GRADLE)
+        self.assertIn('versionName = "1.131.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.131.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

@@ -69,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
@@ -4926,6 +4927,23 @@ val installed = stream.use {
         }
     }
 
+    // Rotation must not recreate the activity/MapView: recreation
+    // dropped the GL surface (black map), restarted style loading
+    // and layer prewarming, and made landscape switching slow.
+    // configChanges keeps the same map; here the resized surface
+    // is laid out and repainted at once in the new orientation.
+    val mapConfiguration = LocalConfiguration.current
+    LaunchedEffect(
+        mapConfiguration.orientation,
+        mapConfiguration.screenWidthDp,
+        mapConfiguration.screenHeightDp
+    ) {
+        mapView.post {
+            mapView.requestLayout()
+            mapView.invalidate()
+        }
+    }
+
     fun hideSearch() {
         showSearch = false
         offlineSearchResults = emptyList()
@@ -8159,7 +8177,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.130.0")
+                        Text("الإصدار 1.131.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

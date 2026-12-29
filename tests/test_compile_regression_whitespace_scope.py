@@ -1,12 +1,12 @@
-"""1.130.0: whitespace regex scope compile regression."""
+"""1.131.0: whitespace regex scope compile regression."""
 import pathlib, re, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 DB=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDatabase.kt').read_text()
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class WhitespaceScope(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 131',GRADLE)
-        self.assertIn('versionName = "1.130.0"',GRADLE)
+        self.assertIn('versionCode = 132',GRADLE)
+        self.assertIn('versionName = "1.131.0"',GRADLE)
     def test_top_level_regex_defined_before_use(self):
         self.assertIn('private val whitespaceRegex = Regex("\\\\s+")',DB)
         self.assertLess(DB.index('private val whitespaceRegex'),DB.index('fun cleanBuiltInMapName'))

@@ -9,8 +9,8 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class SavedRouteOpensTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 131", GRADLE)
-        self.assertIn('versionName = "1.130.0"', GRADLE)
+        self.assertIn("versionCode = 132", GRADLE)
+        self.assertIn('versionName = "1.131.0"', GRADLE)
 
     def test_tapping_saved_route_closes_settings_first(self):
         self.assertIn("fun openSavedTrip(item: TripSummary)", MAIN)
