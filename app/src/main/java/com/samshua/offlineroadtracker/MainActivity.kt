@@ -3428,7 +3428,12 @@ val installed = stream.use {
             }.getOrDefault(false)
             if (!written || !labelsFileComplete(tmp)) {
                 tmp.delete()
-                placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = null
+                if (!labelsFileComplete(file)) file.delete()
+                // Never poison the cache with a failure: the next
+                // layer switch retries the labels file instead of
+                // every layer staying missing for this process.
+                placeLabelsFileCache[0] = null
+                placeLabelsFileCache[1] = null
                 return@synchronized null
             }
             if (!tmp.renameTo(file)) {
@@ -3540,15 +3545,18 @@ val installed = stream.use {
                             java.io.File(glyphsDirPath,
                                 "Noto Sans Regular/0-255.pbf").isFile
                         if (!glyphsComplete) {
-                            val glyphsDir =
-                                offlineMapPackageManager.localGlyphsDirectory()
-                                    ?: return@runCatching null
-                            style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
+                            // A missing glyphs directory must not
+                            // make the whole layer disappear. Repair
+                            // from any complete pack when possible;
+                            // otherwise the imagery/geometry still
+                            // appears and labels retry next switch.
+                            offlineMapPackageManager.localGlyphsDirectory()?.let { glyphsDir ->
+                                style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
+                            }
                         }
                         run {
                             val labelsUrl = placeLabelsFileUrl()
-                                ?: return@runCatching null
-                            run {
+                            if (labelsUrl != null) run {
                                 style.getJSONObject("sources").put(
                                     "offline-place-labels",
                                     JSONObject().put("type", "geojson")
@@ -3643,7 +3651,11 @@ val installed = stream.use {
                             }
                             style.put("layers", rebuilt)
                         }
-                        style.toString().takeIf { styleHasAllLabels(it) }
+                        // Return the best style built even if the
+                        // shared labels are incomplete: validation
+                        // decides caching/repair in buildLayerStyle,
+                        // never whether Hilal's layer appears.
+                        style.toString()
                     }.getOrNull()
                 }
             }
@@ -3703,9 +3715,17 @@ val installed = stream.use {
                 if (valid != null) {
                     writeDiskLayerStyle(buildKey, valid)
                     rememberLayerStyle(buildKey, valid)
+                } else if (built != null) {
+                    // Appearance first: a missing labels/glyphs/
+                    // clear-area reference must not leave all
+                    // four layers absent. Keep the fallback only
+                    // in memory (never disk), so a later switch
+                    // can repair labels without a dead map now.
+                    rememberLayerStyle(buildKey, built)
                 }
-                deferred.complete(valid)
-                return valid
+                val result = valid ?: built
+                deferred.complete(result)
+                return result
             } catch (cancelled: CancellationException) {
                 deferred.completeExceptionally(cancelled)
                 throw cancelled
@@ -3785,9 +3805,11 @@ val installed = stream.use {
                     val key = layerStyleCacheKey(
                         pack.packageId, clearAreasSignature
                     )
-                    if (cachedLayerStyle(
-                            pack.packageId, clearAreasSignature
-                        ) == null
+                    val cachedStyle = cachedLayerStyle(
+                        pack.packageId, clearAreasSignature
+                    )
+                    if (cachedStyle == null ||
+                        !styleHasAllLabels(cachedStyle)
                     ) {
                         while (mapStyleLoadInProgress &&
                             pack.packageId != activeOfflineMapPackageId
@@ -8401,7 +8423,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.142.0")
+                        Text("الإصدار 1.143.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
