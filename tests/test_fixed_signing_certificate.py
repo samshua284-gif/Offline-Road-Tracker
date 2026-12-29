@@ -13,10 +13,10 @@ GITIGNORE = (ROOT / ".gitignore").read_text(encoding="utf-8")
 
 class FixedSigningCertificateTest(unittest.TestCase):
     def test_version_and_android6_preserved(self):
-        self.assertIn("versionCode = 138", GRADLE)
-        self.assertIn('versionName = "1.137.0"', GRADLE)
+        self.assertIn("versionCode = 139", GRADLE)
+        self.assertIn('versionName = "1.138.0"', GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.137.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.138.0")', MAIN)
 
     def test_signing_script_uses_external_keystore_only(self):
         self.assertIn("offline-road-tracker-signing", SCRIPT)

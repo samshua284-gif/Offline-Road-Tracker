@@ -8250,8 +8250,15 @@ val installed = stream.use {
                                 LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                                 val speedBps = workInfo.progress.getLong(
                                     OfflineAssetDownloadWorker.KEY_PROGRESS_SPEED_BPS, 0L)
-                                val speedText = if (speedBps > 0L)
-                                    " • السرعة ${speedBps / (1024 * 1024)} MB/s" else ""
+                                // Honest speed: integer MB/s division
+                                // showed 0 for any rate under 1 MB/s.
+                                val speedText = when {
+                                    speedBps >= 1024L * 1024L ->
+                                        " • السرعة ${String.format(Locale.US, "%.1f", speedBps / 1048576.0)} MB/s"
+                                    speedBps > 0L ->
+                                        " • السرعة ${speedBps / 1024L} KB/s"
+                                    else -> " • السرعة 0 KB/s"
+                                }
                                 Text("${(fraction * 100).toInt()}% • ${downloaded / (1024 * 1024)} / ${total / (1024 * 1024)} MB$speedText",
                                     style = MaterialTheme.typography.bodySmall)
                             } else if (workInfo.state == WorkInfo.State.RUNNING) {
@@ -8395,7 +8402,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.137.0")
+                        Text("الإصدار 1.138.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

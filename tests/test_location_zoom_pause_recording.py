@@ -80,9 +80,9 @@ class LocationZoomPauseTest(unittest.TestCase):
         self.assertIn('.getBoolean("paused", false)\n        ) return', SERVICE)
 
     def test_version(self):
-        self.assertIn("versionCode = 138", GRADLE)
-        self.assertIn('versionName = "1.137.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.137.0")', MAIN)
+        self.assertIn("versionCode = 139", GRADLE)
+        self.assertIn('versionName = "1.138.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.138.0")', MAIN)
 
 
 if __name__ == "__main__":
@@ -95,10 +95,10 @@ class PackStallTest(unittest.TestCase):
         worker = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/OfflineAssetDownloadWorker.kt").read_text(encoding="utf-8")
         self.assertIn("readTimeoutMs: Int = 15_000", downloader)
         self.assertNotIn("readTimeoutMs: Int = 60_000", downloader)
-        self.assertIn("SEGMENT_ATTEMPTS = 6", downloader)
-        self.assertIn("minOf(500L * attempt, 3_000L)", downloader)
+        self.assertIn("SEGMENT_ATTEMPTS = 12", downloader)
+        self.assertIn("minOf(500L * maxOf(1, failuresWithoutProgress), 5_000L)", downloader)
         # Resume fetches only the missing range of each segment.
-        self.assertIn('"bytes=${start + have}-$end"', downloader)
+        self.assertIn('"bytes=$requestedStart-$end"', downloader)
         self.assertEqual(worker.count("BackoffPolicy.LINEAR"), 2)
         self.assertNotIn("BackoffPolicy.EXPONENTIAL", worker)
         # Notification clears when the attempt ends (finish/cancel/retry).

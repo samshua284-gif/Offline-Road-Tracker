@@ -8,7 +8,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -27,8 +29,20 @@ object AtomicFileDownloader {
     private const val PARALLEL_CONNECTIONS = 8
     private const val PARALLEL_MIN_BYTES = 8L * 1024 * 1024
     private const val BUFFER_BYTES = 256 * 1024
-    private const val SEGMENT_ATTEMPTS = 6
+    // Consecutive failures with no meaningful progress. A segment that
+    // keeps advancing resets this count, so a long download is never
+    // abandoned merely for having reconnected several times.
+    private const val SEGMENT_ATTEMPTS = 12
     private const val PROGRESS_MIN_INTERVAL_MS = 250L
+    // Hilal: the complete pack sat at 87% (1292/1475 MB, speed 0):
+    // seven of eight segments were done and the last connection was
+    // dead or trickling, so the 15 s read timeout never fired. A
+    // segment that gains less than 256 KiB in 20 s is disconnected
+    // and reconnected for its missing bytes only.
+    private const val STALL_WINDOW_MS = 20_000L
+    private const val STALL_MEANINGFUL_BYTES = 256L * 1024L
+    private const val PROGRESS_RESET_BYTES = 1024L * 1024L
+    private const val WATCHDOG_INTERVAL_MS = 5_000L
 
     @Throws(Exception::class)
     fun download(
@@ -98,25 +112,48 @@ object AtomicFileDownloader {
         val alreadyHave = segments.sumOf { if (it.exists()) it.length() else 0L }
         progress.add(alreadyHave)
 
+        val states = segments.map { SegmentState() }
         val pool = Executors.newFixedThreadPool(segmentCount)
+        val watchdog = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "pack-download-watchdog").apply { isDaemon = true }
+        }
         try {
+            // One watchdog owns stall detection, prompt cancel of a
+            // blocked read, and the progress heartbeat that lets the
+            // shown speed fall honestly to zero instead of freezing.
+            watchdog.scheduleAtFixedRate({
+                progress.heartbeat()
+                states.forEach { state ->
+                    if (!shouldContinue() || state.stalled(System.currentTimeMillis())) {
+                        state.abort()
+                    }
+                }
+            }, WATCHDOG_INTERVAL_MS, WATCHDOG_INTERVAL_MS, TimeUnit.MILLISECONDS)
+            val completion = ExecutorCompletionService<Unit>(pool)
             val futures = segments.mapIndexed { i, file ->
-                pool.submit(Callable {
+                completion.submit(Callable {
                     downloadSegment(sourceUrl, file, bounds[i].first, bounds[i].second,
                         rangesSupported, connectTimeoutMs, readTimeoutMs, maxBytes, progress,
-                        shouldContinue)
+                        shouldContinue, states[i])
                 })
             }
             try {
-                futures.forEach { it.get() }
+                repeat(segmentCount) { completion.take().get() }
             } catch (error: java.util.concurrent.ExecutionException) {
                 // Unwrap so an explicit cancel is not mistaken for a
                 // retryable failure; segment files stay for resume.
+                // Stop sibling segments at once instead of waiting on
+                // each in turn while one has already failed.
+                states.forEach { it.abort() }
+                futures.forEach { it.cancel(true) }
                 val cause = error.cause
                 if (cause is java.util.concurrent.CancellationException) throw cause
                 throw error
             }
-        } finally { pool.shutdownNow() }
+        } finally {
+            watchdog.shutdownNow()
+            pool.shutdownNow()
+        }
 
         // Assemble segments in order, hashing as we go, then atomic rename.
         val temporary = File.createTempFile(".${destination.name}.", ".part", parent)
@@ -181,6 +218,14 @@ object AtomicFileDownloader {
                 }
             }
         }
+        fun heartbeat() {
+            synchronized(lock) {
+                val shown = done.get().coerceAtMost(if (total > 0) total else done.get())
+                lastSentMs = System.currentTimeMillis()
+                lastSentValue = shown
+                onProgress?.invoke(shown, total)
+            }
+        }
         fun finish(written: Long) {
             synchronized(lock) {
                 lastSentValue = written
@@ -189,33 +234,93 @@ object AtomicFileDownloader {
         }
     }
 
+    private class RetryableHttpException(val retryAfterMs: Long, status: Int) :
+        IllegalStateException("Download failed with HTTP $status")
+
+    private class SegmentState {
+        @Volatile var connection: HttpURLConnection? = null
+        @Volatile private var meaningfulBytes = 0L
+        @Volatile private var meaningfulAtMs = System.currentTimeMillis()
+        @Volatile var complete = false
+
+        fun beginAttempt(have: Long) {
+            meaningfulBytes = have
+            meaningfulAtMs = System.currentTimeMillis()
+        }
+        fun record(segmentBytes: Long) {
+            if (segmentBytes - meaningfulBytes >= STALL_MEANINGFUL_BYTES) {
+                meaningfulBytes = segmentBytes
+                meaningfulAtMs = System.currentTimeMillis()
+            }
+        }
+        fun touch() { meaningfulAtMs = System.currentTimeMillis() }
+        fun stalled(nowMs: Long): Boolean =
+            !complete && connection != null && nowMs - meaningfulAtMs >= STALL_WINDOW_MS
+        fun abort() { runCatching { connection?.disconnect() } }
+    }
+
     private fun downloadSegment(
         sourceUrl: String, file: File, start: Long, end: Long, rangesSupported: Boolean,
         connectTimeoutMs: Int, readTimeoutMs: Int, maxBytes: Long, progress: ProgressReporter,
-        shouldContinue: () -> Boolean
+        shouldContinue: () -> Boolean, state: SegmentState
     ) {
         val expected = if (end >= 0) end - start + 1 else -1L
-        var attempt = 0
+        var failuresWithoutProgress = 0
         while (true) {
-            attempt++
             val have = if (file.exists()) file.length() else 0L
-            if (expected >= 0 && have >= expected) return
+            if (expected >= 0 && have >= expected) { state.complete = true; return }
+            if (!shouldContinue()) {
+                throw java.util.concurrent.CancellationException("Download cancelled")
+            }
+            state.beginAttempt(have)
             try {
+                val requestedStart = (if (rangesSupported) start else 0L) + have
                 val rangeHeader = when {
-                    rangesSupported && end >= 0 -> "bytes=${start + have}-$end"
+                    rangesSupported && end >= 0 -> "bytes=$requestedStart-$end"
                     have > 0L -> "bytes=$have-"
                     else -> null
                 }
-                val connection = openFollowingRedirects(sourceUrl, connectTimeoutMs, readTimeoutMs, rangeHeader)
+                val connection = openFollowingRedirects(
+                    sourceUrl, connectTimeoutMs, readTimeoutMs, rangeHeader
+                ) { state.connection = it }
                 try {
                     val status = connection.responseCode
-                    if (status !in 200..299) throw IllegalStateException("Download failed with HTTP $status")
-                    // Server ignored the range: restart this segment from zero.
-                    val append = have > 0L && status == 206
-                    if (have > 0L && !append) progress.add(-have)
-                    var segmentBytes = if (append) have else 0L
+                    if (status == 429 || status == 503) {
+                        val retryAfterSec = connection.getHeaderField("Retry-After")
+                            ?.trim()?.toLongOrNull() ?: 5L
+                        throw RetryableHttpException(
+                            retryAfterSec.coerceIn(1L, 60L) * 1_000L, status
+                        )
+                    }
+                    if (status !in 200..299) {
+                        throw IllegalStateException("Download failed with HTTP $status")
+                    }
+                    if (status == 206) {
+                        // Never append bytes from the wrong offset: a
+                        // mismatched Content-Range would corrupt the
+                        // segment silently and only fail the final hash.
+                        val contentRange = connection.getHeaderField("Content-Range")
+                        val rangeStart = contentRange
+                            ?.substringAfter("bytes", "")?.trim()
+                            ?.substringBefore('-')?.trim()?.toLongOrNull()
+                        if (rangeStart != null && rangeStart != requestedStart) {
+                            throw IllegalStateException(
+                                "Download range mismatch: $rangeStart != $requestedStart"
+                            )
+                        }
+                    }
+                    var segmentBytes = have
                     connection.inputStream.buffered(BUFFER_BYTES).use { input ->
-                        BufferedOutputStream(FileOutputStream(file, append), BUFFER_BYTES).use { output ->
+                        if (status == 200 && requestedStart > 0L) {
+                            // Server ignored the range and sent the file
+                            // from byte zero. Skip what is already on
+                            // the phone instead of truncating the
+                            // segment and downloading it again.
+                            skipFully(input, requestedStart, shouldContinue, state)
+                        }
+                        BufferedOutputStream(
+                            FileOutputStream(file, have > 0L), BUFFER_BYTES
+                        ).use { output ->
                             val buffer = ByteArray(BUFFER_BYTES)
                             while (true) {
                                 // Cooperative cancel: segment files stay
@@ -233,6 +338,7 @@ object AtomicFileDownloader {
                                 }
                                 output.write(buffer, 0, count)
                                 segmentBytes += count
+                                state.record(segmentBytes)
                                 progress.add(count.toLong())
                                 if (expected >= 0 && segmentBytes >= expected) break
                             }
@@ -242,25 +348,62 @@ object AtomicFileDownloader {
                 } catch (error: Exception) {
                     connection.disconnect()
                     throw error
+                } finally {
+                    if (state.connection === connection) state.connection = null
                 }
                 // Fully consumed stream: connection returns to the
                 // keep-alive pool instead of a fresh TLS handshake.
                 val nowHave = if (file.exists()) file.length() else 0L
-                if (expected < 0 || nowHave >= expected) return
-                if (attempt >= SEGMENT_ATTEMPTS) throw IllegalStateException("Incomplete download")
+                if (expected < 0 || nowHave >= expected) { state.complete = true; return }
+                // Stream ended early: count it as a failure only when
+                // it brought no meaningful progress.
+                failuresWithoutProgress =
+                    if (nowHave - have >= PROGRESS_RESET_BYTES) 0
+                    else failuresWithoutProgress + 1
+                if (failuresWithoutProgress >= SEGMENT_ATTEMPTS) {
+                    throw IllegalStateException("Incomplete download")
+                }
+                Thread.sleep(minOf(500L * maxOf(1, failuresWithoutProgress), 5_000L))
             } catch (error: java.util.concurrent.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (attempt >= SEGMENT_ATTEMPTS) throw error
-                // Quick retry: short capped wait, then reconnect and
-                // resume this segment from its saved length only.
-                Thread.sleep(minOf(500L * attempt, 3_000L))
+                if (!shouldContinue()) {
+                    throw java.util.concurrent.CancellationException("Download cancelled")
+                }
+                val nowHave = if (file.exists()) file.length() else 0L
+                failuresWithoutProgress =
+                    if (nowHave - have >= PROGRESS_RESET_BYTES) 0
+                    else failuresWithoutProgress + 1
+                if (failuresWithoutProgress >= SEGMENT_ATTEMPTS) throw error
+                // Reconnect and resume this segment from its saved
+                // length only; completed segments are never refetched.
+                val waitMs = if (error is RetryableHttpException) error.retryAfterMs
+                    else minOf(500L * maxOf(1, failuresWithoutProgress), 5_000L)
+                Thread.sleep(waitMs)
             }
         }
     }
 
+    private fun skipFully(
+        input: java.io.InputStream, bytes: Long,
+        shouldContinue: () -> Boolean, state: SegmentState
+    ) {
+        var remaining = bytes
+        val buffer = ByteArray(BUFFER_BYTES)
+        while (remaining > 0L) {
+            if (!shouldContinue()) {
+                throw java.util.concurrent.CancellationException("Download cancelled")
+            }
+            val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (count < 0) throw IllegalStateException("Incomplete download while skipping")
+            remaining -= count
+            state.touch()
+        }
+    }
+
     private fun openFollowingRedirects(
-        sourceUrl: String, connectTimeoutMs: Int, readTimeoutMs: Int, rangeHeader: String?
+        sourceUrl: String, connectTimeoutMs: Int, readTimeoutMs: Int, rangeHeader: String?,
+        onConnection: ((HttpURLConnection) -> Unit)? = null
     ): HttpURLConnection {
         var currentUrl = URL(sourceUrl)
         var redirectCount = 0
@@ -274,6 +417,9 @@ object AtomicFileDownloader {
                 setRequestProperty("Accept-Encoding", "identity")
                 if (rangeHeader != null) setRequestProperty("Range", rangeHeader)
             }
+            // Register before connecting so the watchdog can abort a
+            // connection that stalls before the first byte arrives.
+            onConnection?.invoke(connection)
             val status = connection.responseCode
             if (status in REDIRECT_CODES) {
                 val location = connection.getHeaderField("Location")

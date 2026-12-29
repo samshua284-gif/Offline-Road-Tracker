@@ -8,18 +8,18 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class FastDownloadTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 138", GRADLE)
-        self.assertIn('versionName = "1.137.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.137.0")', MAIN)
+        self.assertIn("versionCode = 139", GRADLE)
+        self.assertIn('versionName = "1.138.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.138.0")', MAIN)
     def test_parallel_ranges(self):
         self.assertIn("PARALLEL_CONNECTIONS = 8", DL)
         self.assertIn('"bytes=0-0"', DL)               # probe learns size + ranges
-        self.assertIn('"bytes=${start + have}-$end"', DL)
+        self.assertIn('"bytes=$requestedStart-$end"', DL)
         self.assertIn("Executors.newFixedThreadPool(segmentCount)", DL)
     def test_resume_not_restart(self):
         self.assertIn(".seg$i.part", DL)               # deterministic segment files
-        self.assertIn("FileOutputStream(file, append)", DL)
-        self.assertIn("SEGMENT_ATTEMPTS = 6", DL)
+        self.assertIn("FileOutputStream(file, have > 0L)", DL)
+        self.assertIn("SEGMENT_ATTEMPTS = 12", DL)
         self.assertIn("corrupt bytes must not resume", DL)
     def test_big_buffers_throttled_progress(self):
         self.assertIn("BUFFER_BYTES = 256 * 1024", DL)

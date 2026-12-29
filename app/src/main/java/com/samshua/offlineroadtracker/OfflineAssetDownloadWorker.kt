@@ -87,14 +87,10 @@ class OfflineAssetDownloadWorker(
             var lastNotifiedPercent = -1
             var lastNotifiedMs = 0L
             val progressLock = Any()
-            setProgress(
-                Data.Builder()
-                    .putString(KEY_PROGRESS_STAGE, STAGE_DOWNLOADING)
-                    .putLong(KEY_PROGRESS_STARTED_AT, workStartedAt)
-                    .putLong(KEY_PROGRESS_BYTES, 0L)
-                    .putLong(KEY_PROGRESS_TOTAL_BYTES, -1L)
-                    .build()
-            )
+            // No zero progress here: on a retry it would erase the
+            // resumed byte count from the screen and look like a
+            // restart. The downloader reports the bytes already on
+            // the phone, then a heartbeat every few seconds.
             val downloaded = AtomicFileDownloader.download(
                 sourceUrl = sourceUrl,
                 destination = canonicalDestination,
@@ -359,7 +355,10 @@ class OfflineAssetDownloadWorker(
         const val TAG_LAYER_PREFIX = "offline-layer-"
         const val TAG_REQUESTED_AT_PREFIX = "offline-requested-at-"
         private const val DOWNLOAD_DIRECTORY = "offline-data"
-        private const val MAX_RETRIES = 4
+        // Segment files persist between attempts, so a retry resumes only
+        // missing bytes; more attempts let a stalled tail recover
+        // without the user pressing download again.
+        private const val MAX_RETRIES = 8
         // Matches the package manager's 2 GiB package plus 64 MiB wrapper allowance.
         private const val MAX_DOWNLOAD_BYTES = 2L * 1024 * 1024 * 1024 + 64L * 1024 * 1024
         private const val MAX_COUNTRY_DOWNLOAD_BYTES = 8L * 1024 * 1024 * 1024
