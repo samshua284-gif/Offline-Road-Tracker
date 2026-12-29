@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 198
+internal const val MAP_LABEL_RULES_VERSION = 199
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -47,6 +47,7 @@ internal class OfflineMapPackageManager(context: Context) {
         styleCache.keys.filter { it != key }.forEach { styleCache.remove(it) }
     }
     @Volatile private var glyphsDirectoryCache: File? = null
+    @Volatile private var bundledGlyphsVerifiedDir: File? = null
     // One extraction at a time, process-wide: parallel layer
     // builds used to decode the bundled glyphs into the same
     // tmp files at once, interleaving writes into a corrupt
@@ -537,11 +538,23 @@ internal class OfflineMapPackageManager(context: Context) {
                 val ranges = listOf("0-255", "256-511", "1536-1791",
                     "1792-2047", "2048-2303", "64256-64511", "64512-64767",
                     "64768-65023", "65024-65279")
-                val rootDir = File(appContext.filesDir, "bundled-glyphs")
+                // Versioned path: an upgraded app must never be
+                // served glyph bytes cached under the old path.
+                // Exact byte comparison below also repairs a
+                // corrupt range left by an older version; size
+                // alone accepted it, so labels appeared only
+                // after uninstalling (field report).
+                val rootDir = File(appContext.filesDir,
+                    "bundled-glyphs-v" + MAP_LABEL_RULES_VERSION)
                 val fontDir = File(rootDir, "Noto Sans Regular")
                 fun rangeComplete(range: String) =
                     File(fontDir, "$range.pbf").length() > 10_000
-                if (!ranges.all { rangeComplete(it) }) {
+                // Exact verification once per process, never on
+                // every layer switch.
+                bundledGlyphsVerifiedDir?.takeIf {
+                    it == rootDir && ranges.all { range -> rangeComplete(range) }
+                }?.let { return@runCatching it }
+                run {
                     if (!fontDir.isDirectory) fontDir.mkdirs()
                     // One bundled archive in the APK, decoded once,
                     // under the extraction lock. Only missing ranges
@@ -557,14 +570,24 @@ internal class OfflineMapPackageManager(context: Context) {
                         while (entry != null) {
                             val name = entry.name.substringAfterLast('/')
                             val range = name.removeSuffix(".pbf")
-                            if (range in ranges && !rangeComplete(range)) {
+                            if (range in ranges) {
                                 val target = File(fontDir, name)
                                 val tmp = File.createTempFile(
                                     "glyph-", ".tmp", fontDir)
                                 tmp.outputStream().buffered().use {
                                     zip.copyTo(it)
                                 }
-                                if (tmp.length() > 10_000) {
+                                val exact = tmp.length() > 10_000 &&
+                                    target.isFile &&
+                                    target.length() == tmp.length() &&
+                                    MessageDigest.isEqual(
+                                        MessageDigest.getInstance("SHA-256")
+                                            .digest(target.readBytes()),
+                                        MessageDigest.getInstance("SHA-256")
+                                            .digest(tmp.readBytes()))
+                                if (exact) {
+                                    tmp.delete()
+                                } else if (tmp.length() > 10_000) {
                                     if (!tmp.renameTo(target)) {
                                         target.delete()
                                         if (!tmp.renameTo(target)) tmp.delete()
@@ -579,10 +602,14 @@ internal class OfflineMapPackageManager(context: Context) {
                 // glyphs claim at all: a partial directory handed
                 // to MapLibre draws geometry with no names.
                 rootDir.takeIf { ranges.all { rangeComplete(it) } }
+                    .also { bundledGlyphsVerifiedDir = it }
             }.getOrNull()
         }
     /** Bundled glyphs first, then any installed package. */
-    fun clearGlyphsDirectoryCache() { glyphsDirectoryCache = null }
+    fun clearGlyphsDirectoryCache() {
+        glyphsDirectoryCache = null
+        bundledGlyphsVerifiedDir = null
+    }
     fun localGlyphsDirectory(): File? {
         bundledGlyphsDirectory()?.let { return it }
         // Cached: walking every package tree on each style build

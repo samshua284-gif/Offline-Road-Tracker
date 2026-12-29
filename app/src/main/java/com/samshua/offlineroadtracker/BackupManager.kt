@@ -161,9 +161,10 @@ internal class BackupManager(context: Context) {
             }
         }
 
+        val dedupedPlaces = dedupePlaces(finalPlaces)
         val clearPlan = prepareClearAreas(imported.getJSONArray("clearAreas"))
         applyAtomically(
-            finalPlaces, finalOverrides, finalDirections, finalRoutes,
+            dedupedPlaces, finalOverrides, finalDirections, finalRoutes,
             finalSettings, mode, clearPlan
         )
         return BackupRestoreResult(
@@ -622,6 +623,24 @@ internal class BackupManager(context: Context) {
         val value = doubleValue(item, key)
         require(value in -180.0..180.0) { "خط طول غير صالح في النسخة" }
         return value
+    }
+
+    // Same written name restored under a different id is one
+    // name, not two stacked copies (dotted halo, field report).
+    private fun dedupePlaces(places: JSONArray): JSONArray {
+        val out = JSONArray()
+        val seen = mutableSetOf<String>()
+        for (index in 0 until places.length()) {
+            val item = places.getJSONObject(index)
+            val key = item.optString("name").trim() + "|" +
+                item.optDouble("latitude") + "|" +
+                item.optDouble("longitude") + "|" +
+                item.optBoolean("hidden", false) + "|" +
+                item.optDouble("textSizeSp", 14.0) + "|" +
+                item.optString("colorHex")
+            if (seen.add(key)) out.put(copyObject(item))
+        }
+        return out
     }
 
     private fun mergeById(current: JSONArray, imported: JSONArray): JSONArray {

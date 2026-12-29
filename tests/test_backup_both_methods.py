@@ -29,8 +29,8 @@ def canonical(value):
 
 class BackupBothMethodsTest(unittest.TestCase):
     def test_version_bumped(self):
-        self.assertIn('versionName = "1.146.0"', GRADLE)
-        self.assertIn("versionCode = 147", GRADLE)
+        self.assertIn('versionName = "1.147.0"', GRADLE)
+        self.assertIn("versionCode = 148", GRADLE)
 
     def test_file_backup_is_versioned_validated_and_checksummed(self):
         for token in [
@@ -139,7 +139,7 @@ class BackupBothMethodsTest(unittest.TestCase):
         self.assertIn("في الطبقات الأربع", MAIN)
         # Written names keep the local font and light white halo in every layer.
         self.assertIn('textFont(arrayOf("Noto Sans Regular"))', MAIN)
-        self.assertIn("textHaloWidth(1.35f)", MAIN)
+        self.assertIn("textHaloWidth(0.9f)", MAIN)
         self.assertIn("textHaloBlur(0.0f)", MAIN)
 
     def test_restore_before_pack_download_activates_automatically(self):

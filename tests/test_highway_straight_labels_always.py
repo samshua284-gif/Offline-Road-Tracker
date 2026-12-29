@@ -12,8 +12,8 @@ class HighwayStraightLabelsAlwaysTest(unittest.TestCase):
     # screenshot showed the orange line leaving the straight
     # highway and looping back, labels gone.
     def test_version(self):
-        self.assertIn('versionName = "1.146.0"', GRADLE)
-        self.assertIn("versionCode = 147", GRADLE)
+        self.assertIn('versionName = "1.147.0"', GRADLE)
+        self.assertIn("versionCode = 148", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_no_zoom10_routing(self):
@@ -27,11 +27,13 @@ class HighwayStraightLabelsAlwaysTest(unittest.TestCase):
         self.assertIn("synchronized(glyphsExtractionLock)", MGR)
         self.assertIn("GLYPHS_LOCKS", MGR)
         self.assertIn("File.createTempFile", MGR)
-        # Only missing ranges written; complete files untouched.
-        self.assertIn("range in ranges && !rangeComplete(range)", MGR)
+        # Exact bytes verified; corrupt ranges repaired, exact
+        # files untouched (upgrade without uninstall).
+        self.assertIn("if (range in ranges) {", MGR)
+        self.assertIn('MessageDigest.getInstance("SHA-256")', MGR)
         # All ranges verified before glyphs are claimed.
         self.assertIn("rootDir.takeIf { ranges.all { rangeComplete(it) } }", MGR)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 198", MGR)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 199", MGR)
 
     def test_speed_preserved(self):
         # Hierarchical through-road graph + A* unchanged.

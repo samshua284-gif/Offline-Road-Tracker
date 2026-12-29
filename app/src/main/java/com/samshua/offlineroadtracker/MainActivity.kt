@@ -477,6 +477,52 @@ class MainActivity : ComponentActivity() {
     private val startupHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var startupWatchdog: Runnable? = null
 
+    // Upgrade migration: derived style/label/glyph caches from an
+    // older app version must never require uninstalling to make
+    // labels appear (field report). Delete only rebuildable
+    // derived files before MapLibre opens; packs, clear areas,
+    // written names, routes, directions and settings stay.
+    private fun migrateDerivedCachesOnUpgrade() {
+        runCatching {
+            val prefs = getSharedPreferences(
+                "app_settings", android.content.Context.MODE_PRIVATE)
+            val version = currentAppVersionCode()
+            if (prefs.getLong("derived_cache_app_version", -1L) == version &&
+                prefs.getInt("derived_cache_rules_version", -1) ==
+                    MAP_LABEL_RULES_VERSION) return
+            fun derived(file: java.io.File): Boolean {
+                val name = file.name
+                return name == "last-offline-layer-style.json" ||
+                    name.startsWith("last-offline-layer-style.json.") ||
+                    (name.startsWith("layer-style-") &&
+                        (name.endsWith(".json") || name.endsWith(".json.tmp"))) ||
+                    (name.startsWith("place-labels-") &&
+                        (name.endsWith(".geojson") ||
+                            name.endsWith(".geojson.tmp"))) ||
+                    name.startsWith("mbgl-cache.db")
+            }
+            listOf(filesDir, cacheDir).forEach { dir ->
+                dir.listFiles()?.forEach { file ->
+                    when {
+                        file.isDirectory &&
+                            (file.name == "bundled-glyphs" ||
+                                file.name.startsWith("bundled-glyphs-v")) ->
+                            file.deleteRecursively()
+                        file.isFile && derived(file) -> file.delete()
+                    }
+                }
+            }
+            prefs.edit()
+                .remove("place_labels_file")
+                .remove("place_labels_file_key")
+                .remove("last_layer_style_package")
+                .putLong("derived_cache_app_version", version)
+                .putInt("derived_cache_rules_version",
+                    MAP_LABEL_RULES_VERSION)
+                .commit()
+        }
+    }
+
     private fun initializeAfterFirstFrame(attempt: Int) {
         if (startupReady) return
         startupWatchdog?.let { startupHandler.removeCallbacks(it) }
@@ -489,6 +535,7 @@ class MainActivity : ComponentActivity() {
         startupHandler.postDelayed(watchdog, 8000L)
         window.decorView.post {
             if (attempt != startupAttempt || startupReady) return@post
+            migrateDerivedCachesOnUpgrade()
             val engineReady = runCatching {
                 MapLibre.getInstance(this)
                 val mapRequestDispatcher = Dispatcher().apply {
@@ -1272,7 +1319,14 @@ private fun RoadTrackerApp(
                 validWrittenNameSize(item.optDouble("textSizeSp", 14.0)),
                 validWrittenNameColor(item.optString("colorHex", "#4A148C")))
         }
-        val unique = uniqueSavedPlaceIds(parsed)
+        // Restore/merge can leave the same written name twice
+        // under different ids; drawing both stacks the halo into
+        // dotted blobs around Arabic letter dots (field report).
+        val unique = uniqueSavedPlaceIds(parsed).distinctBy { place ->
+            place.name.trim() + "|" + place.latitude + "|" +
+                place.longitude + "|" + place.hidden + "|" +
+                place.textSizeSp + "|" + place.colorHex
+        }
         if (unique != parsed) {
             val migrated = JSONArray()
             unique.forEach { place -> migrated.put(JSONObject().apply {
@@ -2492,7 +2546,12 @@ val installed = stream.use {
         // Overlay: every written name and every edited place name,
         // drawn at once above the baked originals.
         val features = mutableListOf<org.maplibre.geojson.Feature>()
-        savedPlaces.filter { it.name.isNotBlank() && !it.hidden }.forEach { place ->
+        savedPlaces.filter { it.name.isNotBlank() && !it.hidden }
+            .distinctBy { place ->
+                place.name.trim() + "|" + place.latitude + "|" +
+                    place.longitude + "|" + place.textSizeSp + "|" +
+                    place.colorHex
+            }.forEach { place ->
             features.add(org.maplibre.geojson.Feature.fromGeometry(
                 org.maplibre.geojson.Point.fromLngLat(
                     place.longitude, place.latitude)).apply {
@@ -2503,6 +2562,8 @@ val installed = stream.use {
         }
         nameOverrides.filter {
             !it.hidden && it.customName.isNotBlank() && it.sourceLayer.isBlank()
+        }.distinctBy { o ->
+            o.customName.trim() + "|" + o.latitude + "|" + o.longitude
         }.forEach { o ->
             features.add(org.maplibre.geojson.Feature.fromGeometry(
                 org.maplibre.geojson.Point.fromLngLat(
@@ -2552,8 +2613,8 @@ val installed = stream.use {
             // A slightly wider, near-solid, unblurred halo stays
             // attached evenly to the word. Set on every apply so
             // a saved style cannot change it.
-            textHaloColor("rgba(255,255,255,0.90)"),
-            textHaloWidth(1.35f),
+            textHaloColor("rgba(255,255,255,0.82)"),
+            textHaloWidth(0.9f),
             textHaloBlur(0.0f),
             textAnchor("bottom"),
             textOffset(arrayOf(0f, -0.7f)),
@@ -3371,7 +3432,7 @@ val installed = stream.use {
         // switching layers). The lock makes the scan run once
         // however many layers ask together.
         val key = placeLabelsVersion.toString() + "|" +
-            PLACES_SEED_VERSION
+            PLACES_SEED_VERSION + "|" + MAP_LABEL_RULES_VERSION
         if (placeLabelsFileCache[0] == key) return@synchronized placeLabelsFileCache[1]
         // Across restarts too: the labels file for this exact data
         // version is remembered, so the first layer switch after
@@ -8427,7 +8488,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.146.0")
+                        Text("الإصدار 1.147.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

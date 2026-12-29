@@ -33,9 +33,9 @@ class PinnedSelectionTest(unittest.TestCase):
         self.assertLess(note - close, 600)
 
     def test_version(self):
-        self.assertIn("versionCode = 147", GRADLE)
-        self.assertIn('versionName = "1.146.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.146.0")', MAIN)
+        self.assertIn("versionCode = 148", GRADLE)
+        self.assertIn('versionName = "1.147.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.147.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

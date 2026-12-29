@@ -4,9 +4,9 @@ MAIN=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").r
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class LayerStyleForwardRefTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.146.0"',GRADLE)
-        self.assertIn("versionCode = 147",GRADLE)
-        self.assertIn("الإصدار 1.146.0",MAIN)
+        self.assertIn('versionName = "1.147.0"',GRADLE)
+        self.assertIn("versionCode = 148",GRADLE)
+        self.assertIn("الإصدار 1.147.0",MAIN)
     def test_build_once_defined_before_caller(self):
         self.assertLess(MAIN.index("suspend fun buildLayerStyleOnce("),
                         MAIN.index("suspend fun buildLayerStyle("))
