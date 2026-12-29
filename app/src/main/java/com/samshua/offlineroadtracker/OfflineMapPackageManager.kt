@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 197
+internal const val MAP_LABEL_RULES_VERSION = 198
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -47,6 +47,13 @@ internal class OfflineMapPackageManager(context: Context) {
         styleCache.keys.filter { it != key }.forEach { styleCache.remove(it) }
     }
     @Volatile private var glyphsDirectoryCache: File? = null
+    // One extraction at a time, process-wide: parallel layer
+    // builds used to decode the bundled glyphs into the same
+    // tmp files at once, interleaving writes into a corrupt
+    // .pbf that still passed the size check, so every label
+    // silently vanished (field report after routing).
+    private val glyphsExtractionLock: Any
+        get() = GLYPHS_LOCKS.computeIfAbsent(root.canonicalPath) { Any() }
     @Volatile private var worldBaseFile: File? = null
 
     // The world base is referenced as a local file, never inlined
@@ -524,43 +531,56 @@ internal class OfflineMapPackageManager(context: Context) {
      * on a downloaded pack carrying its font folder (field
      * screenshot: terrain geometry with every name missing).
      * Extracted once to filesDir; MapLibre reads them as files. */
-    fun bundledGlyphsDirectory(): File? = runCatching {
-        val ranges = listOf("0-255", "256-511", "1536-1791",
-            "1792-2047", "2048-2303", "64256-64511", "64512-64767",
-            "64768-65023", "65024-65279")
-        val rootDir = File(appContext.filesDir, "bundled-glyphs")
-        val fontDir = File(rootDir, "Noto Sans Regular")
-        val complete = ranges.all {
-            File(fontDir, "$it.pbf").length() > 10_000
-        }
-        if (!complete) {
-            if (!fontDir.isDirectory) fontDir.mkdirs()
-            // One bundled archive in the APK, decoded once.
-            val encoded = appContext.assets.open("glyphs.b64")
-                .bufferedReader().use { it.readText() }
-            val zipBytes = android.util.Base64.decode(
-                encoded, android.util.Base64.DEFAULT)
-            ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    val name = entry.name.substringAfterLast('/')
-                    if (name.removeSuffix(".pbf") in ranges) {
-                        val target = File(fontDir, name)
-                        val tmp = File(fontDir, "$name.tmp")
-                        tmp.outputStream().buffered().use { zip.copyTo(it) }
-                        if (!tmp.renameTo(target)) {
-                            tmp.copyTo(target, overwrite = true); tmp.delete()
+    fun bundledGlyphsDirectory(): File? =
+        synchronized(glyphsExtractionLock) {
+            runCatching {
+                val ranges = listOf("0-255", "256-511", "1536-1791",
+                    "1792-2047", "2048-2303", "64256-64511", "64512-64767",
+                    "64768-65023", "65024-65279")
+                val rootDir = File(appContext.filesDir, "bundled-glyphs")
+                val fontDir = File(rootDir, "Noto Sans Regular")
+                fun rangeComplete(range: String) =
+                    File(fontDir, "$range.pbf").length() > 10_000
+                if (!ranges.all { rangeComplete(it) }) {
+                    if (!fontDir.isDirectory) fontDir.mkdirs()
+                    // One bundled archive in the APK, decoded once,
+                    // under the extraction lock. Only missing ranges
+                    // are written, each to a unique tmp then renamed
+                    // into place: never copyTo over a file MapLibre
+                    // may be reading, and never two writers at once.
+                    val encoded = appContext.assets.open("glyphs.b64")
+                        .bufferedReader().use { it.readText() }
+                    val zipBytes = android.util.Base64.decode(
+                        encoded, android.util.Base64.DEFAULT)
+                    ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
+                        var entry = zip.nextEntry
+                        while (entry != null) {
+                            val name = entry.name.substringAfterLast('/')
+                            val range = name.removeSuffix(".pbf")
+                            if (range in ranges && !rangeComplete(range)) {
+                                val target = File(fontDir, name)
+                                val tmp = File.createTempFile(
+                                    "glyph-", ".tmp", fontDir)
+                                tmp.outputStream().buffered().use {
+                                    zip.copyTo(it)
+                                }
+                                if (tmp.length() > 10_000) {
+                                    if (!tmp.renameTo(target)) {
+                                        target.delete()
+                                        if (!tmp.renameTo(target)) tmp.delete()
+                                    }
+                                } else tmp.delete()
+                            }
+                            entry = zip.nextEntry
                         }
                     }
-                    entry = zip.nextEntry
                 }
-            }
+                // Every range present and non-trivial, or no
+                // glyphs claim at all: a partial directory handed
+                // to MapLibre draws geometry with no names.
+                rootDir.takeIf { ranges.all { rangeComplete(it) } }
+            }.getOrNull()
         }
-        rootDir.takeIf {
-            File(it, "Noto Sans Regular/1536-1791.pbf").isFile &&
-                File(it, "Noto Sans Regular/0-255.pbf").isFile
-        }
-    }.getOrNull()
     /** Bundled glyphs first, then any installed package. */
     fun clearGlyphsDirectoryCache() { glyphsDirectoryCache = null }
     fun localGlyphsDirectory(): File? {
@@ -2015,6 +2035,7 @@ internal class OfflineMapPackageManager(context: Context) {
 
     companion object {
         private val INSTALL_LOCKS = ConcurrentHashMap<String, Any>()
+        private val GLYPHS_LOCKS = ConcurrentHashMap<String, Any>()
         private val SUPPORTED_LAYER_TYPES = setOf("road", "satellite", "hybrid", "terrain")
         private const val HEADER_SIZE = 127
         private const val MAX_MANIFEST = 1024L * 1024

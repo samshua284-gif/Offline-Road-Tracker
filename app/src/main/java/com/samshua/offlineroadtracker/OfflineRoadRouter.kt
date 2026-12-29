@@ -184,11 +184,16 @@ internal object OfflineRoadRouter {
         // Corridor zoom: the road pack's deepest tiles carry the
         // least-dropped street geometry, so stay at its maximum
         // unless the corridor would decode too many tiles.
-        val wantedZoom = when {
-            straight <= 120_000.0 -> 12
-            straight <= 300_000.0 -> 11
-            else -> 10
-        }
+        // Never route on zoom-10 tiles: measured on the real
+        // Oman pack, Adam-Haima (300 km straight) at zoom 10
+        // broke the one-way trunk highway's continuity, so the
+        // car route detoured 371 km via 43 km of secondary road
+        // instead of staying straight on the highway (324 km,
+        // 320 km of it trunk, at zoom 11). The hierarchical
+        // graph at zoom 11 is no larger (through roads only),
+        // so speed is preserved. Hilal's screenshot: the orange
+        // line left the straight highway and looped back.
+        val wantedZoom = if (straight <= 120_000.0) 12 else 11
         val zoom = wantedZoom.coerceIn(pmtiles.minZoom, pmtiles.maxZoom)
         // Distant route: hierarchical graph. Through roads in
         // the corridor plus full detail near both endpoints;
@@ -235,7 +240,9 @@ internal object OfflineRoadRouter {
         val straight = distanceMeters(from, to)
         var zoom = startZoom
         val padDegrees = max(0.02, straight / 111_000.0 * padFactor)
-        while (zoom > pmtiles.minZoom) {
+        val zoomFloor = min(11, pmtiles.maxZoom)
+            .coerceAtLeast(pmtiles.minZoom)
+        while (zoom > zoomFloor) {
             val x0 = lonToTileX(min(from.longitude, to.longitude) - padDegrees, zoom)
             val x1 = lonToTileX(max(from.longitude, to.longitude) + padDegrees, zoom)
             val y0 = latToTileY(max(from.latitude, to.latitude) + padDegrees, zoom)
@@ -260,23 +267,38 @@ internal object OfflineRoadRouter {
     ): RoadRoute? {
         val straight = distanceMeters(from, to)
         var zoom = startZoom
-        val padDegrees = max(0.02, straight / 111_000.0 * padFactor)
-        val minLat = min(from.latitude, to.latitude) - padDegrees
-        val maxLat = max(from.latitude, to.latitude) + padDegrees
-        val minLon = min(from.longitude, to.longitude) - padDegrees
-        val maxLon = max(from.longitude, to.longitude) + padDegrees
-        var x0 = lonToTileX(minLon, zoom)
-        var x1 = lonToTileX(maxLon, zoom)
-        var y0 = latToTileY(maxLat, zoom)
-        var y1 = latToTileY(minLat, zoom)
-        while ((x1 - x0 + 1).toLong() * (y1 - y0 + 1).toLong() > 6_000L &&
-            zoom > pmtiles.minZoom
-        ) {
-            zoom--
-            x0 = lonToTileX(minLon, zoom); x1 = lonToTileX(maxLon, zoom)
-            y0 = latToTileY(maxLat, zoom); y1 = latToTileY(minLat, zoom)
+        var padDegrees = max(0.02, straight / 111_000.0 * padFactor)
+        // Zoom floor 11 for routing (see routeFromPmtiles):
+        // dropping to zoom 10 to fit the tile cap silently
+        // breaks one-way highway continuity and detours the
+        // route off the straight highway. Narrow the corridor
+        // pad instead; the through roads stay connected.
+        val zoomFloor = min(11, pmtiles.maxZoom)
+            .coerceAtLeast(pmtiles.minZoom)
+        fun tileBounds(): IntArray {
+            val minLat = min(from.latitude, to.latitude) - padDegrees
+            val maxLat = max(from.latitude, to.latitude) + padDegrees
+            val minLon = min(from.longitude, to.longitude) - padDegrees
+            val maxLon = max(from.longitude, to.longitude) + padDegrees
+            return intArrayOf(
+                lonToTileX(minLon, zoom), lonToTileX(maxLon, zoom),
+                latToTileY(maxLat, zoom), latToTileY(minLat, zoom)
+            )
         }
-        if ((x1 - x0 + 1).toLong() * (y1 - y0 + 1).toLong() > 6_000L) return null
+        var bounds = tileBounds()
+        fun tileCount() = (bounds[1] - bounds[0] + 1).toLong() *
+            (bounds[3] - bounds[2] + 1).toLong()
+        while (tileCount() > 6_000L && zoom > zoomFloor) {
+            zoom--
+            bounds = tileBounds()
+        }
+        while (tileCount() > 6_000L && padDegrees > 0.02) {
+            padDegrees = max(0.02, padDegrees * 0.8)
+            bounds = tileBounds()
+        }
+        if (tileCount() > 6_000L) return null
+        val x0 = bounds[0]; val x1 = bounds[1]
+        val y0 = bounds[2]; val y1 = bounds[3]
         val graph = RoadGraph()
         var tilesRead = 0
         // Only roads this travel mode may use enter the graph;

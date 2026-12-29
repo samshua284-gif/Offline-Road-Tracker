@@ -35,8 +35,8 @@ class UserPlaceNameManagerTest(unittest.TestCase):
                      "savedPlacePendingDelete = userPlace"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 146", GRADLE)
-        self.assertIn('versionName = "1.145.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.145.0")', MAIN)
+        self.assertIn("versionCode = 147", GRADLE)
+        self.assertIn('versionName = "1.146.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.146.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

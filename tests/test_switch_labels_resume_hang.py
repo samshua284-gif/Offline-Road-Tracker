@@ -7,10 +7,10 @@ GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 CLEAR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryManager.kt").read_text()
 class SwitchLabelsResumeHang(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.145.0"',GRADLE)
-        self.assertIn('versionCode = 146',GRADLE)
+        self.assertIn('versionName = "1.146.0"',GRADLE)
+        self.assertIn('versionCode = 147',GRADLE)
         self.assertIn('minSdk = 23',GRADLE)
-        self.assertIn('Text("الإصدار 1.145.0")',MAIN)
+        self.assertIn('Text("الإصدار 1.146.0")',MAIN)
     def test_blur_fix_preserved(self):
         self.assertIn('featherLayerId(area.id, band) + "-sharp"',CLEAR)
         self.assertIn('val contrast: Any = taper(0.04, -0.22)',CLEAR)
@@ -23,7 +23,7 @@ class SwitchLabelsResumeHang(unittest.TestCase):
         self.assertIn('fun clearGlyphsDirectoryCache()',MGR)
     def test_all_label_buckets_validated(self):
         self.assertIn('(4..12).all { bucket ->',MAIN)
-        self.assertIn('MAP_LABEL_RULES_VERSION = 197',MGR)
+        self.assertIn('MAP_LABEL_RULES_VERSION = 198',MGR)
     def test_one_style_resident_prewarm_cancelled_on_switch(self):
         self.assertIn('layerStyleCache.size > 1',MAIN)
         self.assertIn('activeOfflineMapPackageId\n    ) {',MAIN)
