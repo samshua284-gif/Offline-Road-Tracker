@@ -829,6 +829,17 @@ private fun RoadTrackerApp(
             rawPath.isBlank() || java.io.File(rawPath).exists()
         }
     }
+    // A style without glyphs or without the shared place-label
+    // source/layers draws geometry with every name missing
+    // (field report: all map names disappeared, map empty).
+    // Such a style must never be restored or served from any
+    // cache; it is rebuilt instead, in all four layers.
+    fun styleHasAllLabels(json: String): Boolean =
+        json.contains("\"glyphs\"") &&
+            json.contains("\"offline-place-labels\"") &&
+            json.contains("\"offline-place-labels-4\"") &&
+            json.contains("\"offline-place-labels-12\"") &&
+            json.contains("\"mapLabelRulesVersion\":" + MAP_LABEL_RULES_VERSION)
     fun lastLayerStyleFile(): java.io.File =
         java.io.File(context.filesDir, "last-offline-layer-style.json")
     fun readLastLayerStyle(packageId: String?): String? {
@@ -844,7 +855,7 @@ private fun RoadTrackerApp(
             // the string MapLibre is about to parse itself (OOM).
             if (json.contains("\"version\":8") &&
                 json.contains("\"sources\"") && json.contains("\"layers\"") &&
-                json.contains("\"mapLabelRulesVersion\":" + MAP_LABEL_RULES_VERSION) &&
+                styleHasAllLabels(json) &&
                 styleFileReferencesExist(json)
             ) json else null
         }.getOrNull()
@@ -3325,10 +3336,27 @@ val installed = stream.use {
         // Across restarts too: the labels file for this exact data
         // version is remembered, so the first layer switch after
         // reopening does not rescan the whole places database.
+        fun labelsFileComplete(file: java.io.File): Boolean {
+            // A truncated/empty labels file (cache cleared, OOM
+            // while writing, restore race) silently emptied
+            // every place/landmark/natural name. Require real
+            // size and the closing GeoJSON tail before trusting it.
+            if (!file.isFile || file.length() < 100_000) return false
+            return runCatching {
+                java.io.RandomAccessFile(file, "r").use { raf ->
+                    val tail = ByteArray(64)
+                    raf.seek(maxOf(0L, file.length() - tail.size))
+                    val read = raf.read(tail)
+                    String(tail, 0, maxOf(0, read), Charsets.UTF_8)
+                        .trimEnd().endsWith("]}")
+                }
+            }.getOrDefault(false)
+        }
         val remembered = appPreferences.getString("place_labels_file", null)
         if (remembered != null &&
             appPreferences.getString("place_labels_file_key", null) == key &&
-            java.io.File(remembered.removePrefix("file://")).isFile
+            labelsFileComplete(
+                java.io.File(remembered.removePrefix("file://")))
         ) {
             placeLabelsFileCache[0] = key
             placeLabelsFileCache[1] = remembered
@@ -3338,22 +3366,26 @@ val installed = stream.use {
         // names live in a live overlay updated in place, so adding
         // or deleting a name never rebuilds this file or the style
         // (field report: written name and deletion delayed).
+        // filesDir, never cacheDir: Android may clear the cache
+        // while a saved/disk style still points at the labels
+        // file, leaving every name missing. The labels file is
+        // app data the map depends on, like the packs.
         val file = java.io.File(
-            context.cacheDir,
+            context.filesDir,
             "place-labels-" + key.hashCode().toUInt().toString(16) +
                 ".geojson"
         )
-        if (!file.isFile || file.length() < 100) {
+        if (!labelsFileComplete(file)) {
             // Streamed straight to disk: building the whole label
             // GeoJSON as a JSONObject tree plus one giant string
             // at startup was a peak-heap OOM contributor.
-            val tmp = java.io.File(context.cacheDir, file.name + ".tmp")
+            val tmp = java.io.File(context.filesDir, file.name + ".tmp")
             val written = runCatching {
                 tmp.outputStream().buffered().use { out ->
                     offlinePlaceDatabase.writeMapLabelFeaturesJson(out)
                 }
             }.getOrDefault(false)
-            if (!written || tmp.length() < 100) {
+            if (!written || !labelsFileComplete(tmp)) {
                 tmp.delete()
                 placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = null
                 return@synchronized null
@@ -3377,6 +3409,11 @@ val installed = stream.use {
     ): String? {
         val key = layerStyleCacheKey(selectedPackageId, areasSignature)
         val cached = layerStyleCache[key] ?: return null
+        if (!styleHasAllLabels(cached) ||
+            !styleFileReferencesExist(cached)) {
+            layerStyleCache.remove(key)
+            return null
+        }
         val layerType = installedMapPackages
             .firstOrNull { it.packageId == selectedPackageId }?.layerType
             ?: activeOfflineLayerType.takeIf {
@@ -3414,6 +3451,7 @@ val installed = stream.use {
                         it.contains("\"version\":8") &&
                             it.contains("\"sources\"") &&
                             it.contains("\"layers\"") &&
+                            styleHasAllLabels(it) &&
                             styleFileReferencesExist(it)
                     }
                 }
@@ -3443,7 +3481,23 @@ val installed = stream.use {
                     // satellite and terrain included, local glyphs only.
                     runCatching {
                         val style = JSONObject(baseStyle)
-                        if (!style.has("glyphs")) {
+                        // Every symbol label (place, landmark,
+                        // road, wadi, written) needs the local
+                        // glyphs. A base style whose glyphs are
+                        // missing or point at an incomplete/deleted
+                        // directory draws an empty map with no
+                        // names at all, so repair it from any
+                        // complete installed glyphs directory.
+                        val glyphsUrl = style.optString("glyphs")
+                        val glyphsDirPath = glyphsUrl
+                            .removePrefix("file://")
+                            .substringBefore("/{fontstack}")
+                        val glyphsComplete = glyphsUrl.isNotBlank() &&
+                            java.io.File(glyphsDirPath,
+                                "Noto Sans Regular/1536-1791.pbf").isFile &&
+                            java.io.File(glyphsDirPath,
+                                "Noto Sans Regular/0-255.pbf").isFile
+                        if (!glyphsComplete) {
                             offlineMapPackageManager.localGlyphsDirectory()?.let { glyphsDir ->
                                 style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
                             }
@@ -3575,8 +3629,18 @@ val installed = stream.use {
                 val built = cachedLayerStyle(selectedPackageId, areasSignature)
                     ?: readDiskLayerStyle(buildKey)
                     ?: buildLayerStyleOnce(selectedPackageId, areasSignature)
-                        ?.also { writeDiskLayerStyle(buildKey, it) }
-                if (built != null) rememberLayerStyle(buildKey, built)
+                        ?.also {
+                            // Never persist a label-less style:
+                            // the next switch would serve the
+                            // empty map again instead of retrying
+                            // labels/glyphs once data is ready.
+                            if (styleHasAllLabels(it)) {
+                                writeDiskLayerStyle(buildKey, it)
+                            }
+                        }
+                if (built != null && styleHasAllLabels(built)) {
+                    rememberLayerStyle(buildKey, built)
+                }
                 deferred.complete(built)
                 return built
             } catch (failure: Throwable) {
@@ -4941,6 +5005,13 @@ val installed = stream.use {
         mapView.post {
             mapView.requestLayout()
             mapView.invalidate()
+            mapInstance?.style?.let { applyLiveNames(it, force = true) }
+            val applied = lastAppliedStyleJson
+            if (applied != null && !styleHasAllLabels(applied)) {
+                layerStyleCache.clear()
+                lastAppliedStyleJson = null
+                clearAreaStyleTick++
+            }
         }
     }
 
@@ -8177,7 +8248,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.131.0")
+                        Text("الإصدار 1.132.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

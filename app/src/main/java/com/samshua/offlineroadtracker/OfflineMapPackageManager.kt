@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 191
+internal const val MAP_LABEL_RULES_VERSION = 192
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -523,12 +523,19 @@ internal class OfflineMapPackageManager(context: Context) {
     /** Local glyphs from any installed package, so satellite/terrain can draw labels offline. */
     fun localGlyphsDirectory(): File? {
         // Cached: walking every package tree on each style build
-        // taxed every layer switch.
-        glyphsDirectoryCache?.takeIf { it.isDirectory }?.let { return it }
+        // taxed every layer switch. Complete means the Arabic
+        // and Latin ranges of the one font every label names;
+        // an incomplete/staging glyphs folder must never be
+        // chosen, or every symbol label silently disappears.
+        fun complete(dir: File): Boolean =
+            File(dir, "Noto Sans Regular/1536-1791.pbf").isFile &&
+                File(dir, "Noto Sans Regular/0-255.pbf").isFile
+        glyphsDirectoryCache?.takeIf { complete(it) }?.let { return it }
         return synchronized(packageLock) {
-            root.listFiles()?.filter { it.isDirectory }
+            root.listFiles()
+                ?.filter { it.isDirectory && !it.name.startsWith(".") }
                 ?.map { File(it, "glyphs") }
-                ?.firstOrNull { dir -> dir.walkTopDown().any { it.isFile && it.name.endsWith(".pbf") } }
+                ?.firstOrNull { complete(it) }
                 .also { glyphsDirectoryCache = it }
         }
     }
@@ -1570,8 +1577,17 @@ internal class OfflineMapPackageManager(context: Context) {
                 .put("name", "Offline ${installed.layerType} • ${installed.region}")
                 .put("sources", sources)
                 .put("layers", renderedLayers)
-            if (manifest.optJSONObject("glyphs") != null) {
+            if (manifest.optJSONObject("glyphs") != null &&
+                File(directory, "glyphs/Noto Sans Regular/1536-1791.pbf").isFile) {
                 style.put("glyphs", "file://" + directory.absolutePath + "/glyphs/{fontstack}/{range}.pbf")
+            } else {
+                // Borrow complete glyphs from any installed pack
+                // so satellite/hybrid/terrain labels draw even
+                // when this pack carries none or the road
+                // overlay build failed.
+                localGlyphsDirectory()?.let { glyphsDir ->
+                    style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
+                }
             }
             // Satellite and hybrid must not look the same: satellite is
             // pure imagery carrying labels only (road/street, wadi and
