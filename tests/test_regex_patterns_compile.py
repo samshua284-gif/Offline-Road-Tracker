@@ -49,9 +49,9 @@ def kotlin_regex_literals():
 
 class RegexPatternsCompile(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 136", GRADLE)
-        self.assertIn('versionName = "1.135.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.135.0")', MAIN)
+        self.assertIn("versionCode = 137", GRADLE)
+        self.assertIn('versionName = "1.136.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.136.0")', MAIN)
 
     def test_every_regex_literal_compiles(self):
         literals = kotlin_regex_literals()

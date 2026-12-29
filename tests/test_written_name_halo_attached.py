@@ -1,4 +1,4 @@
-"""1.135.0: written/restored name halo attached evenly, not scattered."""
+"""1.136.0: written/restored name halo attached evenly, not scattered."""
 import pathlib, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').read_text(encoding='utf-8')
@@ -6,9 +6,9 @@ BACKUP=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/BackupManager.kt'
 GRADLE=(ROOT/'app/build.gradle.kts').read_text(encoding='utf-8')
 class HaloAttachedTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 136',GRADLE)
-        self.assertIn('versionName = "1.135.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.135.0")',MAIN)
+        self.assertIn('versionCode = 137',GRADLE)
+        self.assertIn('versionName = "1.136.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.136.0")',MAIN)
         self.assertIn('minSdk = 23',GRADLE)
     def test_no_blur_scattering_halo(self):
         block=MAIN.split('val overlay =')[1].split('val suppressed')[0]

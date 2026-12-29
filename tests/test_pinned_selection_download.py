@@ -27,14 +27,15 @@ class PinnedSelectionTest(unittest.TestCase):
 
     def test_close_note_beside_close_button(self):
         note = MAIN.index("إغلاق التحديد أو مغادرة التطبيق والتنزيل يستمر في الخلفية")
-        close = MAIN.index('Text("إغلاق التحديد")')
+        # Expanded close button (folded bar has one too, 1.136.0).
+        close = MAIN.rindex('Text("إغلاق التحديد")', 0, note)
         self.assertLess(close, note)
         self.assertLess(note - close, 600)
 
     def test_version(self):
-        self.assertIn("versionCode = 136", GRADLE)
-        self.assertIn('versionName = "1.135.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.135.0")', MAIN)
+        self.assertIn("versionCode = 137", GRADLE)
+        self.assertIn('versionName = "1.136.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.136.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

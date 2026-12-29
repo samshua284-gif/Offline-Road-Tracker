@@ -16,9 +16,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class RoadNameTypoTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 136", GRADLE)
-        self.assertIn('versionName = "1.135.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.135.0")', MAIN)
+        self.assertIn("versionCode = 137", GRADLE)
+        self.assertIn('versionName = "1.136.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.136.0")', MAIN)
 
     def test_cleaner_corrects_road_typo_only(self):
         self.assertEqual(

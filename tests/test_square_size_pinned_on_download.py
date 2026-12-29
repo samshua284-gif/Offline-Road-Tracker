@@ -9,7 +9,9 @@ class SquareSizePinnedTest(unittest.TestCase):
         self.assertNotIn("targetPixels * 0.82", MAIN)
         self.assertIn("selectionFitZoom(currentZoom, boxPixels, targetPixels)", MAIN)
     def test_download_press_freezes_fit(self):
-        press = MAIN.index("selectionInitialFitDone = true\n                                                    clearAreaRunning = true")
+        owner = MAIN.index("val startSelectionDownload")
+        press = MAIN.index("selectionInitialFitDone = true", owner)
+        self.assertIn("clearAreaRunning = true", MAIN[press:press+200])
         start = MAIN.index("ClearAreaDownloadService.start(", press)
         self.assertLess(press, start)
     def test_reopen_restores_exact_download_zoom(self):
@@ -19,8 +21,8 @@ class SquareSizePinnedTest(unittest.TestCase):
         self.assertIn("Box(Modifier.fillMaxWidth().height(52.dp))", MAIN)
         self.assertIn("Box(Modifier.fillMaxWidth().height(24.dp))", MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 136", GRADLE)
-        self.assertIn('versionName = "1.135.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.135.0")', MAIN)
+        self.assertIn("versionCode = 137", GRADLE)
+        self.assertIn('versionName = "1.136.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.136.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

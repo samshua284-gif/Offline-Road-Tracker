@@ -5404,6 +5404,47 @@ val installed = stream.use {
                                 }
                             }
                         }
+                        // One download/close owner for the expanded
+                        // menu and the folded bar (Hilal: the menu
+                        // covers the map, so the folded bar must carry
+                        // the box-size slider and download itself).
+                        val estimatedPackage = clearAreaManager
+                            .estimatedPackageBytes(plannedTiles)
+                        val estimatedLowMb =
+                            estimatedPackage.first / (1024.0 * 1024.0)
+                        val estimatedHighMb =
+                            estimatedPackage.last / (1024.0 * 1024.0)
+                        val startSelectionDownload: () -> Unit = {
+                            if (plannedTiles > 3000 && !selectionConfirmLarge) {
+                                selectionConfirmLarge = true
+                                clearAreaStatus =
+                                    "منطقة كبيرة: $plannedTiles بلاطة. اضغط التأكيد للمتابعة."
+                            } else if (areaBounds != null) {
+                                selectionConfirmLarge = false
+                                // Freeze camera and square exactly as
+                                // shown: pressing download must not
+                                // refit, enlarge or move the square.
+                                selectionInitialFitDone = true
+                                clearAreaRunning = true
+                                clearAreaDownloadCenterLat = center?.latitude
+                                clearAreaDownloadCenterLon = center?.longitude
+                                clearAreaProgress = 0f
+                                clearAreaStatus =
+                                    "جارٍ تنزيل المربع المحدد: $plannedTiles بلاطة..."
+                                ClearAreaDownloadService.start(
+                                    context,
+                                    west = areaBounds[0], south = areaBounds[1],
+                                    east = areaBounds[2], north = areaBounds[3],
+                                    zoom = mapInstance?.cameraPosition?.zoom
+                                )
+                            }
+                        }
+                        val closeSelection: () -> Unit = {
+                            showAreaSelection = false
+                            selectionInitialFitDone = false
+                            selectionAnchorPanelHeightPx = 0
+                            selectionConfirmLarge = false
+                        }
                         Card(
                             modifier = Modifier.fillMaxWidth()
                                 .onSizeChanged {
@@ -5468,6 +5509,78 @@ val installed = stream.use {
                                     }
                                 }
                                 if (!selectionPanelExpanded) {
+                                    // Folded bar carries the box-size
+                                    // control itself (Hilal): size the
+                                    // square and download without the
+                                    // tall menu covering the map. Same
+                                    // slider value/range as expanded;
+                                    // the square stays anchored above
+                                    // the frozen expanded reserve, so
+                                    // folding moves no camera and the
+                                    // whole square stays visible.
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "حجم المربع",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Slider(
+                                            value = selectionSideKm,
+                                            onValueChange = {
+                                                selectionSideKm = it
+                                                selectionConfirmLarge = false
+                                            },
+                                            valueRange = 5f..500f,
+                                            enabled = !clearAreaRunning,
+                                            modifier = Modifier.weight(1f).height(40.dp)
+                                        )
+                                        Text(
+                                            "${sideKm.toInt()} كم",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    Text(
+                                        "المساحة: ${(sideKm * sideKm).toInt()} كم²" +
+                                            " • البلاطات: $plannedTiles" +
+                                            " • الحجم التقديري: " +
+                                            String.format(
+                                                java.util.Locale.US, "%.1f–%.1f MB",
+                                                estimatedLowMb, estimatedHighMb
+                                            ) + " (تقدير فقط)",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    if (!clearAreaRunning) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Button(
+                                                modifier = Modifier.weight(1f),
+                                                enabled = areaBounds != null &&
+                                                    plannedTiles in 1..25_000,
+                                                onClick = startSelectionDownload
+                                            ) {
+                                                Text(
+                                                    if (plannedTiles > 3000 && selectionConfirmLarge)
+                                                        "أؤكد تنزيل المنطقة الكبيرة"
+                                                    else "تنزيل المربع المحدد"
+                                                )
+                                            }
+                                            OutlinedButton(onClick = closeSelection) {
+                                                Text("إغلاق التحديد")
+                                            }
+                                        }
+                                        if (clearAreaStatus.isNotBlank()) {
+                                            Text(
+                                                clearAreaStatus,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                    }
                                     Text(
                                         "هذا التنزيل لزيادة وضوح الخرائط الهجينة وخرائط الأقمار",
                                         style = MaterialTheme.typography.bodySmall,
@@ -5498,12 +5611,6 @@ val installed = stream.use {
                                     valueRange = 5f..500f,
                                     enabled = !clearAreaRunning
                                 )
-                                val estimatedPackage = clearAreaManager
-                                    .estimatedPackageBytes(plannedTiles)
-                                val estimatedLowMb =
-                                    estimatedPackage.first / (1024.0 * 1024.0)
-                                val estimatedHighMb =
-                                    estimatedPackage.last / (1024.0 * 1024.0)
                                 Text(
                                     "المسافة: ${sideKm.toInt()} × ${sideKm.toInt()} كم" +
                                         " • المساحة: ${(sideKm * sideKm).toInt()} كم²" +
@@ -5565,32 +5672,7 @@ val installed = stream.use {
                                             modifier = Modifier.weight(1f),
                                             enabled = areaBounds != null &&
                                                 plannedTiles in 1..25_000,
-                                            onClick = {
-                                                if (plannedTiles > 3000 && !selectionConfirmLarge) {
-                                                    selectionConfirmLarge = true
-                                                    clearAreaStatus =
-                                                        "منطقة كبيرة: $plannedTiles بلاطة. اضغط التأكيد للمتابعة."
-                                                } else if (areaBounds != null) {
-                                                    selectionConfirmLarge = false
-                                                    // Freeze camera and square
-                                                    // exactly as shown: pressing
-                                                    // download must not refit,
-                                                    // enlarge or move the square.
-                                                    selectionInitialFitDone = true
-                                                    clearAreaRunning = true
-                                                    clearAreaDownloadCenterLat = center?.latitude
-                                                    clearAreaDownloadCenterLon = center?.longitude
-                                                    clearAreaProgress = 0f
-                                                    clearAreaStatus =
-                                                        "جارٍ تنزيل المربع المحدد: $plannedTiles بلاطة..."
-                                                    ClearAreaDownloadService.start(
-                                                        context,
-                                                        west = areaBounds[0], south = areaBounds[1],
-                                                        east = areaBounds[2], north = areaBounds[3],
-                                                        zoom = mapInstance?.cameraPosition?.zoom
-                                                    )
-                                                }
-                                            }
+                                            onClick = startSelectionDownload
                                         ) {
                                             Text(
                                                 if (plannedTiles > 3000 && selectionConfirmLarge)
@@ -5599,12 +5681,9 @@ val installed = stream.use {
                                             )
                                         }
                                     }
-                                    OutlinedButton(onClick = {
-                                        showAreaSelection = false
-                                        selectionInitialFitDone = false
-                                        selectionAnchorPanelHeightPx = 0
-                                        selectionConfirmLarge = false
-                                    }) { Text("إغلاق التحديد") }
+                                    OutlinedButton(onClick = closeSelection) {
+                                        Text("إغلاق التحديد")
+                                    }
                                 }
                                 Box(Modifier.fillMaxWidth().height(24.dp)) {
                                     if (clearAreaRunning) {
@@ -8316,7 +8395,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.135.0")
+                        Text("الإصدار 1.136.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
