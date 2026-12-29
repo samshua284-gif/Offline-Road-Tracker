@@ -320,6 +320,30 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
         covered_geometry = best["footprint"] if covered_geometry is None else unary_union([covered_geometry, best["footprint"]])
         candidates.remove(best)
 
+    # Footprint coverage alone leaves cloud pixels with no other real
+    # acquisition to fill them (Hilal's field cloud). Keep the six
+    # lowest-cloud scenes of every MGRS tile as compositing alternates,
+    # newest first among equally clear scenes.
+    chosen_ids = {id(record["item"]) for record in selected_records}
+    by_tile: dict[str, list[dict[str, Any]]] = {}
+    for candidate in candidates:
+        by_tile.setdefault(candidate["tile"], []).append(candidate)
+    for tile in sorted(by_tile):
+        # Newest among the clearest: stable sort by cloud after date desc.
+        alternates = sorted(
+            sorted(by_tile[tile], key=lambda value: item_timestamp(value["item"]), reverse=True),
+            key=lambda value: value["cloud"],
+        )
+        kept = sum(1 for record in selected_records if record["tile"] == tile)
+        for candidate in alternates:
+            if kept >= 6 or len(selected_records) >= max_scenes:
+                break
+            if id(candidate["item"]) in chosen_ids:
+                continue
+            selected_records.append(candidate)
+            chosen_ids.add(id(candidate["item"]))
+            kept += 1
+
     # Geometry-free records are retained only for legacy STAC fixtures and are never
     # allowed to displace a spatially measured candidate for the same tile.
     selected_tiles = {record["tile"] for record in selected_records}

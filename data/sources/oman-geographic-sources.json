@@ -401,8 +401,8 @@
         60,
         26.5
       ],
-      "lookbackDays": 180,
-      "maxCloudCoverPercent": 35,
+      "lookbackDays": 730,
+      "maxCloudCoverPercent": 20,
       "assets": [
         "visual",
         "red",
@@ -419,13 +419,13 @@
       "licenseUrl": "https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice",
       "attribution": "Contains modified Copernicus Sentinel data [year]",
       "groundSampleDistanceMetres": 30,
-      "selectionPolicy": "Greedy maximum marginal footprint area in EPSG:6933 within Oman search bbox; cloud cover and acquisition recency break ties. Multiple scenes may be selected per MGRS tile when they add coverage. Pixel-level cloud masking and compositing remain mandatory.",
+      "selectionPolicy": "Greedy maximum marginal footprint area in EPSG:6933 within Oman search bbox, then the six lowest-cloud scenes of every MGRS tile over two years so pixel compositing can fill every cloud, cirrus, haze and shadow pixel from another real acquisition. Pixel-level cloud masking and compositing remain mandatory.",
       "caveats": [
         "10 m is the native resolution of visible RGB bands, not sub-metre imagery.",
-        "Cloud and haze gaps may remain; a true cloud-free national mosaic requires pixel-level compositing across scenes.",
-        "The imagery is not a street/building-level basemap."
+        "The imagery is not a street/building-level basemap.",
+        "Cloud-free means every published pixel passed the dilated SCL cloud/cirrus/shadow mask plus a conservative spectral cloud screen, composited from real Sentinel-2 acquisitions; the build refuses publication below 99% clear-pixel coverage of Oman."
       ],
-      "maxSelectedScenes": 250,
+      "maxSelectedScenes": 400,
       "minimumMarginalCoveragePercent": 0.02,
       "nativeResolutionMetres": 10
     },

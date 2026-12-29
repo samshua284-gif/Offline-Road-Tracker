@@ -38,7 +38,10 @@ MAX_TILE_ZOOM = 14  # z14 pixel ~9.6 m matches native 10 m; z13 overzoom blurred
 OVERVIEW_FACTORS = (2, 4, 8, 16, 32, 64, 128, 256, 512)
 MAX_OUTPUT_PIXELS = 12_000_000_000  # Oman bbox at native 10 m
 MAX_PACKAGE_BYTES = 1280 * 1024 * 1024  # native 10 m pack; strict cap, build fails rather than publish oversize
-DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT = 90.0
+# Cloud-free gate (Hilal 2026-12-29): refuse publication unless at
+# least 99% of Oman pixels are real clear acquisitions. The workflow
+# still passes 90; build() enforces this floor regardless.
+DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT = 99.0
 CLOUD_CLASSES = {0, 1, 3, 7, 8, 9, 10, 11}
 ALLOWED_ASSET_HOSTS = {
     "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com",
@@ -62,6 +65,45 @@ def write_rgba_block(dst, rgb: np.ndarray, alpha: np.ndarray, window: Window) ->
         raise ValueError("Alpha block dimensions must match RGB")
     dst.write(rgb, indexes=(1, 2, 3), window=window)
     dst.write(alpha, indexes=4, window=window)
+
+
+def dilate_mask(mask: np.ndarray, radius: int = 2) -> np.ndarray:
+    """Grow a boolean mask by radius pixels (cloud-edge safety margin).
+
+    SCL is 20 m while the visual bands are 10 m, so cloud edges and
+    thin haze leak one SCL pixel past the classified cloud; dilating
+    the excluded mask removes that fringe and another scene fills it.
+    """
+    grown = mask.copy()
+    for _ in range(radius):
+        padded = np.pad(grown, 1, mode="constant", constant_values=False)
+        grown = (
+            padded[1:-1, 1:-1] | padded[:-2, 1:-1] | padded[2:, 1:-1]
+            | padded[1:-1, :-2] | padded[1:-1, 2:]
+            | padded[:-2, :-2] | padded[:-2, 2:]
+            | padded[2:, :-2] | padded[2:, 2:]
+        )
+    return grown
+
+
+def spectral_cloud(values: np.ndarray) -> np.ndarray:
+    """Conservative bright low-chroma blue-leaning cloud screen.
+
+    Catches thin cloud/haze the SCL classes missed. Thresholds are
+    deliberately strict (measured on Hilal's field screenshot: cloud
+    min>=140 with blue/red about 0.90, desert sand blue/red about
+    0.74) so bright sand and rock survive and only cloud is removed.
+    """
+    red = values[0].astype(np.int16)
+    green = values[1].astype(np.int16)
+    blue = values[2].astype(np.int16)
+    brightest = np.maximum(np.maximum(red, green), blue)
+    darkest = np.minimum(np.minimum(red, green), blue)
+    return (
+        (darkest >= 150)
+        & ((brightest - darkest) <= 25)
+        & (blue * 100 >= red * 88)
+    )
 
 
 def validate_asset_url(value: str) -> str:
@@ -123,8 +165,11 @@ def prepare_scenes(audit: dict):
         })
     if not scenes:
         raise ValueError("No selected scenes have valid visual and SCL assets")
-    # Prefer recent clear pixels; older scenes fill cloud and no-data gaps.
-    scenes.sort(key=lambda s: (s["datetime"], -s["cloudCoverPercent"]), reverse=True)
+    # Clearest scene first, newest among equally clear: a recent scene
+    # whose cloud the SCL mask missed must never beat an older clear
+    # acquisition of the same ground.
+    scenes.sort(key=lambda s: s["datetime"], reverse=True)
+    scenes.sort(key=lambda s: s["cloudCoverPercent"])
     return scenes
 
 
@@ -221,12 +266,16 @@ def build(args: argparse.Namespace) -> dict:
                             if not remaining.any():
                                 break
                             classes = scl_vrt.read(1, window=window)
-                            valid = ~np.isin(classes, list(CLOUD_CLASSES))
+                            excluded = dilate_mask(
+                                np.isin(classes, list(CLOUD_CLASSES)), radius=2
+                            )
+                            valid = ~excluded
                             valid &= remaining
                             if not valid.any():
                                 continue
                             values = visual_vrt.read((1, 2, 3), window=window)
                             valid &= np.all(values > 0, axis=0)
+                            valid &= ~dilate_mask(spectral_cloud(values), radius=1)
                             if not valid.any():
                                 continue
                             # Highlight rolloff: Sentinel-2 visual desert is
@@ -240,7 +289,7 @@ def build(args: argparse.Namespace) -> dict:
                         write_rgba_block(dst, rgb, alpha, window)
                         dst.update_tags(
                             AREA_OR_POINT="Area",
-                            CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,7,8,9,10,11 excluded",
+                            CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,7,8,9,10,11 excluded, mask dilated 2px, plus spectral cloud screen; clearest of up to six scenes per MGRS tile over two years",
                         )
     finally:
         for _scene, visual, scl, visual_vrt, scl_vrt, _footprint, _fb in opened:
@@ -252,10 +301,12 @@ def build(args: argparse.Namespace) -> dict:
     if boundary_pixels <= 0:
         raise ValueError("No Oman boundary pixels were represented in the output grid")
     coverage = clear_pixels / boundary_pixels * 100.0
-    if coverage < float(args.minimum_clear_coverage):
+    required = max(float(args.minimum_clear_coverage),
+                   DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT)
+    if coverage < required:
         raise ValueError(
             f"Clear-pixel coverage {coverage:.2f}% is below required "
-            f"{args.minimum_clear_coverage:.2f}%; refusing package"
+            f"{required:.2f}%; refusing package"
         )
 
     # JPEG quality 85 keeps native detail in the zoom-14 pack
@@ -282,7 +333,7 @@ def build(args: argparse.Namespace) -> dict:
     manifest = {
         "packageSchemaVersion": 1,
         "packageId": "oman-satellite-sentinel2",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".4",  # revision: native 10m zoom14 pack; merged download must replace 20m zoom13, hybrid inherits .4
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".5",  # revision: cloud-free mosaic (two-year clearest scenes, dilated SCL + spectral screen, 99% gate); hybrid inherits .5
         "dataUpdatedAt": latest or dt.datetime.now(dt.timezone.utc).isoformat(),
         "region": "OM", "layerType": "satellite",
         "sources": [{
@@ -307,7 +358,7 @@ def build(args: argparse.Namespace) -> dict:
         "dataQuality": {
             "nativeResolutionMetres": 10,
             "processingResolutionMetres": RESOLUTION_METRES,
-            "crs": "EPSG:3857", "cloudMask": "Sentinel-2 SCL",
+            "crs": "EPSG:3857", "cloudMask": "Sentinel-2 SCL dilated 2px plus spectral cloud screen, clearest-scene compositing",
             "maskedSclClasses": sorted(CLOUD_CLASSES),
             "selectedSceneCount": len(scenes),
             "clearPixelCoveragePercent": round(coverage, 4),
