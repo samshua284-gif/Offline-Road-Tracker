@@ -2543,11 +2543,16 @@ val installed = stream.use {
             textColor(Expression.get("color")),
             // Hilal's later order: a light white shadow/halo
             // around the written name, subtle and readable in
-            // all four layers and every chosen colour/size. Set
-            // on every apply so a saved style cannot change it.
-            textHaloColor("rgba(255,255,255,0.78)"),
-            textHaloWidth(1.0f),
-            textHaloBlur(0.5f),
+            // all four layers and every chosen colour/size. No
+            // blur: blur plus translucency broke the halo into
+            // scattered pale patches around Arabic letters, even
+            // for names brought back by restore (field report).
+            // A slightly wider, near-solid, unblurred halo stays
+            // attached evenly to the word. Set on every apply so
+            // a saved style cannot change it.
+            textHaloColor("rgba(255,255,255,0.90)"),
+            textHaloWidth(1.35f),
+            textHaloBlur(0.0f),
             textAnchor("bottom"),
             textOffset(arrayOf(0f, -0.7f)),
             textMaxWidth(12f),
@@ -8311,7 +8316,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.134.0")
+                        Text("الإصدار 1.135.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

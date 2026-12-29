@@ -58,14 +58,14 @@ class NameManagerLastTwoSizesTest(unittest.TestCase):
         self.assertIn('addNumberProperty("textSize", place.textSizeSp)', MAIN)
         self.assertIn('addStringProperty("color", place.colorHex)', MAIN)
         self.assertIn('.put("textSizeSp", writtenNameSize(item))', BACKUP)
-        self.assertIn('textHaloColor("rgba(255,255,255,0.78)")', MAIN)
-        self.assertIn("textHaloWidth(1.0f)", MAIN)
-        self.assertIn("textHaloBlur(0.5f)", MAIN)
+        self.assertIn('textHaloColor("rgba(255,255,255,0.90)")', MAIN)
+        self.assertIn("textHaloWidth(1.35f)", MAIN)
+        self.assertIn("textHaloBlur(0.0f)", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 135", GRADLE)
-        self.assertIn('versionName = "1.134.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.134.0")', MAIN)
+        self.assertIn("versionCode = 136", GRADLE)
+        self.assertIn('versionName = "1.135.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.135.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

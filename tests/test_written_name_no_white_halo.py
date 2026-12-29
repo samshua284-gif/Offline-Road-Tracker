@@ -5,14 +5,14 @@ MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').r
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class LightWhiteHaloTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 135',GRADLE)
-        self.assertIn('versionName = "1.134.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.134.0")',MAIN)
+        self.assertIn('versionCode = 136',GRADLE)
+        self.assertIn('versionName = "1.135.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.135.0")',MAIN)
     def test_written_name_light_white_halo(self):
         block=MAIN.split('val overlay =')[1].split('val suppressed')[0]
-        self.assertIn('textHaloWidth(1.0f)',block)
-        self.assertIn('textHaloBlur(0.5f)',block)
-        self.assertIn('textHaloColor("rgba(255,255,255,0.78)")',block)
+        self.assertIn('textHaloWidth(1.35f)',block)
+        self.assertIn('textHaloBlur(0.0f)',block)
+        self.assertIn('textHaloColor("rgba(255,255,255,0.90)")',block)
         self.assertNotIn('textHaloWidth(2.5f)',MAIN)
     def test_contrast_never_overrides_written_name_halo(self):
         block=MAIN.split('fun applyMapLabelContrast')[1].split('PLACES_SEED_VERSION')[0]
