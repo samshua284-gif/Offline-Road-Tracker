@@ -17,8 +17,8 @@ from scripts.build_oman_satellite_package import (
 
 
 class OmanSatellitePackageTests(unittest.TestCase):
-    def test_default_clear_pixel_coverage_gate_is_ninety_percent(self):
-        self.assertEqual(DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, 90.0)
+    def test_default_clear_pixel_coverage_gate_is_ninety_nine_percent(self):
+        self.assertEqual(DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, 99.0)
 
     def test_window_transform_receives_window_before_base_transform(self):
         base = from_origin(100, 200, 10, 10)

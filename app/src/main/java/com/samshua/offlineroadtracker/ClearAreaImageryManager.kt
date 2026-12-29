@@ -81,7 +81,11 @@ internal class ClearAreaImageryManager(context: Context) {
         const val ATTRIBUTION =
             "Esri, Maxar, Earthstar Geographics, and the GIS User Community"
         // True per-pixel alpha feather baked into boundary tiles,
-        // per zoom band (version 3). Version 2 feathered only the
+        // per zoom band (version 4: cloud pixels in downloaded
+        // clear-area tiles are also made transparent, so the
+        // cloud-free Oman base shows through where the downloaded
+        // imagery itself carries cloud - Hilal 2026-12-29).
+        // Version 2 feathered only the
         // outer square, but every deeper band covers a smaller
         // central rectangle, so its hard edge printed on Hilal's
         // phone as a pale rectangle inside the map. Each band now
@@ -89,7 +93,7 @@ internal class ClearAreaImageryManager(context: Context) {
         // bounds. Feather width: 25% of the band width, at least
         // 1 km, at most 5 km, so no edge can read as a rectangle
         // at any zoom while the centre keeps full clarity.
-        const val FEATHER_VERSION = 3
+        const val FEATHER_VERSION = 4
         fun featherKm(sideKm: Double): Double =
             (sideKm * 0.25).coerceIn(1.0, 5.0)
         private val feathering = mutableSetOf<String>()
@@ -390,9 +394,15 @@ internal class ClearAreaImageryManager(context: Context) {
      */
     private fun featherDir(area: ClearAreaInfo, bandZoom: Int): File {
         val areaDir = File(root, area.id)
-        val v3 = File(areaDir, "feathered-v$FEATHER_VERSION")
-        if (File(v3, ".ready-$FEATHER_VERSION").isFile) {
-            return File(v3, "band$bandZoom")
+        val current = File(areaDir, "feathered-v$FEATHER_VERSION")
+        if (File(current, ".ready-$FEATHER_VERSION").isFile) {
+            return File(current, "band$bandZoom")
+        }
+        // While the cloud-masked tree builds, keep drawing the
+        // previous per-band tree instead of opaque originals.
+        val previous = File(areaDir, "feathered-v3")
+        if (File(previous, ".ready-3").isFile) {
+            return File(previous, "band$bandZoom")
         }
         val old = File(areaDir, "feathered")
         val oldReady = old.listFiles().orEmpty()
@@ -632,6 +642,8 @@ internal class ClearAreaImageryManager(context: Context) {
                 }
             }
         if (byZoom.isEmpty()) error("no tiles to feather")
+        // One cloud scan per source tile, reused across bands.
+        val cloudScan = mutableMapOf<String, Boolean>()
         var expected = 0
         var written = 0
         bandZooms(area).forEach { band ->
@@ -659,7 +671,10 @@ internal class ClearAreaImageryManager(context: Context) {
                         tileEast <= b[2] - featherLon &&
                         tileSouth >= b[1] + featherLat &&
                         tileNorth <= b[3] - featherLat
-                    if (interior) {
+                    val cloudy = cloudScan.getOrPut(tileFile.absolutePath) {
+                        tileHasCloud(tileFile)
+                    }
+                    if (interior && !cloudy) {
                         val tmp = File(out.parentFile, out.name + ".tmp")
                         if (tmp.exists()) tmp.delete()
                         runCatching { Os.link(tileFile.absolutePath, tmp.absolutePath) }
@@ -682,9 +697,41 @@ internal class ClearAreaImageryManager(context: Context) {
         }
         outRoot.mkdirs()
         File(outRoot, ".ready-$FEATHER_VERSION").writeText("ok")
-        // Migration finished and verified: the old shared tree
-        // (outer-square feather only) is no longer served.
+        // Migration finished and verified: older trees are no
+        // longer served.
         File(areaDir, "feathered").deleteRecursively()
+        File(areaDir, "feathered-v3").deleteRecursively()
+    }
+
+    /**
+     * Bright low-chroma blue-leaning pixel: cloud or haze in the
+     * downloaded imagery. Thresholds measured on Hilal's field
+     * screenshot (cloud blue/red about 0.90 and bright; desert sand
+     * blue/red about 0.74 and darker), so sand and rock survive.
+     */
+    private fun isCloudPixel(pixel: Int): Boolean {
+        val r = Color.red(pixel); val g = Color.green(pixel)
+        val b = Color.blue(pixel)
+        val darkest = minOf(r, g, b)
+        val brightest = maxOf(r, g, b)
+        return darkest >= 120 && brightest - darkest <= 28 &&
+            b * 100 >= r * 84
+    }
+
+    /** Cheap downscaled scan: does this tile carry cloud at all? */
+    private fun tileHasCloud(tileFile: File): Boolean {
+        val options = BitmapFactory.Options().apply { inSampleSize = 4 }
+        val small = BitmapFactory.decodeFile(tileFile.absolutePath, options)
+            ?: return false
+        try {
+            val pixels = IntArray(small.width * small.height)
+            small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+            if (pixels.isEmpty()) return false
+            val cloudy = pixels.count { isCloudPixel(it) }
+            return cloudy * 500 >= pixels.size // at least 0.2%
+        } finally {
+            small.recycle()
+        }
     }
 
     private fun maskTile(
@@ -697,6 +744,20 @@ internal class ClearAreaImageryManager(context: Context) {
         val w = decoded.width; val h = decoded.height
         val pixels = IntArray(w * h)
         decoded.getPixels(pixels, 0, w, 0, 0, w, h)
+        // Cloud core transparent, one dilated ring half-transparent,
+        // so no hard white edge remains and the cloud-free base
+        // imagery shows through the cloud.
+        val cloudCore = BooleanArray(w * h) { isCloudPixel(pixels[it]) }
+        val cloudRing = BooleanArray(w * h)
+        for (row in 0 until h) for (col in 0 until w) {
+            if (!cloudCore[row * w + col]) continue
+            for (dr in -2..2) for (dc in -2..2) {
+                val rr = row + dr; val cc = col + dc
+                if (rr in 0 until h && cc in 0 until w) {
+                    cloudRing[rr * w + cc] = true
+                }
+            }
+        }
         for (row in 0 until h) {
             val lat = tileNorth - (row + 0.5) / h * (tileNorth - tileSouth)
             val dLatKm = minOf(lat - b[1], b[3] - lat) * 110.57
@@ -705,8 +766,10 @@ internal class ClearAreaImageryManager(context: Context) {
                 val dLonKm = minOf(lon - b[0], b[2] - lon) * kmPerLon
                 val d = minOf(dLatKm, dLonKm)
                 val t = (d / featherKm).coerceIn(0.0, 1.0)
-                val alpha = (t * t * (3 - 2 * t) * 255).toInt()
+                var alpha = (t * t * (3 - 2 * t) * 255).toInt()
                 val i = row * w + col
+                if (cloudCore[i]) alpha = 0
+                else if (cloudRing[i]) alpha /= 2
                 pixels[i] = Color.argb(
                     alpha, Color.red(pixels[i]),
                     Color.green(pixels[i]), Color.blue(pixels[i])
