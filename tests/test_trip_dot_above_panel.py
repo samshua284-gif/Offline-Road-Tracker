@@ -1,4 +1,4 @@
-"""1.151.0: Hilal video - in all three trip-start modes
+"""1.152.0: Hilal video - in all three trip-start modes
 (recording, direction, return) the blue dot returned behind the
 trip panel, and panning the map brought it back behind the panel.
 Cause measured in code: a fixed 18%-of-screen camera offset that
@@ -22,10 +22,10 @@ def dot_y(map_h, panel_h, margin):
 
 class TripDotAbovePanelTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.151.0"', GRADLE)
-        self.assertIn("versionCode = 152", GRADLE)
+        self.assertIn('versionName = "1.152.0"', GRADLE)
+        self.assertIn("versionCode = 153", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.151.0", MAIN)
+        self.assertIn("الإصدار 1.152.0", MAIN)
 
     def test_dot_above_panel_all_modes_measured(self):
         # 2400px screen, 60dp margin at density 2.75 ~= 165px.
@@ -66,8 +66,9 @@ class TripDotAbovePanelTest(unittest.TestCase):
         self.assertIn("headingUpAheadPixels(", follow)
         self.assertIn("map.height, tripPanelHeightPx, marginPx", follow)
         # Metres-per-pixel scaled to the final zoom.
-        self.assertIn("kotlin.math.pow(2.0, map.cameraPosition.zoom - zoom)",
+        self.assertIn("Math.pow(2.0, map.cameraPosition.zoom - zoom)",
                       follow)
+        self.assertNotIn("kotlin.math.pow(", MAIN)
         self.assertNotIn("map.height * 0.18", follow)
         # All three modes share this one follow camera.
         self.assertIn("returnFullRoutePoints, returnNearestIndex", follow)

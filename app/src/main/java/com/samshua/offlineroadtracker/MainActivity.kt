@@ -5179,7 +5179,7 @@ val installed = stream.use {
         )
         val metersPerPixelAtFinalZoom = map.projection
             .getMetersPerPixelAtLatitude(point.latitude) *
-            kotlin.math.pow(2.0, map.cameraPosition.zoom - zoom)
+            Math.pow(2.0, map.cameraPosition.zoom - zoom)
         val aheadMeters = metersPerPixelAtFinalZoom * aheadPixels
         map.animateCamera(
             org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
@@ -8565,7 +8565,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.151.0")
+                        Text("الإصدار 1.152.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
