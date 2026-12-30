@@ -677,6 +677,28 @@ class MainActivity : ComponentActivity() {
             // label for the session. A timeout proceeds anyway:
             // a slow disable must not hang startup.
             var startupFinished = false
+            var glyphsReady = false
+            var ambientDone = false
+            fun maybeFinishStartup() {
+                if (glyphsReady && ambientDone) finishStartup()
+            }
+            // Bundled glyphs extracted and byte-verified BEFORE
+            // the map composition starts: a first style applied
+            // while its glyph directory was still missing or
+            // half-extracted drew geometry with no name at all,
+            // and only a pack redownload (a different style)
+            // ever reapplied it (field report). The 20 s timeout
+            // below still proceeds if extraction stalls.
+            Thread {
+                runCatching {
+                    OfflineMapPackageManager(this)
+                        .bundledGlyphsDirectory()
+                }
+                startupHandler.post {
+                    glyphsReady = true
+                    maybeFinishStartup()
+                }
+            }.start()
             fun finishStartup() {
                 if (startupFinished || attempt != startupAttempt) return
                 startupFinished = true
@@ -708,10 +730,12 @@ class MainActivity : ComponentActivity() {
                     .FileSourceCallback {
                 override fun onSuccess() {
                     if (startupFinished) ambientCacheClearedTick++
-                    finishStartup()
+                    ambientDone = true
+                    maybeFinishStartup()
                 }
                 override fun onError(message: String) {
-                    finishStartup()
+                    ambientDone = true
+                    maybeFinishStartup()
                 }
             }
             val clearStarted = runCatching {
@@ -719,7 +743,7 @@ class MainActivity : ComponentActivity() {
                     .getInstance(this)
                     .setMaximumAmbientCacheSize(0L, callback)
             }.isSuccess
-            if (!clearStarted) finishStartup()
+            if (!clearStarted) { ambientDone = true; maybeFinishStartup() }
         }
     }
 
@@ -991,6 +1015,14 @@ private fun RoadTrackerApp(
     // downloads keep running in their foreground services.
     var appResumed by remember { mutableStateOf(true) }
     var lastAppliedStyleJson by remember { mutableStateOf<String?>(null) }
+    // Tick the on-screen style was applied for. A rebuild tick
+    // (late ambient clear, clear area, label heal) must reapply
+    // even an identical style: the old identical-style early
+    // return silently defeated every such rebuild, so a session
+    // whose first glyph fetch failed stayed label-less until a
+    // pack redownload changed the style text (field report).
+    var lastAppliedStyleTick by remember { mutableIntStateOf(-1) }
+    val labelHealAttempted = remember { mutableSetOf<String>() }
     var lastCameraSaveAt by remember { mutableLongStateOf(0L) }
     fun persistLastMapView(map: MapLibreMap, commitNow: Boolean = false) {
         val camera = map.cameraPosition
@@ -4035,6 +4067,63 @@ val installed = stream.use {
         }
     }
 
+    // Self-heal, once per layer per session: if the applied
+    // style renders no label feature at all in view (glyph or
+    // labels fetch failed transiently), drop the derived style,
+    // labels and glyph caches and force a rebuild + reapply.
+    // No pack redownload is ever needed for names to return.
+    fun scheduleLabelWatchdog(
+        map: MapLibreMap, selectedPackageId: String, cacheKey: String
+    ) {
+        if (selectedPackageId in labelHealAttempted) return
+        val handler = android.os.Handler(
+            android.os.Looper.getMainLooper())
+        fun checkLabels(attempt: Int) {
+            handler.postDelayed({
+                if (selectedPackageId !=
+                    activeOfflineMapPackageId) return@postDelayed
+                val style = map.style ?: return@postDelayed
+                if (map.cameraPosition.zoom < 7.0) return@postDelayed
+                val ids = style.layers.map { it.id }.filter {
+                    it.startsWith("offline-place-labels-") ||
+                        it.startsWith("offline-label-") ||
+                        it.startsWith("overlay-offline-label-")
+                }.toTypedArray()
+                if (ids.isEmpty()) return@postDelayed
+                val metrics = context.resources.displayMetrics
+                val rect = android.graphics.RectF(
+                    0f, 0f, metrics.widthPixels.toFloat(),
+                    metrics.heightPixels.toFloat())
+                val found = runCatching {
+                    map.queryRenderedFeatures(rect, *ids).size
+                }.getOrDefault(-1)
+                if (found == 0) {
+                    if (attempt == 0) {
+                        checkLabels(1)
+                    } else if (labelHealAttempted.add(
+                            selectedPackageId)) {
+                        Thread {
+                            runCatching {
+                                diskLayerStyleFile(cacheKey).delete()
+                                lastLayerStyleFile().delete()
+                            }
+                        }.start()
+                        synchronized(placeLabelsFileLock) {
+                            placeLabelsFileCache[0] = null
+                            placeLabelsFileCache[1] = null
+                        }
+                        offlineMapPackageManager
+                            .clearGlyphsDirectoryCache()
+                        lastAppliedStyleJson = null
+                        lastAppliedStyleTick = -1
+                        clearAreaStyleTick++
+                    }
+                }
+            }, if (attempt == 0) 6000L else 9000L)
+        }
+        checkLabels(0)
+    }
+
     LaunchedEffect(
         installedPackagesSignature, clearAreasSignature,
         clearAreaStyleTick, mapStyleReady, placeLabelsVersion,
@@ -4174,7 +4263,8 @@ val installed = stream.use {
             )
             lastAppliedMaxZoom =
                 if (activeLayerType in setOf("satellite", "hybrid")) 18.0 else 20.0
-            if (offlineStyleJson == lastAppliedStyleJson) {
+            if (offlineStyleJson == lastAppliedStyleJson &&
+                lastAppliedStyleTick == clearAreaStyleTick) {
                 // Already on screen from the saved first frame:
                 // reloading the identical style would only delay
                 // and flash the layer Hilal closed on.
@@ -4187,6 +4277,7 @@ val installed = stream.use {
                 mapStyleReady = true
                 mapStyleLoadInProgress = false
                 mapStartupTimedOut = false
+                scheduleLabelWatchdog(map, selectedPackageId, cacheKey)
                 return@LaunchedEffect
             }
             // Keep the visible map alive and interactive while
@@ -4199,6 +4290,7 @@ val installed = stream.use {
                     selectedPackageId != activeOfflineMapPackageId
                 ) return@setStyle
                 lastAppliedStyleJson = offlineStyleJson
+                lastAppliedStyleTick = clearAreaStyleTick
                 persistLastLayerStyle(selectedPackageId, offlineStyleJson)
                 addRecordingRouteLine(style, displayedRoutePoints(), routeVisible || tripRecording || returnGuidanceTrip != null)
                 applyLiveNames(style, force = true)
@@ -4208,6 +4300,7 @@ val installed = stream.use {
                 mapStyleReady = true
                 mapStyleLoadInProgress = false
                 mapStartupTimedOut = false
+                scheduleLabelWatchdog(map, selectedPackageId, cacheKey)
             }
             return@LaunchedEffect
         }
@@ -8815,7 +8908,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.160.0")
+                        Text("الإصدار 1.161.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -11,9 +11,9 @@ EXTRACTION_RULES = (ROOT / "app/src/main/res/xml/data_extraction_rules.xml").rea
 
 class LabelsCloseOpenAmbientDisabled(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 161", GRADLE)
-        self.assertIn('versionName = "1.160.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.160.0")', MAIN)
+        self.assertIn("versionCode = 162", GRADLE)
+        self.assertIn('versionName = "1.161.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.161.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_ambient_cache_disabled_not_cleared(self):
@@ -27,7 +27,7 @@ class LabelsCloseOpenAmbientDisabled(unittest.TestCase):
         self.assertLess(disable, MAIN.index("else -> RoadTrackerApp"))
 
     def test_label_rules_renewed(self):
-        self.assertIn("MAP_LABEL_RULES_VERSION = 203", MANAGER)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 204", MANAGER)
 
     def test_derived_prefs_never_auto_restored(self):
         # app_settings carries derived-cache markers and absolute

@@ -6,13 +6,13 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class LabelsUpdateKeptData(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 161", GRADLE)
-        self.assertIn('versionName = "1.160.0"', GRADLE)
+        self.assertIn("versionCode = 162", GRADLE)
+        self.assertIn('versionName = "1.161.0"', GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.160.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.161.0")', MAIN)
 
     def test_fresh_derived_urls_and_reseed_on_update(self):
-        self.assertIn("MAP_LABEL_RULES_VERSION = 203", MGR)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 204", MGR)
         self.assertIn("PLACES_SEED_VERSION = 125", MAIN)
 
     def test_migration_marker_only_after_verified_deletion(self):

@@ -10,10 +10,10 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class DriveConnectedEmailTest(unittest.TestCase):
     def test_version_and_android6(self):
-        self.assertIn('versionName = "1.160.0"', GRADLE)
-        self.assertIn("versionCode = 161", GRADLE)
+        self.assertIn('versionName = "1.161.0"', GRADLE)
+        self.assertIn("versionCode = 162", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.160.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.161.0")', MAIN)
 
     def test_email_from_drive_about_same_appdata_scope_only(self):
         self.assertIn("fun connectedAccountEmail", DRIVE)

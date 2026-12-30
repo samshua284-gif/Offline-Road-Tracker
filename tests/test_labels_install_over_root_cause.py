@@ -6,10 +6,10 @@ MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageMan
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class T(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 161",GRADLE)
-        self.assertIn('versionName = "1.160.0"',GRADLE)
+        self.assertIn("versionCode = 162",GRADLE)
+        self.assertIn('versionName = "1.161.0"',GRADLE)
         self.assertIn("minSdk = 23",GRADLE)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 203",MGR)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 204",MGR)
     def test_derived_urls_unique_per_app_version(self):
         # Glyph dir and labels file name carry the app version, so
         # no cache keyed by their file:// URL can serve stale

@@ -22,10 +22,10 @@ def dot_y(map_h, panel_h, margin):
 
 class TripDotAbovePanelTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.160.0"', GRADLE)
-        self.assertIn("versionCode = 161", GRADLE)
+        self.assertIn('versionName = "1.161.0"', GRADLE)
+        self.assertIn("versionCode = 162", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.160.0", MAIN)
+        self.assertIn("الإصدار 1.161.0", MAIN)
 
     def test_dot_above_panel_all_modes_measured(self):
         # 2400px screen, 60dp margin at density 2.75 ~= 165px.
@@ -86,7 +86,7 @@ class TripDotAbovePanelTest(unittest.TestCase):
         # Cloud-free pack revision and label rules untouched; the
         # labels-after-uninstall fault stays honestly unresolved.
         mgr = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text()
-        self.assertIn("MAP_LABEL_RULES_VERSION = 203", mgr)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 204", mgr)
 
 
 if __name__ == "__main__":

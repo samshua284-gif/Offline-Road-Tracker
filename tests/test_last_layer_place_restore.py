@@ -35,7 +35,8 @@ class LastLayerPlaceRestoreTest(unittest.TestCase):
         self.assertIn('"last_layer_style_package"', MAIN)
         self.assertIn("tmp.renameTo(file)", MAIN)
     def test_identical_rebuild_does_not_reload_or_flash(self):
-        self.assertIn("if (offlineStyleJson == lastAppliedStyleJson)", MAIN)
+        self.assertIn("if (offlineStyleJson == lastAppliedStyleJson &&", MAIN)
+        self.assertIn("lastAppliedStyleTick == clearAreaStyleTick", MAIN)
         self.assertIn("now - waitStartedAt >= 30000L", MAIN)
         self.assertIn("while (!appResumed || !mapStyleReady) delay(200L)", MAIN)
     def test_safe_fallback_and_preserved_features(self):
@@ -44,8 +45,8 @@ class LastLayerPlaceRestoreTest(unittest.TestCase):
                      "حذف اسمي", "إخفاء الأصلي فقط"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 161", GRADLE)
-        self.assertIn('versionName = "1.160.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.160.0")', MAIN)
+        self.assertIn("versionCode = 162", GRADLE)
+        self.assertIn('versionName = "1.161.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.161.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()
