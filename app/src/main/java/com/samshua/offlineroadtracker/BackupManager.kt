@@ -60,18 +60,24 @@ internal class BackupManager(context: Context) {
     private fun prefs(name: String): SharedPreferences =
         appContext.getSharedPreferences(name, Context.MODE_PRIVATE)
 
-    fun createBackupJson(appVersion: String): String {
+    data class CreatedBackup(val json: String, val createdAt: Long)
+
+    fun createBackup(appVersion: String): CreatedBackup {
+        val createdAt = System.currentTimeMillis()
         val data = currentData()
         val root = JSONObject()
             .put("format", FORMAT)
             .put("formatVersion", FORMAT_VERSION)
-            .put("createdAt", System.currentTimeMillis())
+            .put("createdAt", createdAt)
             .put("appVersion", appVersion)
             .put("tilesIncluded", false)
             .put("data", data)
             .put("checksumSha256", sha256(canonical(data)))
-        return root.toString(2)
+        return CreatedBackup(root.toString(2), createdAt)
     }
+
+    fun createBackupJson(appVersion: String): String =
+        createBackup(appVersion).json
 
     fun parse(bytes: ByteArray): ParsedBackup {
         require(bytes.isNotEmpty()) { "ملف النسخة الاحتياطية فارغ" }

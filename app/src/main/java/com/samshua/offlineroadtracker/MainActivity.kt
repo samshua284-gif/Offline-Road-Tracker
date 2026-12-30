@@ -2836,6 +2836,30 @@ val installed = stream.use {
     var googleDriveAccountConnectedNoEmail by remember {
         mutableStateOf(false)
     }
+    // Last successful backup moments, persisted on this phone only.
+    // Zero means this install has not recorded one yet; the date is
+    // never guessed for backups made before this display existed.
+    var lastFileBackupAt by remember {
+        mutableStateOf(appPreferences.getLong("last_file_backup_at", 0L))
+    }
+    var lastDriveBackupAt by remember {
+        mutableStateOf(appPreferences.getLong("last_drive_backup_at", 0L))
+    }
+    fun rememberLastBackup(file: Boolean, createdAt: Long) {
+        if (createdAt <= 0L) return
+        if (file) {
+            lastFileBackupAt = createdAt
+            appPreferences.edit().putLong("last_file_backup_at", createdAt).apply()
+        } else {
+            lastDriveBackupAt = createdAt
+            appPreferences.edit().putLong("last_drive_backup_at", createdAt).apply()
+        }
+    }
+    fun lastBackupText(label: String, createdAt: Long): String =
+        if (createdAt <= 0L) "$label: لا توجد نسخة محفوظة بعد"
+        else label + ": " + java.text.SimpleDateFormat(
+            "yyyy-MM-dd HH:mm:ss", java.util.Locale.US
+        ).format(java.util.Date(createdAt))
     val backupAppVersion = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0)
@@ -2978,6 +3002,9 @@ val installed = stream.use {
                 backupBusy = false
                 outcome.fold(
                     onSuccess = { parsed ->
+                        if (sourceLabel == "Google Drive") {
+                            rememberLastBackup(false, parsed.summary.createdAt)
+                        }
                         pendingBackupImport = parsed
                         pendingBackupSource = sourceLabel
                         backupReplaceConfirm = false
@@ -3019,24 +3046,35 @@ val installed = stream.use {
         }
         Thread {
             val outcome = runCatching {
+                var driveBackupAt = 0L
                 val bytes = if (action == "restore") {
                     googleDriveBackupClient.download(accessToken)
                 } else {
-                    googleDriveBackupClient.upload(
-                        accessToken,
-                        backupManager.createBackupJson(backupAppVersion)
+                    val created = backupManager.createBackup(backupAppVersion)
+                    val modifiedTime = googleDriveBackupClient.upload(
+                        accessToken, created.json
                     )
+                    // Drive's own modifiedTime is the saved moment; the
+                    // backup's createdAt is the honest fallback.
+                    driveBackupAt = runCatching {
+                        java.text.SimpleDateFormat(
+                            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                            java.util.Locale.US
+                        ).apply {
+                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        }.parse(modifiedTime)?.time ?: 0L
+                    }.getOrDefault(0L).takeIf { it > 0L } ?: created.createdAt
                     ByteArray(0)
                 }
                 // Only after the save/restore itself succeeded. A missing
                 // address never turns that success into a failure.
-                bytes to googleDriveBackupClient
-                    .connectedAccountEmail(accessToken)
+                Triple(bytes, driveBackupAt, googleDriveBackupClient
+                    .connectedAccountEmail(accessToken))
             }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 backupBusy = false
                 outcome.fold(
-                    onSuccess = { (bytes, connectedEmail) ->
+                    onSuccess = { (bytes, driveBackupAt, connectedEmail) ->
                         if (connectedEmail.isNullOrBlank()) {
                             // Do not keep showing a previous account: this
                             // operation may have used a different one.
@@ -3058,9 +3096,13 @@ val installed = stream.use {
                         if (action == "restore") {
                             promptBackupImport(bytes, "Google Drive")
                         } else {
+                            rememberLastBackup(false, driveBackupAt)
                             backupStatus =
                                 "حُفظت النسخة في مجلد التطبيق الخاص في Google Drive. " +
-                                    "لا تشمل حزم الخرائط ولا بلاطات المناطق الواضحة." +
+                                    "\n" + lastBackupText(
+                                        "آخر نسخة في Google Drive", driveBackupAt
+                                    ) +
+                                    "\nلا تشمل حزم الخرائط ولا بلاطات المناطق الواضحة." +
                                     if (googleDriveConnectedEmail.isNotBlank()) {
                                         "\nالحساب المتصل: " +
                                             googleDriveConnectedEmail
@@ -3085,17 +3127,24 @@ val installed = stream.use {
             backupStatus = "جارٍ إنشاء ملف النسخة الاحتياطية..."
             Thread {
                 val outcome = runCatching {
-                    val json = backupManager.createBackupJson(backupAppVersion)
+                    val created = backupManager.createBackup(backupAppVersion)
                     val output = context.contentResolver.openOutputStream(uri)
                         ?: throw IllegalStateException("تعذر فتح مكان الحفظ")
-                    output.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    output.use {
+                        it.write(created.json.toByteArray(Charsets.UTF_8))
+                    }
+                    created.createdAt
                 }
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     backupBusy = false
                     backupStatus = outcome.fold(
-                        onSuccess = {
+                        onSuccess = { createdAt ->
+                            rememberLastBackup(true, createdAt)
                             "حُفظ ملف النسخة الاحتياطية دون حساب. " +
-                                "لا يشمل حزم الخرائط ولا بلاطات المناطق الواضحة."
+                                "\n" + lastBackupText(
+                                    "آخر نسخة ملف", createdAt
+                                ) +
+                                "\nلا يشمل حزم الخرائط ولا بلاطات المناطق الواضحة."
                         },
                         onFailure = { error ->
                             "تعذر حفظ النسخة: " +
@@ -3188,11 +3237,9 @@ val installed = stream.use {
                     context.cacheDir, "backup-exports"
                 ).apply { mkdirs() }
                 val file = java.io.File(directory, backupFileName())
-                file.writeText(
-                    backupManager.createBackupJson(backupAppVersion),
-                    Charsets.UTF_8
-                )
-                androidx.core.content.FileProvider.getUriForFile(
+                val created = backupManager.createBackup(backupAppVersion)
+                file.writeText(created.json, Charsets.UTF_8)
+                created.createdAt to androidx.core.content.FileProvider.getUriForFile(
                     context,
                     context.packageName + ".fileprovider",
                     file
@@ -3201,7 +3248,9 @@ val installed = stream.use {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 backupBusy = false
                 outcome.fold(
-                    onSuccess = { uri ->
+                    onSuccess = { (createdAt, uri) ->
+                        rememberLastBackup(true, createdAt)
+                        backupStatus = lastBackupText("آخر نسخة ملف", createdAt)
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "application/json"
                             putExtra(Intent.EXTRA_STREAM, uri)
@@ -7748,6 +7797,13 @@ val installed = stream.use {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("استعادة نسخة من Google Drive") }
                         Text(
+                            lastBackupText("آخر نسخة ملف", lastFileBackupAt) +
+                                "\n" + lastBackupText(
+                                    "آخر نسخة في Google Drive", lastDriveBackupAt
+                                ),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
                             "Google Drive اختياري ويستخدم مجلد التطبيق الخاص فقط " +
                                 "(drive.appdata)، ولا يرى التطبيق ملفاتك الأخرى. " +
                                 "يُحفظ البريد المتصل على هذا الهاتف للعرض فقط، " +
@@ -8565,7 +8621,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.152.0")
+                        Text("الإصدار 1.153.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
