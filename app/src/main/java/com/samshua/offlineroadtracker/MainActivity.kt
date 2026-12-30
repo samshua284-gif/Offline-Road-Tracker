@@ -612,6 +612,25 @@ internal fun keepScreenAwakeActive(
     directionActive: Boolean, directionPaused: Boolean
 ): Boolean = (recording && !recordingPaused) || returnActive ||
     (directionActive && !directionPaused)
+// One blue-dot cycle system for every trip Hilal runs: recording
+// start, return to a saved route, and direction. The mode name
+// changes whenever the running trip changes, so each start (and
+// each switch between modes) begins that mode's cycle at the
+// anchor for the current panel state instead of inheriting the
+// previous mode's camera. Return wins over direction/recording
+// for the bearing, direction over recording, matching the
+// heading choice in the follow effect. Paused recording or
+// direction runs no cycle until resumed.
+internal fun blueDotCycleMode(
+    recording: Boolean, recordingPaused: Boolean,
+    returnActive: Boolean,
+    directionActive: Boolean, directionPaused: Boolean
+): String? = when {
+    returnActive -> "return"
+    directionActive && !directionPaused -> "direction"
+    recording && !recordingPaused -> "recording"
+    else -> null
+}
 internal fun returnRouteWaypoints(points: List<LatLng>): List<LatLng> {
     val reversed = points.asReversed()
     if (reversed.size <= 2) return reversed
@@ -1626,6 +1645,7 @@ private fun RoadTrackerApp(
     var dotCyclePanelExpanded by remember {
         mutableStateOf<Boolean?>(null)
     }
+    var dotCycleMode by remember { mutableStateOf<String?>(null) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
@@ -5806,8 +5826,9 @@ val installed = stream.use {
         }
     }
 
-    // Heading-up follow (Hilal): while recording, returning to a
-    // saved route or following a direction, the map turns smoothly
+    // Heading-up follow (Hilal): one blue-dot cycle system while
+    // recording, returning to a saved route or following a
+    // direction; the map turns smoothly
     // with the route/travel direction so the route ahead points up
     // the screen, the blue dot centred above the trip panel and
     // Hilal's zoom preserved. Pausing stops the follow and the
@@ -5824,18 +5845,27 @@ val installed = stream.use {
             addRecordingRouteLine(style, displayedRoutePoints(), true)
             addCurrentLocationDot(style, point)
         }
-        val active = keepScreenAwakeActive(
+        val cycleMode = blueDotCycleMode(
             tripRecording, tripPaused,
             returnGuidanceTrip != null,
             goToTargetPoint != null, goToPaused
         )
+        val active = cycleMode != null
         if (!active || map.width <= 0 || map.height <= 0) {
             if (!active) {
                 headingUpBearing = null
                 collapsedCycleResetPending = true
                 dotCyclePanelExpanded = null
+                dotCycleMode = null
             }
             return@LaunchedEffect
+        }
+        // Starting recording, return or direction - or switching
+        // between them - begins the blue-dot cycle for that mode
+        // at once, in whichever panel state is showing.
+        if (dotCycleMode != cycleMode) {
+            dotCycleMode = cycleMode
+            collapsedCycleResetPending = true
         }
         val desiredBearing = when {
             returnGuidanceTrip != null -> returnHeadingBearing(
@@ -9483,7 +9513,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.176.0")
+                        Text("الإصدار 1.177.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

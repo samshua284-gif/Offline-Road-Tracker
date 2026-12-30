@@ -1,4 +1,4 @@
-"""1.176.0 correction: Hilal wants this behaviour after hiding
+"""1.177.0 correction: Hilal wants this behaviour after hiding
 the panel - the dot goes down to the bottom, moves up above
 centre as he walks, then goes down again, continues moving
 above centre, repeated to the route end. Deliberate recentring
@@ -24,10 +24,10 @@ def reset_due(dot_y, map_h):
 
 class CollapsedPanelDotCycleTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.176.0"', GRADLE)
-        self.assertIn("versionCode = 177", GRADLE)
+        self.assertIn('versionName = "1.177.0"', GRADLE)
+        self.assertIn("versionCode = 178", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.176.0", MAIN)
+        self.assertIn("الإصدار 1.177.0", MAIN)
 
     def test_collapsed_cycle_down_up_above_centre_repeat(self):
         # 2400px screen, collapsed bar ~150px, 56dp ~= 154px.

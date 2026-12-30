@@ -66,9 +66,9 @@ class SelectionSliderCollapsedTest(unittest.TestCase):
         self.assertIn("textHaloBlur(0.0f)", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 177", GRADLE)
-        self.assertIn('versionName = "1.176.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.176.0")', MAIN)
+        self.assertIn("versionCode = 178", GRADLE)
+        self.assertIn('versionName = "1.177.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.177.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
 if __name__ == "__main__":

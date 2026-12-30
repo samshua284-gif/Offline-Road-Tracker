@@ -43,8 +43,8 @@ class LineLabelHideEditTest(unittest.TestCase):
     def test_restored_first_frame_style_transformed(self):
         self.assertIn("MAP_LABEL_RULES_VERSION = 204", (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text())
     def test_version(self):
-        self.assertIn("versionCode = 177", GRADLE)
-        self.assertIn('versionName = "1.176.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.176.0")', MAIN)
+        self.assertIn("versionCode = 178", GRADLE)
+        self.assertIn('versionName = "1.177.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.177.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

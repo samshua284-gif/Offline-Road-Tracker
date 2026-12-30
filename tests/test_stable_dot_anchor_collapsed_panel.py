@@ -1,4 +1,4 @@
-"""1.176.0: Hilal - all good, but on return the blue circle
+"""1.177.0: Hilal - all good, but on return the blue circle
 disappears behind the panel while moving; and after hiding the
 panel it goes down, moves above centre, down, above centre
 repeatedly to the end of the route. He wants the fix applied
@@ -27,10 +27,10 @@ def dot_y(map_h, reserved_panel_h, margin):
 
 class StableDotAnchorCollapsedPanelTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.176.0"', GRADLE)
-        self.assertIn("versionCode = 177", GRADLE)
+        self.assertIn('versionName = "1.177.0"', GRADLE)
+        self.assertIn("versionCode = 178", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.176.0", MAIN)
+        self.assertIn("الإصدار 1.177.0", MAIN)
 
     def test_collapsed_anchor_same_as_expanded_no_oscillation(self):
         # 2400px screen, 56dp margin at density 2.75 ~= 154px.

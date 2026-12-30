@@ -23,7 +23,7 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("currentLocationPoint = LatLng(liveLat.toDouble(), liveLon.toDouble())", MAIN)
         follow = MAIN[MAIN.index("// Heading-up follow"):MAIN.index("val locationPermission")]
         self.assertIn("addCurrentLocationDot(style, point)", follow)
-        self.assertIn("keepScreenAwakeActive(", follow)
+        self.assertIn("blueDotCycleMode(", follow)
         self.assertIn("maxOf(map.cameraPosition.zoom, 15.0)", follow)
         # Heading-up: route ahead points up, dot centred, zoom kept.
         self.assertIn(".target(headingUpCameraTarget(", follow)
@@ -52,9 +52,9 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 177", GRADLE)
-        self.assertIn('versionName = "1.176.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.176.0")', MAIN)
+        self.assertIn("versionCode = 178", GRADLE)
+        self.assertIn('versionName = "1.177.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.177.0")', MAIN)
 
 
 if __name__ == "__main__":

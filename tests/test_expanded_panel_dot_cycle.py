@@ -1,4 +1,4 @@
-"""1.176.0: Hilal wants the same deliberate dot cycle with the
+"""1.177.0: Hilal wants the same deliberate dot cycle with the
 panel OPEN - the circle moves above the panel up to before the
 top map strip, goes down to the same place above the panel, and
 keeps moving up to before the strip, repeated. The collapsed
@@ -29,10 +29,10 @@ def expanded_reset_due(dot_y, map_h):
 
 class ExpandedPanelDotCycleTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.176.0"', GRADLE)
-        self.assertIn("versionCode = 177", GRADLE)
+        self.assertIn('versionName = "1.177.0"', GRADLE)
+        self.assertIn("versionCode = 178", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.176.0", MAIN)
+        self.assertIn("الإصدار 1.177.0", MAIN)
 
     def test_expanded_cycle_above_panel_to_top_strip_repeat(self):
         # 2400px screen, open panel ~900px, 56dp ~= 154px margin.

@@ -80,9 +80,9 @@ class LocationZoomPauseTest(unittest.TestCase):
         self.assertIn('.getBoolean("paused", false)\n        ) return', SERVICE)
 
     def test_version(self):
-        self.assertIn("versionCode = 177", GRADLE)
-        self.assertIn('versionName = "1.176.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.176.0")', MAIN)
+        self.assertIn("versionCode = 178", GRADLE)
+        self.assertIn('versionName = "1.177.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.177.0")', MAIN)
 
 
 if __name__ == "__main__":

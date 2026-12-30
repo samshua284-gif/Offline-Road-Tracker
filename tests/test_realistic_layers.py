@@ -17,5 +17,5 @@ class RealisticLayersTest(unittest.TestCase):
   self.assertIn('"#A8C8D8"',KT);self.assertIn('"#D9C2A3"',KT)
   self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08',KT);self.assertIn('.put(6.5).put("#A9C9DA")',KT)
  def test_version(self):
-  self.assertIn('versionCode = 177',GRADLE);self.assertIn('versionName = "1.176.0"',GRADLE)
+  self.assertIn('versionCode = 178',GRADLE);self.assertIn('versionName = "1.177.0"',GRADLE)
 if __name__=='__main__':unittest.main()
