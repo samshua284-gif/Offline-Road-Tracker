@@ -5,9 +5,9 @@ MAIN = (ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt")
 GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 class LiveNamesTypes(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 158", GRADLE)
-        self.assertIn('versionName = "1.157.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.157.0")', MAIN)
+        self.assertIn("versionCode = 159", GRADLE)
+        self.assertIn('versionName = "1.158.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.158.0")', MAIN)
     def test_text_field_captured_as_expression_not_formatted_value(self):
         self.assertIn("layer.filter to layer.textField?.expression", MAIN)
         self.assertNotIn("layer.textField?.value", MAIN)

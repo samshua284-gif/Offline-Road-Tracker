@@ -299,7 +299,7 @@ private fun currentAppVersionCode(
     else @Suppress("DEPRECATION") info.versionCode.toLong()
 }.getOrDefault(0L)
 
-private const val PLACES_SEED_VERSION = 124
+private const val PLACES_SEED_VERSION = 125
 
 // Geographic selection-box scale: pixel size comes from the map's own
 // metres-per-pixel at the centre latitude, never from fixed screen
@@ -535,6 +535,11 @@ class MainActivity : ComponentActivity() {
     private var startupReady by mutableStateOf(false)
     private var startupWatchdogExpired by mutableStateOf(false)
     private var startupAttempt by mutableIntStateOf(0)
+    // Incremented when the ambient-cache clear completes after
+    // startup already proceeded: the map style is then rebuilt so
+    // glyphs/labels are fetched fresh, never from the stale cache
+    // that hid every name after an update (field report).
+    private var ambientCacheClearedTick by mutableIntStateOf(0)
     private val startupHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var startupWatchdog: Runnable? = null
 
@@ -575,7 +580,10 @@ class MainActivity : ComponentActivity() {
                             name.endsWith(".geojson.tmp"))) ||
                     name.startsWith("mbgl-cache.db")
             }
-            listOf(filesDir, cacheDir).forEach { dir ->
+            val derivedDirs = listOfNotNull(
+                filesDir, cacheDir, getExternalFilesDir(null),
+                java.io.File(filesDir, "databases"))
+            derivedDirs.forEach { dir ->
                 dir.listFiles()?.forEach { file ->
                     when {
                         file.isDirectory &&
@@ -586,6 +594,20 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            // The marker is written only after the derived files
+            // are verified gone. Writing it first (old code) meant
+            // one failed delete poisoned every later launch: the
+            // stale style/labels/glyphs survived the update and
+            // names appeared only after a clean install.
+            val remaining = derivedDirs.flatMap { dir ->
+                dir.listFiles()?.filter { file ->
+                    (file.isDirectory &&
+                        (file.name == "bundled-glyphs" ||
+                            file.name.startsWith("bundled-glyphs-v"))) ||
+                        (file.isFile && derived(file))
+                }.orEmpty()
+            }
+            if (remaining.isNotEmpty()) return@runCatching true
             prefs.edit()
                 .remove("place_labels_file")
                 .remove("place_labels_file_key")
@@ -666,14 +688,22 @@ class MainActivity : ComponentActivity() {
                 startupWatchdogExpired = false
                 startupReady = true
             }
-            startupHandler.postDelayed({ finishStartup() }, 4000L)
+            // A large kept-data cache can take longer than the old
+            // 4 s to clear; proceeding early let the map fetch
+            // stale glyphs and lose every label for the session.
+            // Wait up to 20 s, and if the clear still lands late,
+            // tick the composition to rebuild the style fresh.
+            startupHandler.postDelayed({ finishStartup() }, 20000L)
             val clearStarted = runCatching {
                 org.maplibre.android.offline.OfflineManager
                     .getInstance(this)
                     .clearAmbientCache(object :
                         org.maplibre.android.offline.OfflineManager
                             .FileSourceCallback {
-                        override fun onSuccess() { finishStartup() }
+                        override fun onSuccess() {
+                            if (startupFinished) ambientCacheClearedTick++
+                            finishStartup()
+                        }
                         override fun onError(message: String) {
                             finishStartup()
                         }
@@ -873,6 +903,11 @@ private fun RoadTrackerApp(
     // is rebuilt and reapplied even if the same area and layer were
     // already selected (field report: clarity vanished on return).
     var clearAreaStyleTick by remember { mutableIntStateOf(0) }
+    // Late ambient-cache clear (after startup proceeded): rebuild
+    // and reapply the style so labels fetch fresh glyphs.
+    LaunchedEffect(ambientCacheClearedTick) {
+        if (ambientCacheClearedTick > 0) clearAreaStyleTick++
+    }
     val offlineRegionManager = remember(context) { OfflineMapRegionManager(context) }
     fun refreshOfflineRegions() {
         offlineRegionManager.list(
@@ -8755,7 +8790,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.157.0")
+                        Text("الإصدار 1.158.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

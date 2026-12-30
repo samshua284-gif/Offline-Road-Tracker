@@ -13,16 +13,16 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class TahayimSupplementDeepZoomSwitchTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 158", GRADLE)
-        self.assertIn('versionName = "1.157.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.157.0")', MAIN)
+        self.assertIn("versionCode = 159", GRADLE)
+        self.assertIn('versionName = "1.158.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.158.0")', MAIN)
 
     def test_tahayim_variants(self):
         for variant in ["الطحايم", "الطحائم", "Tahayem", "Al Tahayem", "Al Tahayam"]:
             self.assertIn(variant, DB)
         self.assertIn("ensureSupplementalPlaces", DB)
         self.assertIn("ensureSupplementalPlaces", MAIN)
-        self.assertIn("PLACES_SEED_VERSION = 124", MAIN)
+        self.assertIn("PLACES_SEED_VERSION = 125", MAIN)
 
     def test_census_localities_added(self):
         for name in ["الغملول", "الغينة", "الخويرة", "العقدة", "السبيط",

@@ -9,10 +9,10 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class UpgradeLabelsNoUninstallHaloDots(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 158", GRADLE)
-        self.assertIn('versionName = "1.157.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.157.0")', MAIN)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 201", MGR)
+        self.assertIn("versionCode = 159", GRADLE)
+        self.assertIn('versionName = "1.158.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.158.0")', MAIN)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 202", MGR)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_upgrade_migrates_derived_caches_before_maplibre(self):

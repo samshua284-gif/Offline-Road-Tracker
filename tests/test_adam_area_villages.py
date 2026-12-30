@@ -11,10 +11,10 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class AdamAreaVillagesTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 158", GRADLE)
-        self.assertIn('versionName = "1.157.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.157.0")', MAIN)
-        self.assertIn("PLACES_SEED_VERSION = 124", MAIN)
+        self.assertIn("versionCode = 159", GRADLE)
+        self.assertIn('versionName = "1.158.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.158.0")', MAIN)
+        self.assertIn("PLACES_SEED_VERSION = 125", MAIN)
 
     def test_hilal_villages_with_his_spellings(self):
         for name in ["المنائف الشمالي", "المنائف الشمالية",

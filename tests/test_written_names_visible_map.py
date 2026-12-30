@@ -5,9 +5,9 @@ MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').r
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class WrittenNamesVisibleTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 158',GRADLE)
-        self.assertIn('versionName = "1.157.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.157.0")',MAIN)
+        self.assertIn('versionCode = 159',GRADLE)
+        self.assertIn('versionName = "1.158.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.158.0")',MAIN)
     def test_local_font_and_repair_every_apply(self):
         for text in ('textFont(arrayOf("Noto Sans Regular"))',
                      'style.getLayer("user-names-live-labels") as? SymbolLayer',
