@@ -6,9 +6,9 @@ DB=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/OfflinePlaceSearchDat
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class LiveNameUpdatesInstantTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 151',GRADLE)
-        self.assertIn('versionName = "1.150.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.150.0")',MAIN)
+        self.assertIn('versionCode = 152',GRADLE)
+        self.assertIn('versionName = "1.151.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.151.0")',MAIN)
     def test_no_style_rebuild_on_name_actions(self):
         self.assertNotIn('clearAreaStyleTick, userNamesTick',MAIN)
         self.assertNotIn('userNamesSignature()',MAIN.split('fun layerStyleCacheKey')[1].split('fun placeLabelsFileUrl')[0])

@@ -13,9 +13,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class PackDownloadStallResume(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 151", GRADLE)
-        self.assertIn('versionName = "1.150.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.150.0")', MAIN)
+        self.assertIn("versionCode = 152", GRADLE)
+        self.assertIn('versionName = "1.151.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.151.0")', MAIN)
         # Blur fix from 1.137.0 stays merged underneath.
         self.assertTrue((ROOT/"tests/test_zoomout_blur_clear_bands.py").exists())
 

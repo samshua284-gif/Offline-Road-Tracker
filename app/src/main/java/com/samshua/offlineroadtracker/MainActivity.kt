@@ -349,20 +349,23 @@ internal fun smoothHeadingBearing(current: Double, desired: Double): Double {
     val step = (diff * 0.4).coerceIn(-30.0, 30.0)
     return (current + step + 360.0) % 360.0
 }
-// Screen Y for Hilal's blue dot during a trip. The panel height
-// differs sharply by mode (direction is far taller than recording),
-// so a fixed fraction of the screen put the dot behind the panel.
-// Measure the real panel: the dot sits a clear margin above its
-// top edge, capped at 70% of the screen when the panel is short
-// so the route behind him stays visible too.
+// Screen Y for Hilal's blue dot during a trip: the middle of the
+// screen, horizontally centred by the heading offset below. At
+// recording/direction/return start the panel folds to its bar, so
+// the dot is exactly centred and crawls with the direction while
+// the route ahead fills the upper half; it never climbs to the
+// top. If Hilal expands the panel, the dot rises only enough to
+// stay a clear margin above it, and never above 35% of the screen
+// unless the expanded panel itself leaves no room below that.
 internal fun tripDotScreenYPx(
     mapHeightPx: Int, panelHeightPx: Int, marginPx: Int
 ): Double {
     if (mapHeightPx <= 0) return 0.0
     val panelTop = (mapHeightPx - panelHeightPx).toDouble()
     val abovePanel = panelTop - marginPx
-    return minOf(mapHeightPx * 0.70, abovePanel)
-        .coerceAtLeast(mapHeightPx * 0.15)
+    val centred = minOf(mapHeightPx * 0.50, abovePanel)
+    return if (abovePanel >= mapHeightPx * 0.35)
+        maxOf(mapHeightPx * 0.35, centred) else abovePanel
 }
 // Camera target offset in screen pixels: positive aims ahead of
 // Hilal (dot below centre), negative aims behind him when a tall
@@ -2073,7 +2076,7 @@ val installed = stream.use {
         returnWaypoints = returnRouteWaypoints(points)
         returnWaypointIndex = if (returnWaypoints.size > 1) 1 else 0
         returnNearestIndex = 0; returnLastSpokenKey = ""; returnLastSpokenAt = 0L
-        recordingFollowZoomDone = false; tripPanelExpanded = true; selectedTrip = null
+        recordingFollowZoomDone = false; tripPanelExpanded = false; selectedTrip = null
         returnStatus = if (voiceAvailable)
             "الرجوع بالمسار يعمل دون إنترنت، بانتظار إشارة الموقع"
         else "الرجوع بالمسار يعمل دون إنترنت، والصوت العربي غير جاهز على الجهاز"
@@ -2221,7 +2224,7 @@ val installed = stream.use {
         goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
         goToPaused = false; goToVoiceArmed = false; goToDrawPoint = null
         goToLastSpokenKey = ""; goToLastSpokenAt = 0L
-        recordingFollowZoomDone = false; tripPanelExpanded = true
+        recordingFollowZoomDone = false; tripPanelExpanded = false
         selectedMapCoordinate = null; offlineSearchResults = emptyList()
         showSavedPlaces = false; showSettings = false
         goToStatus = "اتجاه " + goToTravelMode.arabicLabel + " إلى " +
@@ -5017,7 +5020,7 @@ val installed = stream.use {
                 routeVisible = true
                 appPreferences.edit().putBoolean("route_visible", true).apply()
             }
-            if (active && !tripRecording) recordingFollowZoomDone = false
+            if (active && !tripRecording) { recordingFollowZoomDone = false; tripPanelExpanded = false }
             tripRecording = active
             // The recording service publishes every fix: the blue dot
             // follows the recording itself, not only a location search.
@@ -5170,7 +5173,7 @@ val installed = stream.use {
         // the map therefore returns the dot above the panel, not
         // behind it, in recording, direction and return.
         val density = context.resources.displayMetrics.density
-        val marginPx = (60f * density).toInt()
+        val marginPx = (36f * density).toInt()
         val aheadPixels = headingUpAheadPixels(
             map.height, tripPanelHeightPx, marginPx
         )
@@ -6558,6 +6561,7 @@ val installed = stream.use {
                                             val startIntent = Intent(context, TripTrackingService::class.java)
                                                 .setAction(TripTrackingService.ACTION_START)
                                             ContextCompat.startForegroundService(context, startIntent)
+                                            tripPanelExpanded = false
                                             locationMessage = "بدأ تسجيل الرحلة في الخلفية"
                                         } else {
                                             locationMessage = "اضغط موقعي وامنح إذن الموقع قبل التسجيل"
@@ -8561,7 +8565,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.150.0")
+                        Text("الإصدار 1.151.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

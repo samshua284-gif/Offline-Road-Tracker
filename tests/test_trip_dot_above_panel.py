@@ -1,4 +1,4 @@
-"""1.150.0: Hilal video - in all three trip-start modes
+"""1.151.0: Hilal video - in all three trip-start modes
 (recording, direction, return) the blue dot returned behind the
 trip panel, and panning the map brought it back behind the panel.
 Cause measured in code: a fixed 18%-of-screen camera offset that
@@ -15,20 +15,21 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 
 def dot_y(map_h, panel_h, margin):
-    panel_top = map_h - panel_h
-    return max(map_h * 0.15, min(map_h * 0.70, panel_top - margin))
+    above = map_h - panel_h - margin
+    centred = min(map_h * 0.50, above)
+    return max(map_h * 0.35, centred) if above >= map_h * 0.35 else above
 
 
 class TripDotAbovePanelTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.150.0"', GRADLE)
-        self.assertIn("versionCode = 151", GRADLE)
+        self.assertIn('versionName = "1.151.0"', GRADLE)
+        self.assertIn("versionCode = 152", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.150.0", MAIN)
+        self.assertIn("الإصدار 1.151.0", MAIN)
 
     def test_dot_above_panel_all_modes_measured(self):
         # 2400px screen, 60dp margin at density 2.75 ~= 165px.
-        margin = 165
+        margin = 99
         cases = {
             "recording panel ~700px": 700,
             "return panel ~950px": 950,
@@ -39,8 +40,13 @@ class TripDotAbovePanelTest(unittest.TestCase):
             y = dot_y(2400, panel, margin)
             panel_top = 2400 - panel
             self.assertLess(y, panel_top, name)
-            self.assertGreaterEqual(panel_top - y, 100, name)
-            self.assertLessEqual(y, 2400 * 0.70, name)
+            self.assertGreaterEqual(panel_top - y, 90, name)
+            self.assertLessEqual(y, 2400 * 0.50, name)
+            self.assertGreaterEqual(y, 2400 * 0.35, name)
+        # Start of recording/direction/return folds panel to bar:
+        # dot exactly screen centre, never climbing to top.
+        self.assertEqual(dot_y(2400, 150, margin), 1200)
+        self.assertEqual(dot_y(2400, 700, margin), 1200)
         # Old fixed offset put the dot at 68% = 1632px, behind a
         # direction panel whose top is at 950px, and behind the
         # recording panel once start zoom doubled the offset.
@@ -67,6 +73,12 @@ class TripDotAbovePanelTest(unittest.TestCase):
         self.assertIn("returnFullRoutePoints, returnNearestIndex", follow)
         self.assertIn("goToRoutePoints, goToNearestIndex", follow)
         self.assertIn("travelBearing(routePoints, point)", follow)
+        # Panel folds at start of all three modes; only its bar
+        # button expands it again.
+        self.assertEqual(MAIN.count("tripPanelExpanded = false"), 5)
+        self.assertEqual(MAIN.count("tripPanelExpanded = true"), 1)
+        self.assertIn("mapHeightPx * 0.50", MAIN)
+        self.assertIn("mapHeightPx * 0.35", MAIN)
 
     def test_cloud_and_labels_state_preserved(self):
         # Cloud-free pack revision and label rules untouched; the

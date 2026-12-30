@@ -8,8 +8,8 @@ TERRAIN = (ROOT/"scripts/build_oman_terrain_package.py").read_text()
 ROAD = (ROOT/"scripts/build_oman_road_package.py").read_text()
 class TerrainReliefLabels(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 151", GRADLE); self.assertIn('versionName = "1.150.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.150.0")', MAIN)
+        self.assertIn("versionCode = 152", GRADLE); self.assertIn('versionName = "1.151.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.151.0")', MAIN)
     def test_prerendered_relief_raster_in_pack(self):
         self.assertIn("def render_shaded_relief", TERRAIN)
         self.assertIn('"file": "oman-terrain-relief.pmtiles", "role": "raster"', TERRAIN)
