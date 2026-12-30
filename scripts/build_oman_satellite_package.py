@@ -19,6 +19,7 @@ import math
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import traceback
@@ -526,6 +527,177 @@ def _translate_to_mbtiles(mosaic_vrt: Path, mbtiles: Path) -> None:
     raise last_error
 
 
+def _parent_tile(zoom: int, column: int, tms_row: int) -> tuple[int, int, int]:
+    """Parent of an MBTiles (TMS row) tile as (zoom, column, TMS row)."""
+    xyz_row = (1 << zoom) - 1 - tms_row
+    parent_zoom = zoom - 1
+    return parent_zoom, column // 2, (1 << parent_zoom) - 1 - (xyz_row // 2)
+
+
+def _child_tiles(zoom: int, column: int, tms_row: int):
+    """Children of an MBTiles tile as (zoom, column, TMS row, dx, dy)."""
+    xyz_row = (1 << zoom) - 1 - tms_row
+    children = []
+    for dy in (0, 1):
+        for dx in (0, 1):
+            child_xyz_row = xyz_row * 2 + dy
+            children.append((zoom + 1, column * 2 + dx,
+                             (1 << (zoom + 1)) - 1 - child_xyz_row, dx, dy))
+    return children
+
+
+def _decode_jpeg_tile(data: bytes) -> np.ndarray:
+    from rasterio.io import MemoryFile
+    with MemoryFile(data) as memory:
+        with memory.open() as dataset:
+            return dataset.read().astype(np.uint8)
+
+
+def _encode_jpeg_tile(array: np.ndarray) -> bytes:
+    from rasterio.io import MemoryFile
+    profile = {"driver": "JPEG", "height": array.shape[1],
+               "width": array.shape[2], "count": array.shape[0],
+               "dtype": "uint8", "quality": 85}
+    with MemoryFile() as memory:
+        with memory.open(**profile) as dataset:
+            dataset.write(array)
+        return memory.read()
+
+
+def mbtiles_zooms(mbtiles: Path) -> list[int]:
+    connection = sqlite3.connect(mbtiles)
+    try:
+        return [row[0] for row in connection.execute(
+            "SELECT DISTINCT zoom_level FROM tiles ORDER BY zoom_level")]
+    finally:
+        connection.close()
+
+
+def fill_low_zoom_tiles(mbtiles: Path, min_zoom: int = MIN_TILE_ZOOM) -> list[int]:
+    """Synthesise zooms below where gdaladdo stops, down to min_zoom.
+
+    Proven in CI for Oman (terrain pack): gdaladdo overviews stop at
+    zoom 7, so zooms 6 and 5 must be built level by level from the
+    existing tiles.  Averaging is correct for true-colour imagery.
+    Returns the sorted zoom levels present after filling.
+    """
+    connection = sqlite3.connect(mbtiles)
+    try:
+        zooms = [row[0] for row in connection.execute(
+            "SELECT DISTINCT zoom_level FROM tiles ORDER BY zoom_level")]
+        if not zooms:
+            raise ValueError("Satellite MBTiles contains no tiles")
+        if min(zooms) > min_zoom + 2:
+            raise ValueError(
+                f"Satellite overview pyramid stopped at zoom {min(zooms)}; "
+                f"refusing to synthesise down to {min_zoom} from there")
+        for zoom in range(min(zooms) - 1, min_zoom - 1, -1):
+            child_rows = connection.execute(
+                "SELECT tile_column, tile_row, tile_data FROM tiles"
+                " WHERE zoom_level = ?", (zoom + 1,)).fetchall()
+            parents = {_parent_tile(zoom + 1, column, row)
+                       for column, row, _ in child_rows}
+            by_coord = {(column, row): data
+                        for column, row, data in child_rows}
+            for _, parent_column, parent_row in sorted(parents):
+                canvas = np.zeros((3, 512, 512), dtype=np.uint8)
+                for _z, child_column, child_row, dx, dy in _child_tiles(
+                        zoom, parent_column, parent_row):
+                    data = by_coord.get((child_column, child_row))
+                    if data is None:
+                        continue
+                    tile = _decode_jpeg_tile(data)[:3, :256, :256]
+                    canvas[:, dy * 256:dy * 256 + tile.shape[1],
+                           dx * 256:dx * 256 + tile.shape[2]] = tile
+                small = np.rint(canvas.reshape(3, 256, 2, 256, 2)
+                                .mean(axis=(2, 4))).astype(np.uint8)
+                connection.execute(
+                    "INSERT OR REPLACE INTO tiles"
+                    " (zoom_level, tile_column, tile_row, tile_data)"
+                    " VALUES (?, ?, ?, ?)",
+                    (zoom, parent_column, parent_row,
+                     _encode_jpeg_tile(small)))
+        zooms = [row[0] for row in connection.execute(
+            "SELECT DISTINCT zoom_level FROM tiles ORDER BY zoom_level")]
+        for name, value in (("minzoom", str(min(zooms))),
+                            ("maxzoom", str(max(zooms)))):
+            connection.execute(
+                "INSERT OR REPLACE INTO metadata (name, value)"
+                " VALUES (?, ?)", (name, value))
+        connection.commit()
+        return zooms
+    finally:
+        connection.close()
+
+
+def _build_overviews(mbtiles: Path) -> list[int]:
+    """Build the zoom 5..13 overview pyramid on the zoom-14 MBTiles.
+
+    gdal_translate MBTILES writes only the base zoom (MINZOOM/MAXZOOM
+    are metadata, not a pyramid): run #31 proved it, publishing
+    clear coverage 99.9410% then failing validation with PMTiles
+    zooms 14-14.  The pyramid must be built explicitly with
+    gdaladdo, bounded like tile writing, and any low zooms gdaladdo
+    refuses (it stops at zoom 7 for Oman) are synthesised level by
+    level.  The exact 5-14 set is a hard gate before conversion.
+    """
+    factors = [str(2 ** level)
+               for level in range(1, MAX_TILE_ZOOM - MIN_TILE_ZOOM + 1)]
+    attempts = ((2, 256), (1, 128))
+    last_error = None
+    for attempt, (threads, cache_mb) in enumerate(attempts, start=1):
+        env = dict(
+            os.environ,
+            GDAL_CACHEMAX=str(cache_mb),
+            GDAL_NUM_THREADS=str(threads),
+            GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+            VSI_CACHE="FALSE",
+        )
+        print(
+            f"Overview building attempt {attempt}: threads={threads} "
+            f"cache={cache_mb}MiB factors={' '.join(factors)}",
+            flush=True,
+        )
+        process = subprocess.Popen(
+            ["gdaladdo", "-r", "average", str(mbtiles), *factors],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace",
+        )
+        tail = []
+        assert process.stdout is not None
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            tail.append(line.rstrip())
+            del tail[:-5]
+        return_code = process.wait()
+        if return_code == 0:
+            break
+        if return_code < 0:
+            try:
+                reason = f"killed by signal {signal.Signals(-return_code).name}"
+            except ValueError:
+                reason = f"killed by signal {-return_code}"
+        else:
+            reason = f"exit code {return_code}"
+        free = shutil.disk_usage(mbtiles.parent).free
+        last_error = RuntimeError(
+            f"gdaladdo overview building failed ({reason}) on attempt "
+            f"{attempt}; free disk {free} bytes; "
+            f"last output: {' | '.join(tail) or 'none'}"
+        )
+        print(str(last_error), file=sys.stderr, flush=True)
+    else:
+        raise last_error
+    zooms = fill_low_zoom_tiles(mbtiles, MIN_TILE_ZOOM)
+    expected = list(range(MIN_TILE_ZOOM, MAX_TILE_ZOOM + 1))
+    if zooms != expected:
+        raise ValueError(
+            f"Satellite zoom pyramid must be exactly "
+            f"{MIN_TILE_ZOOM}-{MAX_TILE_ZOOM}; found {zooms}")
+    print(f"Satellite zoom pyramid complete: {zooms}", flush=True)
+    return zooms
+
+
 def build(args: argparse.Namespace) -> dict:
     audit_path = Path(args.audit)
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
@@ -626,9 +798,10 @@ def build(args: argparse.Namespace) -> dict:
             f"{required:.2f}%; refusing package"
         )
 
-    # The MBTILES driver builds the whole MINZOOM..MAXZOOM pyramid in
-    # this one pass; the former separate gdaladdo run rebuilt the
-    # overviews a second time and was a large share of the timeout.
+    # gdal_translate MBTILES writes only the base zoom 14;
+    # MINZOOM/MAXZOOM are metadata, not a pyramid (run #31: clear
+    # coverage 99.9410%, then PMTiles zooms 14-14 failed validation).
+    # The 5..13 overviews are built explicitly right after.
     subprocess.run(
         ["gdalbuildvrt", "-overwrite", str(mosaic_vrt)]
         + [r["path"] for r in results],
@@ -637,6 +810,7 @@ def build(args: argparse.Namespace) -> dict:
     # -multi/-wo are gdalwarp-only flags; gdal_translate rejects them
     # ("unknown option") after the whole mosaic has been built.
     _translate_to_mbtiles(mosaic_vrt, mbtiles)
+    _build_overviews(mbtiles)
     # Tiles now live in MBTiles.  The multi-gigabyte strip mosaic is
     # no longer needed; keeping it beside MBTiles+PMTiles+ZIP filled
     # the runner disk during packaging after the tiles were built.

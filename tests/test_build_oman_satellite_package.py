@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ import numpy as np
 
 from scripts.build_oman_satellite_package import (
     CLOUD_CLASSES, DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, TONE_LUT,
+    _encode_jpeg_tile, fill_low_zoom_tiles, mbtiles_zooms,
     prepare_scenes, required_clear_coverage, validate_asset_url,
     validate_pmtiles, window_transform, write_rgba_block,
 )
@@ -34,8 +36,14 @@ class OmanSatellitePackageTests(unittest.TestCase):
         self.assertIn("_cached_strip", SCRIPT)
         self.assertIn("STRIP_CACHE_VERSION", SCRIPT)
         self.assertIn('"compress": "ZSTD"', SCRIPT)
-        # The MBTILES pass builds the pyramid; no second gdaladdo pass.
-        self.assertNotIn('"gdaladdo"', SCRIPT)
+        # gdal_translate MBTILES writes only base zoom 14 (run #31:
+        # PMTiles zooms 14-14 after 99.9410% clear coverage); the
+        # 5..13 pyramid is built explicitly with bounded gdaladdo
+        # plus synthesised low zooms, gated on the exact zoom set.
+        self.assertIn('"gdaladdo"', SCRIPT)
+        self.assertIn("_build_overviews(mbtiles)", SCRIPT)
+        self.assertIn("fill_low_zoom_tiles(mbtiles, MIN_TILE_ZOOM)", SCRIPT)
+        self.assertIn("list(range(MIN_TILE_ZOOM, MAX_TILE_ZOOM + 1))", SCRIPT)
         # -multi/-wo are gdalwarp-only; gdal_translate rejects them
         # after the mosaic is built (99.941% clear run died there).
         self.assertNotIn('"-multi"', SCRIPT)
@@ -151,6 +159,44 @@ class OmanSatellitePackageTests(unittest.TestCase):
             path.write_bytes(header)
             with self.assertRaises(ValueError):
                 validate_pmtiles(path)
+
+
+    def _mbtiles(self, directory, zoom):
+        path = Path(directory) / "satellite.mbtiles"
+        tile = _encode_jpeg_tile(np.full((3, 256, 256), 120, dtype=np.uint8))
+        connection = sqlite3.connect(path)
+        connection.execute(
+            "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER,"
+            " tile_row INTEGER, tile_data BLOB)")
+        connection.execute(
+            "CREATE TABLE metadata (name TEXT, value TEXT)")
+        connection.execute(
+            "INSERT INTO tiles VALUES (?, ?, ?, ?)", (zoom, 81, 55, tile))
+        connection.commit()
+        connection.close()
+        return path
+
+    def test_fill_low_zooms_synthesises_down_to_zoom_five(self):
+        # gdaladdo stops at zoom 7 for Oman; 6 and 5 are synthesised.
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._mbtiles(directory, 7)
+            self.assertEqual(fill_low_zoom_tiles(path, 5), [5, 6, 7])
+            self.assertEqual(mbtiles_zooms(path), [5, 6, 7])
+            connection = sqlite3.connect(path)
+            metadata = dict(connection.execute(
+                "SELECT name, value FROM metadata"))
+            connection.close()
+            self.assertEqual(metadata["minzoom"], "5")
+            self.assertEqual(metadata["maxzoom"], "7")
+
+    def test_fill_low_zooms_refuses_base_zoom_only_pyramid(self):
+        # A zoom-14-only MBTiles (the run #31 failure) must not be
+        # papered over by synthesis; gdaladdo has to build 13..7.
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._mbtiles(directory, 14)
+            with self.assertRaisesRegex(ValueError, "stopped at zoom 14"):
+                fill_low_zoom_tiles(path, 5)
+
 
 
 if __name__ == "__main__":
