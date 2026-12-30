@@ -679,6 +679,16 @@ class MainActivity : ComponentActivity() {
             var startupFinished = false
             var glyphsReady = false
             var ambientDone = false
+            // Local functions must be declared before use in
+            // Kotlin: finishStartup is defined first, then the
+            // gate that calls it (compile error otherwise).
+            fun finishStartup() {
+                if (startupFinished || attempt != startupAttempt) return
+                startupFinished = true
+                startupWatchdog?.let { startupHandler.removeCallbacks(it) }
+                startupWatchdogExpired = false
+                startupReady = true
+            }
             fun maybeFinishStartup() {
                 if (glyphsReady && ambientDone) finishStartup()
             }
@@ -699,13 +709,6 @@ class MainActivity : ComponentActivity() {
                     maybeFinishStartup()
                 }
             }.start()
-            fun finishStartup() {
-                if (startupFinished || attempt != startupAttempt) return
-                startupFinished = true
-                startupWatchdog?.let { startupHandler.removeCallbacks(it) }
-                startupWatchdogExpired = false
-                startupReady = true
-            }
             // A large kept-data cache can take longer than the old
             // 4 s to clear; proceeding early let the map fetch
             // stale glyphs and lose every label for the session.

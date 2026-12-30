@@ -26,6 +26,17 @@ class LabelsCloseOpenAmbientDisabled(unittest.TestCase):
         disable = MAIN.index("setMaximumAmbientCacheSize(0L")
         self.assertLess(disable, MAIN.index("else -> RoadTrackerApp"))
 
+    def test_finish_startup_defined_before_gate(self):
+        # Kotlin local functions must be declared before use:
+        # maybeFinishStartup calls finishStartup, so its
+        # definition must come first and exactly once
+        # (compile error: unresolved reference finishStartup).
+        self.assertEqual(MAIN.count("fun finishStartup()"), 1)
+        self.assertLess(
+            MAIN.index("fun finishStartup()"),
+            MAIN.index("fun maybeFinishStartup()"),
+        )
+
     def test_label_rules_renewed(self):
         self.assertIn("MAP_LABEL_RULES_VERSION = 204", MANAGER)
 
