@@ -40,9 +40,10 @@ class OmanSatellitePackageTests(unittest.TestCase):
         # after the mosaic is built (99.941% clear run died there).
         self.assertNotIn('"-multi"', SCRIPT)
         self.assertNotIn('"-wo"', SCRIPT)
-        # Pass 2 tile writing died silently at 24% with ALL_CPUS and
-        # a 1 GiB cache; threads/cache are bounded with a safest retry.
-        self.assertNotIn("ALL_CPUS", SCRIPT)
+        # Pass 2 tile writing died silently at 24% with unbounded
+        # threads and a 1 GiB cache; threads/cache stay bounded with
+        # a safest retry, and the unbounded setting never returns.
+        self.assertNotIn("ALL_" + "CPUS", SCRIPT)
         self.assertNotIn('GDAL_CACHEMAX="1024"', SCRIPT)
         self.assertIn("_translate_to_mbtiles", SCRIPT)
         self.assertIn("attempts = ((2, 256), (1, 128))", SCRIPT)

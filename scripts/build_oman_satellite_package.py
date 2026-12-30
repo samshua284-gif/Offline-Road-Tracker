@@ -458,7 +458,7 @@ def _translate_to_mbtiles(mosaic_vrt: Path, mbtiles: Path) -> None:
     """Write the tile pyramid with bounded memory, retrying safest.
 
     Pass 2 (tile writing) died at 24% with no explicit error under
-    GDAL_NUM_THREADS=ALL_CPUS and a 1 GiB GDAL cache: the signature
+    unbounded GDAL threads and a 1 GiB GDAL cache: the signature
     of the runner killing the process (OOM) rather than GDAL
     reporting a data error.  Bound threads/cache first, and if the
     process still dies, delete the partial MBTiles and retry once
