@@ -9,9 +9,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class SavedRouteReturnVoiceTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 164", GRADLE)
-        self.assertIn('versionName = "1.163.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.163.0")', MAIN)
+        self.assertIn("versionCode = 165", GRADLE)
+        self.assertIn('versionName = "1.164.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.164.0")', MAIN)
 
     def test_return_button_in_saved_route_details(self):
         dialog = MAIN.split("selectedTrip?.let")[1].split("if (showSavedTrips)")[0]
@@ -29,10 +29,10 @@ class SavedRouteReturnVoiceTest(unittest.TestCase):
         self.assertIn("onDispose { runCatching { manager.removeUpdates(listener) } }", MAIN)
 
     def test_voice_turn_offroute_arrival_and_stop(self):
-        self.assertIn('navigationVoice("بدأ الرجوع بالمسار المحفوظ مع الإرشاد الصوتي")', MAIN)
+        self.assertIn('بدأ الرجوع بالمسار «', MAIN)
         self.assertIn('"turn-$targetIndex"', MAIN)
         self.assertIn('"off-route"', MAIN)
-        self.assertIn('navigationVoice("وصلت إلى بداية المسار المحفوظ")', MAIN)
+        self.assertIn('وصلت إلى بداية المسار «', MAIN)
         self.assertIn('Text("إيقاف الرجوع"', MAIN)
         self.assertIn("onClick = { stopReturnGuidance() }", MAIN)
 

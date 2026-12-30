@@ -16,9 +16,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class RoadNameTypoTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 164", GRADLE)
-        self.assertIn('versionName = "1.163.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.163.0")', MAIN)
+        self.assertIn("versionCode = 165", GRADLE)
+        self.assertIn('versionName = "1.164.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.164.0")', MAIN)
 
     def test_cleaner_corrects_road_typo_only(self):
         self.assertEqual(
@@ -33,7 +33,7 @@ class RoadNameTypoTest(unittest.TestCase):
         self.assertIn("correctRoadNameTypo(item.optString(\"name\"))", MAIN)
         self.assertIn('rawItems.contains("طيرق")', MAIN)
         self.assertIn("persistSavedDirections(loaded)", MAIN)
-        self.assertIn("correctRoadNameTypo(goToTargetName)", MAIN)
+        self.assertIn("correctRoadNameTypo(chosenName.trim().ifBlank { goToTargetName })", MAIN)
         # Rename draft is the user's own words: not corrected.
         self.assertIn("val name = savedDirectionNameDraft.trim()", MAIN)
 

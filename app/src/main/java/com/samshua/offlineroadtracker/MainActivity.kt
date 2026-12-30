@@ -765,11 +765,11 @@ class MainActivity : ComponentActivity() {
             error.printStackTrace(java.io.PrintWriter(trace))
             runCatching {
                 reportFile.writeText(
-                    "Offline Road Tracker startup crash\\n" +
-                        "App version: ${currentAppVersionName()}\\n" +
-                        "App versionCode: ${currentAppVersionCode()}\\n" +
-                        "Android: ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\\n" +
-                        "Thread: ${thread.name}\\n\\n" + trace.toString(),
+                    "Offline Road Tracker startup crash\n" +
+                        "App version: ${currentAppVersionName()}\n" +
+                        "App versionCode: ${currentAppVersionCode()}\n" +
+                        "Android: ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\n" +
+                        "Thread: ${thread.name}\n\n" + trace.toString(),
                     Charsets.UTF_8
                 )
             }
@@ -1367,17 +1367,19 @@ private fun RoadTrackerApp(
             if (rawItems.contains("طيرق")) persistSavedDirections(loaded)
         }
     }
-    fun saveCurrentDirection() {
+    var showDirectionNameDialog by remember { mutableStateOf(false) }
+    var directionNameDraft by remember { mutableStateOf("") }
+    fun saveCurrentDirection(chosenName: String = "") {
         val target = goToTargetPoint ?: return
         val item = SavedDirection(
-            System.currentTimeMillis(), correctRoadNameTypo(goToTargetName),
+            System.currentTimeMillis(),
+            correctRoadNameTypo(chosenName.trim().ifBlank { goToTargetName }),
             target.latitude, target.longitude,
             goToRouteKind, goToDistanceMeters,
             goToTravelMode.key, goToEstimatedSeconds)
         persistSavedDirections(
             savedDirections.filterNot {
-                it.name == item.name &&
-                    kotlin.math.abs(it.latitude - item.latitude) < 0.0001 &&
+                kotlin.math.abs(it.latitude - item.latitude) < 0.0001 &&
                     kotlin.math.abs(it.longitude - item.longitude) < 0.0001 &&
                     it.travelMode == item.travelMode
             } + item)
@@ -1391,6 +1393,8 @@ private fun RoadTrackerApp(
     var showDeleteRouteDialog by remember { mutableStateOf(false) }
     var showSavedTrips by remember { mutableStateOf(false) }
     var routeNameDraft by remember { mutableStateOf("") }
+    var tripBeingRenamed by remember { mutableStateOf<TripSummary?>(null) }
+    var tripRenameDraft by remember { mutableStateOf("") }
     var recordingFollowZoomDone by remember { mutableStateOf(false) }
     var headingUpBearing by remember { mutableStateOf<Double?>(null) }
     var tripPanelExpanded by remember { mutableStateOf(true) }
@@ -2062,6 +2066,21 @@ val installed = stream.use {
             .edit().putString("items", array.toString()).commit()
         } }.start()
     }
+    // Rename one saved recorded route exactly; the new name rides
+    // the lists, details, search and the backup/Drive copy, which
+    // already carry TripSummary.name.
+    fun renameSavedTrip(trip: TripSummary, chosenName: String) {
+        val name = chosenName.trim()
+        if (name.isBlank()) return
+        val index = tripHistory.indexOf(trip)
+        if (index < 0) return
+        val renamed = trip.copy(name = name)
+        persistTripHistory(tripHistory.toMutableList().also { it[index] = renamed })
+        if (selectedTrip == trip) selectedTrip = renamed
+        if (displayedSavedTrip == trip) displayedSavedTrip = renamed
+        if (returnGuidanceTrip == trip) returnGuidanceTrip = renamed
+        locationMessage = "صار اسم المسار «" + name + "»"
+    }
     // Hilal: tapping a saved route did nothing visible because its
     // details dialog is composed before the settings dialog, so
     // settings covered it. Close settings/list first, then open.
@@ -2235,7 +2254,8 @@ val installed = stream.use {
             "الرجوع بالمسار يعمل دون إنترنت، بانتظار إشارة الموقع"
         else "الرجوع بالمسار يعمل دون إنترنت، والصوت العربي غير جاهز على الجهاز"
         locationMessage = returnStatus
-        navigationVoice("بدأ الرجوع بالمسار المحفوظ مع الإرشاد الصوتي")
+        navigationVoice("بدأ الرجوع بالمسار «" +
+            trip.name.ifBlank { "المحفوظ" } + "» مع الإرشاد الصوتي")
         currentLocationPoint?.let { returnLocationPoint = it }
     }
     fun updateReturnGuidance(point: LatLng) {
@@ -2261,9 +2281,12 @@ val installed = stream.use {
             full, returnCumulativeMeters, nearestIndex, nearestDistance)
         returnRemainingMeters = remaining.toFloat()
         if (routeDistanceMeters(point, full.last()) <= 25.0 || remaining <= 25.0) {
-            navigationVoice("وصلت إلى بداية المسار المحفوظ")
+            val arrivedName = returnGuidanceTrip?.name.orEmpty()
+            navigationVoice("وصلت إلى بداية المسار «" +
+                arrivedName.ifBlank { "المحفوظ" } + "»")
             stopReturnGuidance(speak = false)
-            locationMessage = "وصلت إلى بداية المسار المحفوظ"; return
+            locationMessage = "وصلت إلى بداية المسار «" +
+                arrivedName.ifBlank { "المحفوظ" } + "»"; return
         }
         var targetIndex = returnWaypointIndex.coerceIn(1, waypoints.lastIndex)
         while (targetIndex < waypoints.lastIndex &&
@@ -4767,6 +4790,16 @@ val installed = stream.use {
     }
 
     fun selectOfflinePlace(place: OfflinePlaceResult) {
+        if (place.nameSource == "saved-route") {
+            val trip = tripHistory.firstOrNull {
+                it.savedAt == place.sourceId && it.name == place.displayName
+            }
+            if (trip != null) {
+                offlineSearchResults = emptyList()
+                openSavedTrip(trip)
+                return
+            }
+        }
         val point = LatLng(place.latitude, place.longitude)
         mapView.getMapAsync { map ->
             map.animateCamera(org.maplibre.android.camera.CameraUpdateFactory.newLatLngZoom(point, 15.0))
@@ -4949,9 +4982,27 @@ val installed = stream.use {
             // de-duplicated by identity/position, never shown twice
             // under its real name instead of the changed one. Hidden
             // originals never appear.
-            val matches = (overrideMatches + userMatches + effectiveBuiltIn)
+            val directionMatches = savedDirections
+                .filter { nameMatches(it.name) }
+                .map { OfflinePlaceResult(it.name, it.latitude, it.longitude,
+                    "اتجاه محفوظ • " + RouteTravelMode
+                        .fromKey(it.travelMode).arabicLabel,
+                    "", it.name, "saved-direction", it.id.toString()) }
+            val routeMatches = tripHistory
+                .filter { it.name.isNotBlank() && nameMatches(it.name) &&
+                    it.routePoints.isNotEmpty() }
+                .map { trip ->
+                    val start = trip.routePoints.first()
+                    OfflinePlaceResult(trip.name, start.latitude, start.longitude,
+                        "مسار محفوظ • " + tripDistanceText(trip.distanceMeters),
+                        "", trip.name, "saved-route", trip.savedAt)
+                }
+            val matches = (routeMatches + directionMatches +
+                overrideMatches + userMatches + effectiveBuiltIn)
                 .distinctBy { place ->
                     val identity = when (place.nameSource) {
+                        "saved-route" -> "route|" + place.sourceId + "|" + place.displayName
+                        "saved-direction" -> "direction|" + place.sourceId
                         "user-override" -> "override|" + place.sourceId
                         "user" -> "user|" + place.sourceId
                         else -> nameOverrides.firstOrNull { o ->
@@ -6836,7 +6887,7 @@ val installed = stream.use {
                             if (goToTargetPoint != null) {
                                 OutlinedButton(
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = { saveCurrentDirection() }
+                                    onClick = { directionNameDraft = goToTargetName; showDirectionNameDialog = true }
                                 ) {
                                     Icon(Icons.Default.Bookmark, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
@@ -7575,6 +7626,32 @@ val installed = stream.use {
                 }
             )
         }
+        tripBeingRenamed?.let { trip ->
+            AlertDialog(
+                onDismissRequest = { tripBeingRenamed = null },
+                title = { Text("إعادة تسمية المسار") },
+                text = {
+                    OutlinedTextField(
+                        value = tripRenameDraft,
+                        onValueChange = { tripRenameDraft = it },
+                        singleLine = true,
+                        label = { Text("اسم المسار") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        renameSavedTrip(trip, tripRenameDraft)
+                        tripBeingRenamed = null
+                    }) { Text("حفظ") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { tripBeingRenamed = null }) {
+                        Text("إلغاء")
+                    }
+                }
+            )
+        }
         selectedTrip?.let { trip ->
             AlertDialog(
                 onDismissRequest = { selectedTrip = null },
@@ -7584,7 +7661,7 @@ val installed = stream.use {
                     Text(
                         String.format(
                             Locale.US,
-                            "%s\\nالمسافة: %s\\nالمدة: %02d:%02d:%02d\\nمتوسط السرعة: %.1f كم/س",
+                            "%s\nالمسافة: %s\nالمدة: %02d:%02d:%02d\nمتوسط السرعة: %.1f كم/س",
                             trip.savedAt,
                             tripDistanceText(trip.distanceMeters),
                             trip.durationSeconds / 3600,
@@ -7601,6 +7678,13 @@ val installed = stream.use {
                         }
                         Text("يرشدك صوتيًا دون إنترنت على خط المسار نفسه حتى بدايته.",
                             style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                tripBeingRenamed = trip
+                                tripRenameDraft = trip.name
+                            }) {
+                            Text("إعادة تسمية المسار", maxLines = 1)
+                        }
                     }
                 },
                 confirmButton = {
@@ -7684,6 +7768,12 @@ val installed = stream.use {
                                             item.durationSeconds % 60,
                                             item.averageSpeedKmh
                                         ))
+                                    },
+                                    trailingContent = {
+                                        TextButton(onClick = {
+                                            tripBeingRenamed = item
+                                            tripRenameDraft = item.name
+                                        }) { Text("إعادة تسمية") }
                                     }
                                 )
                             }
@@ -7867,6 +7957,35 @@ val installed = stream.use {
                     }
                 }
             }
+        }
+        if (showDirectionNameDialog) {
+            AlertDialog(
+                onDismissRequest = { showDirectionNameDialog = false },
+                title = { Text("حفظ الاتجاه") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("اكتب اسمًا لهذا الاتجاه ثم احفظه، وسيظهر في «اتجاهات محفوظة» بالإعدادات ويمكنك تغيير اسمه لاحقًا.")
+                        OutlinedTextField(
+                            value = directionNameDraft,
+                            onValueChange = { directionNameDraft = it },
+                            singleLine = true,
+                            label = { Text("اسم الاتجاه") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showDirectionNameDialog = false
+                        saveCurrentDirection(directionNameDraft)
+                    }) { Text("حفظ الاتجاه") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDirectionNameDialog = false }) {
+                        Text("إلغاء")
+                    }
+                }
+            )
         }
         savedDirectionBeingRenamed?.let { direction ->
             AlertDialog(
@@ -8333,12 +8452,18 @@ val installed = stream.use {
                                                 ))
                                             },
                                             trailingContent = {
-                                                TextButton(onClick = {
-                                                    tripPendingDelete = item
-                                                    showSettings = false
-                                                    showDeleteRouteDialog = true
-                                                }) {
-                                                    Text("حذف", color = Color(0xFFC62828))
+                                                Row {
+                                                    TextButton(onClick = {
+                                                        tripBeingRenamed = item
+                                                        tripRenameDraft = item.name
+                                                    }) { Text("إعادة تسمية") }
+                                                    TextButton(onClick = {
+                                                        tripPendingDelete = item
+                                                        showSettings = false
+                                                        showDeleteRouteDialog = true
+                                                    }) {
+                                                        Text("حذف", color = Color(0xFFC62828))
+                                                    }
                                                 }
                                             }
                                         )
@@ -8925,7 +9050,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.163.0")
+                        Text("الإصدار 1.164.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

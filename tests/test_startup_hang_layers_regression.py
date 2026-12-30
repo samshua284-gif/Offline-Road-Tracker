@@ -8,9 +8,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class StartupHangLayersRegressionTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.163.0"', GRADLE)
-        self.assertIn("versionCode = 164", GRADLE)
-        self.assertIn("الإصدار 1.163.0", MAIN)
+        self.assertIn('versionName = "1.164.0"', GRADLE)
+        self.assertIn("versionCode = 165", GRADLE)
+        self.assertIn("الإصدار 1.164.0", MAIN)
 
     def test_lightweight_shell_before_engine_init(self):
         shell = MAIN.index("جارٍ فتح آخر طبقة ومكان")

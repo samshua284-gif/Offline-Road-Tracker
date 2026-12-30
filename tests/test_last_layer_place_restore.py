@@ -45,8 +45,8 @@ class LastLayerPlaceRestoreTest(unittest.TestCase):
                      "حذف اسمي", "إخفاء الأصلي فقط"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 164", GRADLE)
-        self.assertIn('versionName = "1.163.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.163.0")', MAIN)
+        self.assertIn("versionCode = 165", GRADLE)
+        self.assertIn('versionName = "1.164.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.164.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()
