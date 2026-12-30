@@ -828,7 +828,8 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         },
-                        voiceAvailable = ttsReady
+                        voiceAvailable = ttsReady,
+                        ambientCacheClearedTick = ambientCacheClearedTick
                     )
                 }
             }
@@ -877,7 +878,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun RoadTrackerApp(
     onSpeak: (String) -> Unit,
-    voiceAvailable: Boolean
+    voiceAvailable: Boolean,
+    ambientCacheClearedTick: Int
 ) {
     val context = LocalContext.current
     var offlineDownloadWorkInfos by remember { mutableStateOf<List<WorkInfo>>(emptyList()) }

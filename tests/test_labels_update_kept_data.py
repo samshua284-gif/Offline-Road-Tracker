@@ -25,6 +25,9 @@ class LabelsUpdateKeptData(unittest.TestCase):
         self.assertIn("postDelayed({ finishStartup() }, 20000L)", MAIN)
         self.assertIn("if (startupFinished) ambientCacheClearedTick++", MAIN)
         self.assertIn("LaunchedEffect(ambientCacheClearedTick)", MAIN)
+        self.assertIn("ambientCacheClearedTick: Int", MAIN)
+        self.assertIn(
+            "ambientCacheClearedTick = ambientCacheClearedTick", MAIN)
         self.assertIn("clearAmbientCache", MAIN)
 
     def test_exact_tap_selection_preserved(self):
