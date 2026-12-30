@@ -349,6 +349,28 @@ internal fun smoothHeadingBearing(current: Double, desired: Double): Double {
     val step = (diff * 0.4).coerceIn(-30.0, 30.0)
     return (current + step + 360.0) % 360.0
 }
+// Screen Y for Hilal's blue dot during a trip. The panel height
+// differs sharply by mode (direction is far taller than recording),
+// so a fixed fraction of the screen put the dot behind the panel.
+// Measure the real panel: the dot sits a clear margin above its
+// top edge, capped at 70% of the screen when the panel is short
+// so the route behind him stays visible too.
+internal fun tripDotScreenYPx(
+    mapHeightPx: Int, panelHeightPx: Int, marginPx: Int
+): Double {
+    if (mapHeightPx <= 0) return 0.0
+    val panelTop = (mapHeightPx - panelHeightPx).toDouble()
+    val abovePanel = panelTop - marginPx
+    return minOf(mapHeightPx * 0.70, abovePanel)
+        .coerceAtLeast(mapHeightPx * 0.15)
+}
+// Camera target offset in screen pixels: positive aims ahead of
+// Hilal (dot below centre), negative aims behind him when a tall
+// direction panel leaves the visible map above screen centre.
+internal fun headingUpAheadPixels(
+    mapHeightPx: Int, panelHeightPx: Int, marginPx: Int
+): Double = tripDotScreenYPx(mapHeightPx, panelHeightPx, marginPx) -
+    mapHeightPx / 2.0
 // Camera target ahead of Hilal along the route bearing, so his
 // blue dot sits below screen centre and above the trip panel while
 // the route ahead fills the upper screen (heading-up).
@@ -1222,6 +1244,11 @@ private fun RoadTrackerApp(
     var recordingFollowZoomDone by remember { mutableStateOf(false) }
     var headingUpBearing by remember { mutableStateOf<Double?>(null) }
     var tripPanelExpanded by remember { mutableStateOf(true) }
+    // Measured height of the trip panel (expanded or collapsed),
+    // so the follow camera keeps the blue dot above its real top
+    // edge in recording, direction and return alike (Hilal video:
+    // the dot returned behind the panel in all three modes).
+    var tripPanelHeightPx by remember { mutableIntStateOf(0) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
@@ -5095,7 +5122,7 @@ val installed = stream.use {
     // the screen, the blue dot centred above the trip panel and
     // Hilal's zoom preserved. Pausing stops the follow and the
     // turning; the compass button still returns the map to north.
-    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick) {
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick, tripPanelHeightPx, tripPanelExpanded) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
         map.style?.let { style ->
@@ -5134,11 +5161,23 @@ val installed = stream.use {
             recordingFollowZoomDone = true
             maxOf(map.cameraPosition.zoom, 15.0)
         } else map.cameraPosition.zoom
-        // Dot centred above the trip panel: aim the camera ahead
-        // of Hilal along the route by 18% of the screen height.
-        val aheadMeters = map.projection
+        // Dot centred above the trip panel: aim the camera by
+        // the measured panel height, not a fixed screen fraction
+        // (the tall direction panel swallowed the dot), and scale
+        // metres-per-pixel to the final zoom, not the zoom before
+        // this animation (zooming in at trip start doubled the
+        // offset and pushed the dot behind the panel). Panning
+        // the map therefore returns the dot above the panel, not
+        // behind it, in recording, direction and return.
+        val density = context.resources.displayMetrics.density
+        val marginPx = (60f * density).toInt()
+        val aheadPixels = headingUpAheadPixels(
+            map.height, tripPanelHeightPx, marginPx
+        )
+        val metersPerPixelAtFinalZoom = map.projection
             .getMetersPerPixelAtLatitude(point.latitude) *
-            map.height * 0.18
+            kotlin.math.pow(2.0, map.cameraPosition.zoom - zoom)
+        val aheadMeters = metersPerPixelAtFinalZoom * aheadPixels
         map.animateCamera(
             org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                 org.maplibre.android.camera.CameraPosition.Builder(map.cameraPosition)
@@ -6321,7 +6360,9 @@ val installed = stream.use {
                     if (tripPanelExpanded && !showAreaSelection) {
                         var dragDistance = 0f
                         Column(
-                            Modifier.fillMaxWidth().pointerInput(Unit) {
+                            Modifier.fillMaxWidth()
+                                .onSizeChanged { tripPanelHeightPx = it.height }
+                                .pointerInput(Unit) {
                                 detectVerticalDragGestures(
                                     onVerticalDrag = { _, amount -> dragDistance += amount },
                                     onDragEnd = {
@@ -6627,7 +6668,8 @@ val installed = stream.use {
                         }
                     } else if (!showAreaSelection) {
                         FilledTonalButton(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth()
+                                .onSizeChanged { tripPanelHeightPx = it.height },
                             onClick = { tripPanelExpanded = true }
                         ) {
                             Icon(Icons.Default.KeyboardArrowUp, contentDescription = null)
@@ -8519,7 +8561,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.149.0")
+                        Text("الإصدار 1.150.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

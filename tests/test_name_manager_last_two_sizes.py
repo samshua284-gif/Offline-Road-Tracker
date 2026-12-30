@@ -63,9 +63,9 @@ class NameManagerLastTwoSizesTest(unittest.TestCase):
         self.assertIn("textHaloBlur(0.0f)", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 150", GRADLE)
-        self.assertIn('versionName = "1.149.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.149.0")', MAIN)
+        self.assertIn("versionCode = 151", GRADLE)
+        self.assertIn('versionName = "1.150.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.150.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

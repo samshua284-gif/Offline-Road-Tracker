@@ -1,4 +1,4 @@
-"""1.149.0: heading-up during a direction trip (Hilal asked
+"""1.150.0: heading-up during a direction trip (Hilal asked
 whether the map will head along the route line during the trip).
 Route ahead points up-screen from the first frame, smoothly after,
 blue dot centred above the trip panel, zoom preserved, compass
@@ -25,10 +25,10 @@ def offset(lat, lon, bearing, meters):
 
 class HeadingUpDirectionTripTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.149.0"', GRADLE)
-        self.assertIn("versionCode = 150", GRADLE)
+        self.assertIn('versionName = "1.150.0"', GRADLE)
+        self.assertIn("versionCode = 151", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.149.0", MAIN)
+        self.assertIn("الإصدار 1.150.0", MAIN)
 
     def test_camera_target_ahead_measured(self):
         # Southbound route: camera aims south of Hilal, so he sits
@@ -39,7 +39,7 @@ class HeadingUpDirectionTripTest(unittest.TestCase):
         lat, lon = offset(23.0, 57.0, 90.0, 500.0)
         self.assertGreater(lon, 57.0)
         self.assertIn("fun headingUpCameraTarget(", MAIN)
-        self.assertIn("map.height * 0.18", MAIN)
+        self.assertIn("headingUpAheadPixels(", MAIN)
         self.assertIn(".target(headingUpCameraTarget(point, bearing, aheadMeters))", MAIN)
 
     def test_first_frame_route_direction_then_smooth(self):

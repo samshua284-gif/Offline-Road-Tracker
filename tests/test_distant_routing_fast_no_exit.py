@@ -12,8 +12,8 @@ class DistantRoutingFastNoExitTest(unittest.TestCase):
     # not be drawn though a road exists, calculation took very
     # long, then the app exited by itself (memory).
     def test_version(self):
-        self.assertIn('versionName = "1.149.0"', GRADLE)
-        self.assertIn("versionCode = 150", GRADLE)
+        self.assertIn('versionName = "1.150.0"', GRADLE)
+        self.assertIn("versionCode = 151", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_hierarchical_distant_graph(self):
