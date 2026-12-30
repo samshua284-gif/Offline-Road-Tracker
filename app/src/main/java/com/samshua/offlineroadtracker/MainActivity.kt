@@ -2250,6 +2250,13 @@ val installed = stream.use {
         returnWaypoints = emptyList(); returnWaypointIndex = 0
         returnNearestIndex = 0; returnStatus = ""; returnRemainingMeters = 0f
         returnLocationPoint = null; returnTravelPoints = emptyList()
+        // Stopping return also closes the displayed saved route, so
+        // the recording-start panel returns clean. Hide/delete
+        // buttons belong only to a saved route opened from its
+        // list or details, never to the panel after return stops.
+        displayedSavedTrip = null; selectedTrip = null
+        routePoints = emptyList(); routeVisible = true
+        appPreferences.edit().putBoolean("route_visible", true).apply()
         locationMessage = "أُوقف الرجوع بالمسار"
         if (speak) navigationVoice("تم إيقاف الرجوع بالمسار")
     }
@@ -2723,8 +2730,10 @@ val installed = stream.use {
     }
 
     fun deleteDisplayedRoute() {
-        stopReturnGuidance(speak = false)
+        // Capture the route before stopping return clears the
+        // displayed saved trip from the recording panel.
         val saved = tripPendingDelete ?: displayedSavedTrip
+        stopReturnGuidance(speak = false)
         if (saved != null) {
             persistTripHistory(tripHistory.filterNot {
                 it.savedAt == saved.savedAt && it.name == saved.name
@@ -9084,7 +9093,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.165.0")
+                        Text("الإصدار 1.166.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

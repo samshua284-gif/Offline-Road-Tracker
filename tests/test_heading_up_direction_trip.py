@@ -25,10 +25,10 @@ def offset(lat, lon, bearing, meters):
 
 class HeadingUpDirectionTripTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.165.0"', GRADLE)
-        self.assertIn("versionCode = 166", GRADLE)
+        self.assertIn('versionName = "1.166.0"', GRADLE)
+        self.assertIn("versionCode = 167", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.165.0", MAIN)
+        self.assertIn("الإصدار 1.166.0", MAIN)
 
     def test_camera_target_ahead_measured(self):
         # Southbound route: camera aims south of Hilal, so he sits
