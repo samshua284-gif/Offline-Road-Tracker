@@ -25,10 +25,10 @@ def offset(lat, lon, bearing, meters):
 
 class HeadingUpDirectionTripTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.175.0"', GRADLE)
-        self.assertIn("versionCode = 176", GRADLE)
+        self.assertIn('versionName = "1.176.0"', GRADLE)
+        self.assertIn("versionCode = 177", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.175.0", MAIN)
+        self.assertIn("الإصدار 1.176.0", MAIN)
 
     def test_camera_target_ahead_measured(self):
         # Southbound route: camera aims south of Hilal, so he sits
@@ -52,7 +52,7 @@ class HeadingUpDirectionTripTest(unittest.TestCase):
         self.assertIn("goToNearestIndex, mapStyleTick", follow)
         self.assertIn(".bearing(bearing)", follow)
         self.assertIn("map.cameraPosition.zoom", follow)
-        self.assertIn("map.moveCamera(cameraUpdateFor(aheadPixels))", follow)
+        self.assertIn("map.animateCamera(cameraUpdateFor(aheadPixels), 700)", follow)
 
     def test_compass_north_and_preserved(self):
         self.assertIn("CameraPosition.Builder(map.cameraPosition).bearing(0.0).build()", MAIN)

@@ -9,9 +9,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class SavedRouteReturnVoiceTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 176", GRADLE)
-        self.assertIn('versionName = "1.175.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.175.0")', MAIN)
+        self.assertIn("versionCode = 177", GRADLE)
+        self.assertIn('versionName = "1.176.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.176.0")', MAIN)
 
     def test_return_button_in_saved_route_details(self):
         dialog = MAIN.split("selectedTrip?.let")[1].split("if (showSavedTrips)")[0]

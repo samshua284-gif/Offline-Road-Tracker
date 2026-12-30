@@ -513,6 +513,21 @@ internal fun collapsedDotAnchorYPx(
 internal fun collapsedCycleResetDue(
     dotScreenYPx: Double, mapHeightPx: Int
 ): Boolean = mapHeightPx > 0 && dotScreenYPx <= mapHeightPx * 0.42
+// Hilal's deliberate cycle with the panel OPEN: the dot starts
+// just above the panel, moves up as he walks to before the top
+// map strip (the top control row), then goes down to the same
+// place above the panel and keeps moving up to before the strip,
+// repeated to the route end. Start anchor: the same clear-margin
+// position above the reserved expanded panel as before.
+internal fun expandedDotAnchorYPx(
+    mapHeightPx: Int, panelHeightPx: Int, marginPx: Int
+): Double = tripDotScreenYPx(mapHeightPx, panelHeightPx, marginPx)
+// A cycle ends once the walking dot reaches before the top map
+// strip (16% of the height, below the top control row); the
+// camera then recentres it down above the panel again.
+internal fun expandedCycleResetDue(
+    dotScreenYPx: Double, mapHeightPx: Int
+): Boolean = mapHeightPx > 0 && dotScreenYPx <= mapHeightPx * 0.16
 // Camera target ahead of Hilal along the route bearing, so his
 // blue dot sits below screen centre and above the trip panel while
 // the route ahead fills the upper screen (heading-up).
@@ -1600,12 +1615,17 @@ private fun RoadTrackerApp(
     // hiding the panel the dot went down, above centre, down,
     // above centre repeatedly to the end of the route).
     var tripPanelExpandedHeightPx by remember { mutableIntStateOf(0) }
-    // Deliberate collapsed-panel cycle (Hilal): after hiding the
-    // panel the dot resets to the bottom, walks up above centre,
-    // resets down, and repeats to the route end. Pending is set
-    // while the panel is expanded so hiding it starts a cycle.
+    // Deliberate dot cycles (Hilal): panel hidden - the dot
+    // resets to the bottom, walks up above centre, resets down,
+    // repeats; panel open - the dot starts above the panel,
+    // walks up to before the top map strip, resets down to the
+    // same place above the panel, repeats. Toggling the panel
+    // starts the matching cycle at once.
     var collapsedCycleResetPending by remember { mutableStateOf(true) }
     var collapsedCycleLastResetAt by remember { mutableLongStateOf(0L) }
+    var dotCyclePanelExpanded by remember {
+        mutableStateOf<Boolean?>(null)
+    }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
@@ -5813,6 +5833,7 @@ val installed = stream.use {
             if (!active) {
                 headingUpBearing = null
                 collapsedCycleResetPending = true
+                dotCyclePanelExpanded = null
             }
             return@LaunchedEffect
         }
@@ -5862,67 +5883,66 @@ val installed = stream.use {
                     .bearing(bearing)
                     .build()
             )
-        if (tripPanelExpanded) {
-            // Expanded panel: the dot must never hide behind it
-            // while moving. Anchor above the reserved expanded
-            // height with a 56 dp margin and follow immediately;
-            // restarting a 700 ms animation on every location
-            // update never lets it finish, so lag slid the dot
-            // behind the panel. Smooth 700 ms only for the first
-            // frame and a large turn. Hiding the panel next
-            // starts the deliberate collapsed cycle below.
+        // Toggling the panel starts that panel state's cycle at
+        // once: open - down above the panel; hidden - down to
+        // the bottom.
+        if (dotCyclePanelExpanded != tripPanelExpanded) {
+            dotCyclePanelExpanded = tripPanelExpanded
             collapsedCycleResetPending = true
-            headingUpBearing = bearing
-            val reservedPanelHeightPx = maxOf(
-                tripPanelExpandedHeightPx, tripPanelHeightPx
-            )
-            val aheadPixels = headingUpAheadPixels(
+        }
+        // Deliberate dot cycle in both panel states (Hilal):
+        // hidden - dot at the bottom, walks up above centre,
+        // goes down again, repeated; open - dot above the
+        // panel, walks up to before the top map strip, goes
+        // down to the same place above the panel, repeated.
+        // Between resets the camera target and bearing stay
+        // fixed on the ground, so his walking carries the dot
+        // up the screen; a reset recentres it to the cycle
+        // anchor, facing the route ahead up-screen. The dot
+        // therefore never hides behind the open panel: it
+        // starts a clear 56 dp margin above it and only moves
+        // up from there until the reset.
+        val reservedPanelHeightPx = maxOf(
+            tripPanelExpandedHeightPx, tripPanelHeightPx
+        )
+        val cycleAnchorY = if (tripPanelExpanded) {
+            expandedDotAnchorYPx(
                 map.height.toInt(), reservedPanelHeightPx, marginPx
             )
-            if (firstHeadingFrame || largeTurn) {
-                map.animateCamera(cameraUpdateFor(aheadPixels), 700)
-            } else {
-                map.moveCamera(cameraUpdateFor(aheadPixels))
-            }
         } else {
-            // Hidden/collapsed panel, Hilal's deliberate cycle:
-            // the dot goes down to the bottom, moves up above
-            // centre as he walks, then goes down again and keeps
-            // moving above centre, repeated to the route end.
-            // Between resets the camera target and bearing stay
-            // fixed on the ground, so his walking carries the
-            // dot up the screen; a reset recentres it to the
-            // bottom anchor, facing the route ahead up-screen.
-            val bottomAnchorY = collapsedDotAnchorYPx(
+            collapsedDotAnchorYPx(
                 map.height.toInt(), tripPanelHeightPx, marginPx
             )
-            val dotScreenY = runCatching {
-                map.projection.toScreenLocation(point).y.toDouble()
-            }.getOrNull()
-            val now = System.currentTimeMillis()
-            val walkedAboveCentre = dotScreenY != null &&
-                collapsedCycleResetDue(dotScreenY, map.height.toInt())
-            val belowBottomAnchor = dotScreenY != null &&
-                dotScreenY > bottomAnchorY + marginPx
-            val resetDue = firstHeadingFrame || largeTurn ||
-                collapsedCycleResetPending || walkedAboveCentre ||
-                belowBottomAnchor
-            // Guard the 700 ms reset animation: an update during
-            // it still sees the dot above centre and must not
-            // restart the reset every second.
-            val resetGuarded = !firstHeadingFrame && !largeTurn &&
-                !collapsedCycleResetPending &&
-                now - collapsedCycleLastResetAt < 1500L
-            if (resetDue && !resetGuarded) {
-                collapsedCycleResetPending = false
-                collapsedCycleLastResetAt = now
-                headingUpBearing = bearing
-                val aheadPixels = bottomAnchorY - map.height / 2.0
-                map.animateCamera(cameraUpdateFor(aheadPixels), 700)
-            }
-            // Otherwise leave the camera exactly where it is:
-            // the dot walks up the screen toward above centre.
         }
+        val dotScreenY = runCatching {
+            map.projection.toScreenLocation(point).y.toDouble()
+        }.getOrNull()
+        val now = System.currentTimeMillis()
+        val walkedToCycleTop = dotScreenY != null && if (tripPanelExpanded) {
+            expandedCycleResetDue(dotScreenY, map.height.toInt())
+        } else {
+            collapsedCycleResetDue(dotScreenY, map.height.toInt())
+        }
+        val belowCycleAnchor = dotScreenY != null &&
+            dotScreenY > cycleAnchorY + marginPx
+        val resetDue = firstHeadingFrame || largeTurn ||
+            collapsedCycleResetPending || walkedToCycleTop ||
+            belowCycleAnchor
+        // Guard the 700 ms reset animation: an update during
+        // it still sees the dot at the cycle top and must not
+        // restart the reset every second.
+        val resetGuarded = !firstHeadingFrame && !largeTurn &&
+            !collapsedCycleResetPending &&
+            now - collapsedCycleLastResetAt < 1500L
+        if (resetDue && !resetGuarded) {
+            collapsedCycleResetPending = false
+            collapsedCycleLastResetAt = now
+            headingUpBearing = bearing
+            val aheadPixels = cycleAnchorY - map.height / 2.0
+            map.animateCamera(cameraUpdateFor(aheadPixels), 700)
+        }
+        // Otherwise leave the camera exactly where it is:
+        // the dot walks up the screen toward the cycle top.
     }
 
     val locationPermission = rememberLauncherForActivityResult(
@@ -9463,7 +9483,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.175.0")
+                        Text("الإصدار 1.176.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

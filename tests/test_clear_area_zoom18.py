@@ -70,9 +70,9 @@ class Zoom18Test(unittest.TestCase):
         self.assertIn("تكبير 18 في وسط المربع", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 176", GRADLE)
-        self.assertIn('versionName = "1.175.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.175.0")', MAIN)
+        self.assertIn("versionCode = 177", GRADLE)
+        self.assertIn('versionName = "1.176.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.176.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

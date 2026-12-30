@@ -1,4 +1,4 @@
-"""1.175.0 correction: Hilal wants this behaviour after hiding
+"""1.176.0 correction: Hilal wants this behaviour after hiding
 the panel - the dot goes down to the bottom, moves up above
 centre as he walks, then goes down again, continues moving
 above centre, repeated to the route end. Deliberate recentring
@@ -24,10 +24,10 @@ def reset_due(dot_y, map_h):
 
 class CollapsedPanelDotCycleTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.175.0"', GRADLE)
-        self.assertIn("versionCode = 176", GRADLE)
+        self.assertIn('versionName = "1.176.0"', GRADLE)
+        self.assertIn("versionCode = 177", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.175.0", MAIN)
+        self.assertIn("الإصدار 1.176.0", MAIN)
 
     def test_collapsed_cycle_down_up_above_centre_repeat(self):
         # 2400px screen, collapsed bar ~150px, 56dp ~= 154px.
@@ -60,9 +60,9 @@ class CollapsedPanelDotCycleTest(unittest.TestCase):
         self.assertIn("dotScreenYPx <= mapHeightPx * 0.42", MAIN)
         self.assertIn("var collapsedCycleResetPending", MAIN)
         self.assertIn("collapsedCycleResetPending = true", FOLLOW)
-        self.assertIn("walkedAboveCentre", FOLLOW)
+        self.assertIn("walkedToCycleTop", FOLLOW)
         self.assertIn("collapsedCycleResetDue(dotScreenY", FOLLOW)
-        self.assertIn("val bottomAnchorY = collapsedDotAnchorYPx(", FOLLOW)
+        self.assertIn("collapsedDotAnchorYPx(", FOLLOW)
         self.assertIn("map.height.toInt(), tripPanelHeightPx, marginPx",
                       FOLLOW)
         # Between resets the camera is left exactly where it is.
@@ -72,13 +72,11 @@ class CollapsedPanelDotCycleTest(unittest.TestCase):
                       FOLLOW)
 
     def test_expanded_dot_never_behind_panel_route_ahead(self):
-        self.assertIn("if (tripPanelExpanded) {", FOLLOW)
+        self.assertIn("val cycleAnchorY = if (tripPanelExpanded) {", FOLLOW)
         self.assertIn("val reservedPanelHeightPx = maxOf(", FOLLOW)
         self.assertIn("val marginPx = (56f * density).toInt()", FOLLOW)
-        self.assertIn("map.moveCamera(cameraUpdateFor(aheadPixels))",
-                      FOLLOW)
-        self.assertIn(
-            ".target(headingUpCameraTarget(", FOLLOW)
+        self.assertIn("expandedCycleResetDue(dotScreenY", FOLLOW)
+        self.assertIn(".target(headingUpCameraTarget(", FOLLOW)
         self.assertIn("fun returnHeadingBearing(", MAIN)
         self.assertIn("StableLocationFilter", MAIN)
         self.assertIn("fun routeProgressOnLine(", MAIN)

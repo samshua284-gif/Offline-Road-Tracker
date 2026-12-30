@@ -22,10 +22,10 @@ def dot_y(map_h, panel_h, margin):
 
 class TripDotAbovePanelTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.175.0"', GRADLE)
-        self.assertIn("versionCode = 176", GRADLE)
+        self.assertIn('versionName = "1.176.0"', GRADLE)
+        self.assertIn("versionCode = 177", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.175.0", MAIN)
+        self.assertIn("الإصدار 1.176.0", MAIN)
 
     def test_dot_above_panel_all_modes_measured(self):
         # 2400px screen, 60dp margin at density 2.75 ~= 165px.
@@ -65,7 +65,7 @@ class TripDotAbovePanelTest(unittest.TestCase):
         follow = MAIN[MAIN.index("// Heading-up follow"):
                       MAIN.index("val locationPermission")]
         self.assertIn("tripPanelExpandedHeightPx, tripPanelExpanded) {", follow)
-        self.assertIn("headingUpAheadPixels(", follow)
+        self.assertIn("expandedDotAnchorYPx(", follow)
         # MapLibreMap.height is Float; the helper takes Int pixels.
         self.assertIn("map.height.toInt(), reservedPanelHeightPx, marginPx", follow)
         # Metres-per-pixel scaled to the final zoom.
