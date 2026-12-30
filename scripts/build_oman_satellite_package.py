@@ -74,7 +74,7 @@ _TONE = np.arange(256, dtype=np.float32)
 TONE_LUT = np.clip(
     np.rint(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2)), 0, 255
 ).astype(np.uint8)
-STRIP_CACHE_VERSION = 4  # v4: SCL 7 allowed, spectral second pass
+STRIP_CACHE_VERSION = 5  # v5: stronger cloud/shadow screen, temporal-consistency second pass
 
 
 def required_clear_coverage(requested: float) -> float:
@@ -142,10 +142,36 @@ def spectral_cloud(values: np.ndarray) -> np.ndarray:
     blue = values[2].astype(np.int16)
     brightest = np.maximum(np.maximum(red, green), blue)
     darkest = np.minimum(np.minimum(red, green), blue)
+    # Thresholds aligned with the clear-area cloud scan measured on
+    # Hilal's field screenshot (cloud blue/red about 0.90 and bright;
+    # desert sand blue/red about 0.74 and darker).  The former
+    # darkest>=150 screen let cloud edges and haze through, and the
+    # old second pass then filled them back in (field screenshot
+    # 2026-12-30: white cumulus and black shadows remained despite
+    # 99.9410% reported coverage, which only counted filled pixels).
     return (
-        (darkest >= 150)
-        & ((brightest - darkest) <= 25)
-        & (blue * 100 >= red * 88)
+        (darkest >= 120)
+        & ((brightest - darkest) <= 28)
+        & (blue * 100 >= red * 84)
+    )
+
+
+def shadow_cloud(values: np.ndarray) -> np.ndarray:
+    """Dark blue-leaning cloud-shadow screen SCL class 3 misses.
+
+    Cloud shadow is lit by blue sky, so blue meets or beats red
+    while every channel stays dark; dark desert rock and wadi
+    shadow lean red instead and survive.
+    """
+    red = values[0].astype(np.int16)
+    green = values[1].astype(np.int16)
+    blue = values[2].astype(np.int16)
+    brightest = np.maximum(np.maximum(red, green), blue)
+    darkest = np.minimum(np.minimum(red, green), blue)
+    return (
+        (brightest <= 55)
+        & ((brightest - darkest) <= 20)
+        & (blue >= red)
     )
 
 
@@ -332,7 +358,7 @@ def _build_strip(task: dict) -> dict:
             with rasterio.open(temporary, "w", **profile) as dst:
                 dst.update_tags(
                     AREA_OR_POINT="Area",
-                    CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,8,9,10,11 excluded, mask dilated 2px, plus spectral cloud screen; footprint-diverse alternates per MGRS tile over two years",
+                    CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,8,9,10,11 excluded, mask dilated 5px, plus spectral cloud and shadow screens dilated 3px, temporal-consistency second pass; footprint-diverse alternates per MGRS tile over two years",
                 )
                 for row in range(0, strip_height, BLOCK_SIZE):
                     for col in range(0, width, BLOCK_SIZE):
@@ -367,16 +393,16 @@ def _build_strip(task: dict) -> dict:
                             # dilation), not the whole 2048px block.
                             rows = np.flatnonzero(remaining.any(axis=1))
                             cols = np.flatnonzero(remaining.any(axis=0))
-                            y0 = max(0, int(rows[0]) - 2)
-                            y1 = min(h, int(rows[-1]) + 3)
-                            x0 = max(0, int(cols[0]) - 2)
-                            x1 = min(w, int(cols[-1]) + 3)
+                            y0 = max(0, int(rows[0]) - 6)
+                            y1 = min(h, int(rows[-1]) + 7)
+                            x0 = max(0, int(cols[0]) - 6)
+                            x1 = min(w, int(cols[-1]) + 7)
                             sub_window = Window(
                                 col + x0, row0 + row + y0, x1 - x0, y1 - y0)
                             sub_remaining = remaining[y0:y1, x0:x1]
                             classes = scl_vrt.read(1, window=sub_window)
                             excluded = dilate_mask(
-                                CLOUD_CLASS_LUT[classes], radius=2)
+                                CLOUD_CLASS_LUT[classes], radius=5)
                             valid = ~excluded
                             valid &= sub_remaining
                             if not valid.any():
@@ -385,7 +411,8 @@ def _build_strip(task: dict) -> dict:
                                 (1, 2, 3), window=sub_window)
                             valid &= np.all(values > 0, axis=0)
                             valid &= ~dilate_mask(
-                                spectral_cloud(values), radius=1)
+                                spectral_cloud(values)
+                                | shadow_cloud(values), radius=3)
                             if not valid.any():
                                 continue
                             rgb[:, y0:y1, x0:x1][:, valid] = TONE_LUT[
@@ -408,22 +435,60 @@ def _build_strip(task: dict) -> dict:
                                     continue
                                 rows = np.flatnonzero(remaining.any(axis=1))
                                 cols = np.flatnonzero(remaining.any(axis=0))
-                                y0 = max(0, int(rows[0]) - 2)
-                                y1 = min(h, int(rows[-1]) + 3)
-                                x0 = max(0, int(cols[0]) - 2)
-                                x1 = min(w, int(cols[-1]) + 3)
+                                y0 = max(0, int(rows[0]) - 6)
+                                y1 = min(h, int(rows[-1]) + 7)
+                                x0 = max(0, int(cols[0]) - 6)
+                                x1 = min(w, int(cols[-1]) + 7)
                                 sub_window = Window(
                                     col + x0, row0 + row + y0, x1 - x0, y1 - y0)
                                 sub_remaining = remaining[y0:y1, x0:x1]
                                 classes = scl_vrt.read(1, window=sub_window)
                                 valid = ~dilate_mask(
-                                    CLOUD_CLASS_LUT[classes], radius=2)
+                                    CLOUD_CLASS_LUT[classes], radius=5)
                                 valid &= sub_remaining
                                 if not valid.any():
                                     continue
                                 values = visual_vrt.read(
                                     (1, 2, 3), window=sub_window)
                                 valid &= np.all(values > 0, axis=0)
+                                if not valid.any():
+                                    continue
+                                # Temporal consistency: a spectrally
+                                # rejected pixel is real bright ground
+                                # only if another scene, SCL-clear at
+                                # the same pixel, agrees in colour.
+                                # Clouds and their shadows move between
+                                # acquisitions, salt flats do not.  The
+                                # old pass filled these pixels from the
+                                # first SCL-clear scene, reintroducing
+                                # every cloud SCL had missed.
+                                agree = np.zeros(valid.shape, dtype=bool)
+                                for other, _ov, _os, other_visual, other_scl in opened:
+                                    if other is scene:
+                                        continue
+                                    ob = other["bounds"]
+                                    if (ob[2] < block_bounds[0]
+                                            or ob[0] > block_bounds[2]
+                                            or ob[3] < block_bounds[1]
+                                            or ob[1] > block_bounds[3]):
+                                        continue
+                                    other_classes = other_scl.read(
+                                        1, window=sub_window)
+                                    other_clear = ~dilate_mask(
+                                        CLOUD_CLASS_LUT[other_classes],
+                                        radius=5)
+                                    if not (other_clear & valid).any():
+                                        continue
+                                    other_values = other_visual.read(
+                                        (1, 2, 3), window=sub_window)
+                                    diff = np.max(np.abs(
+                                        values.astype(np.int16)
+                                        - other_values.astype(np.int16)),
+                                        axis=0)
+                                    agree |= other_clear & (diff <= 30)
+                                    if (agree & valid).sum() == valid.sum():
+                                        break
+                                valid &= agree
                                 if not valid.any():
                                     continue
                                 rgb[:, y0:y1, x0:x1][:, valid] = TONE_LUT[
@@ -829,7 +894,7 @@ def build(args: argparse.Namespace) -> dict:
     manifest = {
         "packageSchemaVersion": 1,
         "packageId": "oman-satellite-sentinel2",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".5",
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".6",
         "dataUpdatedAt": latest or dt.datetime.now(dt.timezone.utc).isoformat(),
         "region": "OM", "layerType": "satellite",
         "sources": [{
@@ -855,7 +920,7 @@ def build(args: argparse.Namespace) -> dict:
             "nativeResolutionMetres": 10,
             "processingResolutionMetres": RESOLUTION_METRES,
             "crs": "EPSG:3857",
-            "cloudMask": "Sentinel-2 SCL dilated 2px plus spectral cloud screen, clearest-scene compositing",
+            "cloudMask": "Sentinel-2 SCL dilated 5px plus spectral cloud/shadow screens dilated 3px, temporal-consistency second pass, clearest-scene compositing",
             "maskedSclClasses": sorted(CLOUD_CLASSES),
             "selectedSceneCount": len(scenes),
             "clearPixelCoveragePercent": round(coverage, 4),
@@ -864,7 +929,7 @@ def build(args: argparse.Namespace) -> dict:
             "tileCount": tile_info["tileCount"],
             "minZoom": tile_info["minZoom"],
             "maxZoom": tile_info["maxZoom"],
-            "coverageMethod": "Valid non-cloud SCL pixels inside geoBoundaries Oman ADM0; not scene footprint union.",
+            "coverageMethod": "Verified clear pixels (SCL-clear and spectral/shadow-clean, or temporal-consistency verified) inside geoBoundaries Oman ADM0; filled-but-unverified pixels do not count.",
         },
     }
     temporary = output.with_suffix(output.suffix + ".tmp")

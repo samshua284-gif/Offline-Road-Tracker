@@ -11,7 +11,8 @@ import numpy as np
 from scripts.build_oman_satellite_package import (
     CLOUD_CLASSES, DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, TONE_LUT,
     _encode_jpeg_tile, fill_low_zoom_tiles, mbtiles_zooms,
-    prepare_scenes, required_clear_coverage, validate_asset_url,
+    prepare_scenes, required_clear_coverage, shadow_cloud, spectral_cloud,
+    validate_asset_url,
     validate_pmtiles, window_transform, write_rgba_block,
 )
 
@@ -56,6 +57,30 @@ class OmanSatellitePackageTests(unittest.TestCase):
         self.assertIn("_translate_to_mbtiles", SCRIPT)
         self.assertIn("attempts = ((2, 256), (1, 128))", SCRIPT)
         self.assertIn("killed by signal", SCRIPT)
+
+    def test_cloud_and_shadow_screens_catch_field_screenshot_pixels(self):
+        # Hilal 2026-12-30: white cumulus + black shadows remained in
+        # the .5 pack despite 99.9410% reported coverage.
+        cloud_edge = np.array([[[130]], [[138]], [[142]]], dtype=np.uint8)
+        sand = np.array([[[170]], [[140]], [[105]]], dtype=np.uint8)
+        self.assertTrue(bool(spectral_cloud(cloud_edge)[0, 0]))
+        self.assertFalse(bool(spectral_cloud(sand)[0, 0]))
+        cloud_shadow = np.array([[[30]], [[38]], [[48]]], dtype=np.uint8)
+        dark_rock = np.array([[[52]], [[40]], [[30]]], dtype=np.uint8)
+        self.assertTrue(bool(shadow_cloud(cloud_shadow)[0, 0]))
+        self.assertFalse(bool(shadow_cloud(dark_rock)[0, 0]))
+
+    def test_second_pass_requires_temporal_consistency(self):
+        # The old second pass filled spectrally rejected pixels from
+        # the first SCL-clear scene, reintroducing missed clouds, and
+        # coverage counted filled pixels as clear.
+        self.assertIn("Temporal consistency", SCRIPT)
+        self.assertIn("valid &= agree", SCRIPT)
+        self.assertIn("diff <= 30", SCRIPT)
+        self.assertIn("STRIP_CACHE_VERSION = 5", SCRIPT)
+        self.assertIn('".6"', SCRIPT)
+        self.assertIn("radius=5", SCRIPT)
+        self.assertIn("shadow_cloud(values)", SCRIPT)
 
     def test_tone_lut_matches_highlight_rolloff_curve(self):
         self.assertEqual(int(TONE_LUT[255]), 191)
