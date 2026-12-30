@@ -8197,7 +8197,7 @@ val installed = stream.use {
                                     if (area.complete)
                                         "مكتملة دون إنترنت • ${area.tileCount} بلاطة • " +
                                             "${area.bytes / (1024 * 1024)} MB • حتى تكبير ${area.maxZoom}"
-                                    else "غير مكتملة • ${area.tileCount} بلاطة مخططة",
+                                    else "غير مكتملة • ${area.tileCount} من ${area.plannedTiles} بلاطة موجودة فعليًا",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Row(
@@ -8290,6 +8290,21 @@ val installed = stream.use {
                                         )
                                         showSettings = false
                                     }) { Text("عرض المنطقة") }
+                                }
+                                if (!area.complete && !clearAreaRunning &&
+                                    area.east > area.west && area.north > area.south
+                                ) {
+                                    TextButton(onClick = {
+                                        clearAreaRunning = true
+                                        clearAreaProgress = 0f
+                                        clearAreaStatus =
+                                            "جارٍ استئناف المنطقة؛ يُنزَّل الناقص فقط..."
+                                        ClearAreaDownloadService.start(
+                                            context,
+                                            west = area.west, south = area.south,
+                                            east = area.east, north = area.north
+                                        )
+                                    }) { Text("استئناف تنزيل الناقص") }
                                 }
                                 TextButton(onClick = {
                                     clearAreaRenameDraft = area.displayName
@@ -8621,7 +8636,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.153.0")
+                        Text("الإصدار 1.154.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -56,7 +56,9 @@ internal data class ClearAreaInfo(
     val missingTiles: Long = 0,
     val planVersion: Int = 0,
     val placeName: String = "",
-    val customName: String = ""
+    val customName: String = "",
+    val plannedTiles: Long = 0,
+    val storagePath: String = ""
 ) {
     /** User name first, then nearest named place, then generic. */
     val displayName: String
@@ -67,7 +69,20 @@ internal class ClearAreaImageryManager(context: Context) {
     private val appContext = context.applicationContext
     private val cancelled: Boolean get() = downloadCancelled
     fun cancelDownload() { downloadCancelled = true }
-    private val root = File(context.applicationContext.filesDir, "clear-areas")
+    // New downloads live in app-specific external storage and the
+    // manifest asks Android to keep app data on uninstall
+    // (hasFragileUserData), so downloaded tiles survive a
+    // delete/reinstall when the user chooses to keep the data.
+    // The legacy internal folder is still discovered and resumed.
+    private val legacyRoot =
+        File(context.applicationContext.filesDir, "clear-areas")
+    private val root = context.applicationContext
+        .getExternalFilesDir(null)?.let { File(it, "clear-areas") }
+        ?: legacyRoot
+    private val roots = listOf(root, legacyRoot)
+        .distinctBy { it.absolutePath }
+
+    fun storageRoot(): File = root
 
     companion object {
         const val MIN_ZOOM = 10
@@ -285,35 +300,82 @@ internal class ClearAreaImageryManager(context: Context) {
         return tileCount * lowPerTile..tileCount * highPerTile
     }
 
+    /** Real tiles on disk: numeric zoom/x/y.jpg, never feathered copies. */
+    private fun actualTiles(dir: File): Pair<Long, Long> {
+        var count = 0L
+        var bytes = 0L
+        dir.listFiles().orEmpty()
+            .filter { it.isDirectory && it.name.toIntOrNull()?.let { z -> z in MIN_ZOOM..MAX_ZOOM } == true }
+            .forEach { zoomDir ->
+                zoomDir.listFiles().orEmpty().filter { it.isDirectory }
+                    .forEach { xDir ->
+                        xDir.listFiles().orEmpty()
+                            .filter { it.isFile && it.name.endsWith(".jpg") && it.length() >= 100 }
+                            .forEach { count++; bytes += it.length() }
+                    }
+            }
+        return count to bytes
+    }
+
     fun list(): List<ClearAreaInfo> {
-        if (!root.isDirectory) return emptyList()
-        return root.listFiles().orEmpty()
-            .filter { it.isDirectory }
-            .mapNotNull { dir ->
+        val found = mutableListOf<ClearAreaInfo>()
+        for (base in roots) {
+            if (!base.isDirectory) continue
+            base.listFiles().orEmpty().filter { it.isDirectory }.forEach { dir ->
                 runCatching {
                     val meta = JSONObject(File(dir, "meta.json").readText(Charsets.UTF_8))
-                    ClearAreaInfo(
-                        id = dir.name,
-                        name = meta.optString("name"),
-                        centerLat = meta.getDouble("centerLat"),
-                        centerLon = meta.getDouble("centerLon"),
-                        radiusKm = meta.getDouble("radiusKm"),
-                        minZoom = meta.optInt("minZoom", MIN_ZOOM),
-                        maxZoom = meta.optInt("maxZoom", MAX_ZOOM),
-                        tileCount = meta.optLong("tileCount"),
-                        bytes = meta.optLong("bytes"),
-                        createdAt = meta.optLong("createdAt"),
-                        complete = meta.optBoolean("complete"),
-                        west = meta.optDouble("west"), south = meta.optDouble("south"),
-                        east = meta.optDouble("east"), north = meta.optDouble("north"),
-                        widthKm = meta.optDouble("widthKm"),
-                        missingTiles = meta.optLong("missingTiles"),
-                        planVersion = meta.optInt("planVersion", 0),
-                        placeName = meta.optString("placeName"),
-                        customName = meta.optString("customName")
+                    val west = meta.optDouble("west"); val south = meta.optDouble("south")
+                    val east = meta.optDouble("east"); val north = meta.optDouble("north")
+                    val planned = runCatching {
+                        if (east > west && north > south) {
+                            plannedTileCountBounds(west, south, east, north).toLong()
+                        } else {
+                            plannedTileCount(
+                                meta.getDouble("centerLat"), meta.getDouble("centerLon"),
+                                meta.getDouble("radiusKm")
+                            ).toLong()
+                        }
+                    }.getOrDefault(0L)
+                    // Truth from disk, not metadata: a restored area
+                    // whose tiles were deleted lists its real count
+                    // (0) and is never shown complete.
+                    val (actualCount, actualBytes) = actualTiles(dir)
+                    val metaTiles = meta.optLong("tileCount")
+                    val verifiedComplete = meta.optBoolean("complete") &&
+                        actualCount > 0 && metaTiles > 0 && actualCount >= metaTiles
+                    found.add(
+                        ClearAreaInfo(
+                            id = dir.name,
+                            name = meta.optString("name"),
+                            centerLat = meta.getDouble("centerLat"),
+                            centerLon = meta.getDouble("centerLon"),
+                            radiusKm = meta.getDouble("radiusKm"),
+                            minZoom = meta.optInt("minZoom", MIN_ZOOM),
+                            maxZoom = meta.optInt("maxZoom", MAX_ZOOM),
+                            tileCount = actualCount,
+                            bytes = actualBytes,
+                            createdAt = meta.optLong("createdAt"),
+                            complete = verifiedComplete,
+                            west = west, south = south, east = east, north = north,
+                            widthKm = meta.optDouble("widthKm"),
+                            missingTiles = if (verifiedComplete) {
+                                meta.optLong("missingTiles")
+                            } else {
+                                (planned - actualCount).coerceAtLeast(0L)
+                            },
+                            planVersion = meta.optInt("planVersion", 0),
+                            placeName = meta.optString("placeName"),
+                            customName = meta.optString("customName"),
+                            plannedTiles = planned,
+                            storagePath = dir.absolutePath
+                        )
                     )
-                }.getOrNull()
+                }
             }
+        }
+        // Same id in both roots: keep the copy with more real tiles.
+        return found.groupBy { it.id }.values
+            .map { copies -> copies.maxByOrNull { it.tileCount }!! }
             .sortedByDescending { it.createdAt }
     }
 
@@ -323,18 +385,29 @@ internal class ClearAreaImageryManager(context: Context) {
     /** Every downloaded complete area: always drawn, never toggled. */
     fun completeAreas(): List<ClearAreaInfo> = list().filter { it.complete }
 
+    private fun areaDirs(id: String): List<File> {
+        if (!id.matches(Regex("[A-Za-z0-9._-]{1,80}"))) return emptyList()
+        return roots.mapNotNull { base ->
+            val dir = File(base, id).canonicalFile
+            if (dir.path.startsWith(base.canonicalPath + File.separator) &&
+                dir.isDirectory
+            ) dir else null
+        }
+    }
+
     private fun updateMetaName(id: String, key: String, value: String): Boolean {
-        if (!id.matches(Regex("[A-Za-z0-9._-]{1,80}"))) return false
-        val dir = File(root, id).canonicalFile
-        if (!dir.path.startsWith(root.canonicalPath + File.separator)) return false
-        val metaFile = File(dir, "meta.json")
-        if (!metaFile.isFile) return false
-        return runCatching {
-            val meta = JSONObject(metaFile.readText(Charsets.UTF_8))
-            meta.put(key, value.trim().take(80))
-            metaFile.writeText(meta.toString(), Charsets.UTF_8)
-            true
-        }.getOrDefault(false)
+        var updated = false
+        for (dir in areaDirs(id)) {
+            val metaFile = File(dir, "meta.json")
+            if (!metaFile.isFile) continue
+            runCatching {
+                val meta = JSONObject(metaFile.readText(Charsets.UTF_8))
+                meta.put(key, value.trim().take(80))
+                metaFile.writeText(meta.toString(), Charsets.UTF_8)
+                updated = true
+            }
+        }
+        return updated
     }
 
     /** Persist the user's own name for a downloaded area. */
@@ -349,10 +422,9 @@ internal class ClearAreaImageryManager(context: Context) {
         // Never delete the area currently downloading: its folder is
         // being written by the tile threads right now.
         if (downloadRunning && id == downloadAreaId) return false
-        if (!id.matches(Regex("[A-Za-z0-9._-]{1,80}"))) return false
-        val dir = File(root, id).canonicalFile
-        if (!dir.path.startsWith(root.canonicalPath + File.separator)) return false
-        return dir.deleteRecursively()
+        val dirs = areaDirs(id)
+        if (dirs.isEmpty()) return false
+        return dirs.all { it.deleteRecursively() }
     }
 
     /**
@@ -393,7 +465,8 @@ internal class ClearAreaImageryManager(context: Context) {
      * yet draws its originals until the background build lands.
      */
     private fun featherDir(area: ClearAreaInfo, bandZoom: Int): File {
-        val areaDir = File(root, area.id)
+        val areaDir = area.storagePath.takeIf { it.isNotBlank() }
+            ?.let { File(it) } ?: File(root, area.id)
         val current = File(areaDir, "feathered-v$FEATHER_VERSION")
         if (File(current, ".ready-$FEATHER_VERSION").isFile) {
             return File(current, "band$bandZoom")
@@ -619,7 +692,8 @@ internal class ClearAreaImageryManager(context: Context) {
     }
 
     private fun buildFeathered(area: ClearAreaInfo) {
-        val areaDir = File(root, area.id)
+        val areaDir = area.storagePath.takeIf { it.isNotBlank() }
+            ?.let { File(it) } ?: File(root, area.id)
         val outRoot = File(areaDir, "feathered-v$FEATHER_VERSION")
         val sideKm = if (area.widthKm > 0) area.widthKm else area.radiusKm * 2
         val kmPerLon = 111.32 * cos(Math.toRadians(area.centerLat)).coerceAtLeast(0.2)
@@ -882,7 +956,8 @@ internal class ClearAreaImageryManager(context: Context) {
                     ?: downloadId.removePrefix("area-").toLongOrNull()
                     ?: System.currentTimeMillis()
                 val id = downloadId
-                val dir = File(root, id)
+                val dir = resumableArea?.storagePath?.takeIf { it.isNotBlank() }
+                    ?.let { File(it) } ?: File(root, id)
                 dir.mkdirs()
                 // Default area name is the nearest named place from
                 // the offline index; a user rename or an earlier

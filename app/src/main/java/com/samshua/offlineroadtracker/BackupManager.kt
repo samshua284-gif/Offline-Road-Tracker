@@ -730,7 +730,7 @@ internal class BackupManager(context: Context) {
     private fun prepareClearAreas(imported: JSONArray): List<ClearAreaWrite> {
         val manager = ClearAreaImageryManager(appContext)
         val existing = manager.list()
-        val root = File(appContext.filesDir, "clear-areas")
+        val root = manager.storageRoot()
         val writes = mutableListOf<ClearAreaWrite>()
         val usedIds = existing.map { it.id }.toMutableSet()
 
@@ -762,7 +762,8 @@ internal class BackupManager(context: Context) {
             if (match != null) {
                 // Tiles already on this phone stay exactly as they are;
                 // only the restored name and metadata are merged in.
-                val directory = File(root, match.id)
+                val directory = match.storagePath.takeIf { it.isNotBlank() }
+                    ?.let { File(it) } ?: File(root, match.id)
                 val metaFile = File(directory, "meta.json")
                 val meta = if (metaFile.isFile) {
                     JSONObject(metaFile.readText(Charsets.UTF_8))
