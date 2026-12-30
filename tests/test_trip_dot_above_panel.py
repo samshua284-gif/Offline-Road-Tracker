@@ -64,7 +64,8 @@ class TripDotAbovePanelTest(unittest.TestCase):
                       MAIN.index("val locationPermission")]
         self.assertIn("tripPanelHeightPx, tripPanelExpanded", follow)
         self.assertIn("headingUpAheadPixels(", follow)
-        self.assertIn("map.height, tripPanelHeightPx, marginPx", follow)
+        # MapLibreMap.height is Float; the helper takes Int pixels.
+        self.assertIn("map.height.toInt(), tripPanelHeightPx, marginPx", follow)
         # Metres-per-pixel scaled to the final zoom.
         self.assertIn("Math.pow(2.0, map.cameraPosition.zoom - zoom)",
                       follow)

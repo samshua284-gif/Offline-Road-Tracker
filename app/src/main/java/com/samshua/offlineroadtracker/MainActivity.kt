@@ -5175,7 +5175,7 @@ val installed = stream.use {
         val density = context.resources.displayMetrics.density
         val marginPx = (36f * density).toInt()
         val aheadPixels = headingUpAheadPixels(
-            map.height, tripPanelHeightPx, marginPx
+            map.height.toInt(), tripPanelHeightPx, marginPx
         )
         val metersPerPixelAtFinalZoom = map.projection
             .getMetersPerPixelAtLatitude(point.latitude) *
