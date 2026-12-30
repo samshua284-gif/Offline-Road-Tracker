@@ -668,16 +668,14 @@ class MainActivity : ComponentActivity() {
             // mbgl-offline.db in filesDir; its ambient cache can
             // hold stale glyph/label resources keyed by URL.
             // Keeping data across uninstall/reinstall also keeps
-            // the migration marker, so gating this clear on an
-            // upgrade never purged those entries (field report:
+            // the migration marker, so gating any purge on an
+            // upgrade never removed those entries (field report:
             // no labels even after deleting the version and
-            // keeping data). Clear on EVERY launch and finish
-            // startup only after the clear completes, so the map
-            // can never fetch glyphs from the stale cache first
-            // and lose every label for the session. Saved
-            // offline regions, packs, names and routes are
-            // untouched. A timeout proceeds anyway: a slow clear
-            // must not hang startup.
+            // keeping data). Finish startup only after the
+            // ambient cache is disabled below, so the map can
+            // never fetch glyphs from it first and lose every
+            // label for the session. A timeout proceeds anyway:
+            // a slow disable must not hang startup.
             var startupFinished = false
             fun finishStartup() {
                 if (startupFinished || attempt != startupAttempt) return
@@ -692,20 +690,34 @@ class MainActivity : ComponentActivity() {
             // Wait up to 20 s, and if the clear still lands late,
             // tick the composition to rebuild the style fresh.
             startupHandler.postDelayed({ finishStartup() }, 20000L)
+            // Radical root-cause fix (field report: labels gone
+            // after simply closing and reopening, worse since the
+            // every-launch clear): the ambient resource cache is
+            // the one store that can serve stale/empty glyph and
+            // label resources keyed by URL across sessions, and
+            // clearing it raced the map's own glyph fetch. This
+            // app needs no ambient cache at all: every resource
+            // is a local file or pack tile. Disable it (size 0
+            // also erases what it already holds) before the map
+            // loads, so glyphs and labels are fetched fresh from
+            // disk on every launch, update, kept-data reinstall
+            // and backup restore alike. Saved offline regions,
+            // packs, names and routes are untouched.
+            val callback = object :
+                org.maplibre.android.offline.OfflineManager
+                    .FileSourceCallback {
+                override fun onSuccess() {
+                    if (startupFinished) ambientCacheClearedTick++
+                    finishStartup()
+                }
+                override fun onError(message: String) {
+                    finishStartup()
+                }
+            }
             val clearStarted = runCatching {
                 org.maplibre.android.offline.OfflineManager
                     .getInstance(this)
-                    .clearAmbientCache(object :
-                        org.maplibre.android.offline.OfflineManager
-                            .FileSourceCallback {
-                        override fun onSuccess() {
-                            if (startupFinished) ambientCacheClearedTick++
-                            finishStartup()
-                        }
-                        override fun onError(message: String) {
-                            finishStartup()
-                        }
-                    })
+                    .setMaximumAmbientCacheSize(0L, callback)
             }.isSuccess
             if (!clearStarted) finishStartup()
         }
@@ -8803,7 +8815,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.159.0")
+                        Text("الإصدار 1.160.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

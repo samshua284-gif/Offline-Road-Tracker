@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <include domain="sharedpref" path="." />
+    <!-- app_settings holds derived-cache markers and absolute
+         paths to rebuildable label/style files. Restoring them
+         onto a fresh install points the map at files that do
+         not exist there; the in-app backup already carries the
+         real user settings. -->
+    <exclude domain="sharedpref" path="app_settings.xml" />
 </full-backup-content>
