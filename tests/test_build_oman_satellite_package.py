@@ -36,7 +36,11 @@ class OmanSatellitePackageTests(unittest.TestCase):
         self.assertIn('"compress": "ZSTD"', SCRIPT)
         # The MBTILES pass builds the pyramid; no second gdaladdo pass.
         self.assertNotIn('"gdaladdo"', SCRIPT)
-        self.assertIn("NUM_THREADS=ALL_CPUS", SCRIPT)
+        # -multi/-wo are gdalwarp-only; gdal_translate rejects them
+        # after the mosaic is built (99.941% clear run died there).
+        self.assertNotIn('"-multi"', SCRIPT)
+        self.assertNotIn('"-wo"', SCRIPT)
+        self.assertIn('GDAL_NUM_THREADS="ALL_CPUS"', SCRIPT)
 
     def test_tone_lut_matches_highlight_rolloff_curve(self):
         self.assertEqual(int(TONE_LUT[255]), 191)

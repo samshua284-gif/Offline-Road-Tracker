@@ -531,10 +531,13 @@ def build(args: argparse.Namespace) -> dict:
         + [r["path"] for r in results],
         check=True,
     )
-    env = dict(os.environ, GDAL_CACHEMAX="1024")
+    # -multi/-wo are gdalwarp-only flags; gdal_translate rejects them
+    # ("unknown option") after the whole mosaic has been built. Thread
+    # hints for translate go through the GDAL_NUM_THREADS config option.
+    env = dict(os.environ, GDAL_CACHEMAX="1024",
+               GDAL_NUM_THREADS="ALL_CPUS")
     subprocess.run([
         "gdal_translate", "-of", "MBTILES",
-        "-multi", "-wo", "NUM_THREADS=ALL_CPUS",
         "-co", "TILE_FORMAT=JPEG", "-co", "QUALITY=85",
         "-co", f"MINZOOM={MIN_TILE_ZOOM}",
         "-co", f"MAXZOOM={MAX_TILE_ZOOM}",
