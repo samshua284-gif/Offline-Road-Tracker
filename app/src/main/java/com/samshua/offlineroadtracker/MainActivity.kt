@@ -50,8 +50,6 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -1181,6 +1179,14 @@ private fun RoadTrackerApp(
     var selectionInitialFitDone by remember { mutableStateOf(false) }
     var cameraTick by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
+    // Settings is an in-activity overlay, never a separate Dialog
+    // window: after locking the phone during a download the Dialog
+    // window came back with stale bounds as a clipped sheet floating
+    // over the map (Hilal screenshot). The resume tick remounts the
+    // overlay on unlock so it relayouts full-screen; the hoisted
+    // scroll state and the download itself survive the remount.
+    var settingsResumeTick by remember { mutableIntStateOf(0) }
+    val settingsScrollState = rememberScrollState()
     var showSearch by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
@@ -5420,7 +5426,7 @@ val installed = stream.use {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> { appResumed = true; mapView.onResume() }
+                Lifecycle.Event.ON_RESUME -> { appResumed = true; settingsResumeTick++; mapView.onResume() }
                 Lifecycle.Event.ON_PAUSE -> {
                     appResumed = false
                     mapInstance?.let { persistLastMapView(it, commitNow = true) }
@@ -7603,8 +7609,16 @@ val installed = stream.use {
                 }
                 onDispose { runCatching { manager.removeUpdates(listener) } }
             }
-            Dialog(onDismissRequest = { showAccuracySettings = false }) {
-                Surface(shape = RoundedCornerShape(24.dp), color = Color.White) {
+            Box(
+                Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable { showAccuracySettings = false },
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(24.dp).clickable { },
+                    shape = RoundedCornerShape(24.dp), color = Color.White
+                ) {
                     Column(
                         Modifier.fillMaxWidth().padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -7868,10 +7882,7 @@ val installed = stream.use {
             }
         }
         if (showSettings) {
-            Dialog(
-                onDismissRequest = { showSettings = false },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
-            ) {
+            key(settingsResumeTick) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -7879,7 +7890,7 @@ val installed = stream.use {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(settingsScrollState)
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
@@ -8792,14 +8803,24 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.158.0")
+                        Text("الإصدار 1.159.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
             }
         }
         if (showLayers) {
-            ModalBottomSheet(onDismissRequest = { showLayers = false }) {
+            Box(
+                Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable { showLayers = false }
+            ) {
+              Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .clickable { },
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = MaterialTheme.colorScheme.background
+              ) {
                 LaunchedEffect(showLayers) {
                     if (showLayers) {
                         refreshOfflineRegions()
@@ -8897,6 +8918,7 @@ val installed = stream.use {
                     }) { Text("العودة إلى خريطة الإنترنت") }
                     Spacer(Modifier.height(16.dp))
                 }
+              }
             }
         }
     }
