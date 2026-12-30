@@ -1,10 +1,14 @@
 import json
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import numpy as np
 
-from scripts.build_oman_satellite_package import dilate_mask, spectral_cloud
+from scripts.build_oman_satellite_package import (
+    _translate_to_mbtiles, dilate_mask, spectral_cloud,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 MGR = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryManager.kt").read_text()
@@ -72,6 +76,42 @@ class CloudFreeOmanTests(unittest.TestCase):
         self.assertIn("z.write(path,name)", COUNTRY)
         self.assertIn("path.unlink(missing_ok=True)", COUNTRY)
         self.assertNotIn("data=path.read_bytes()", COUNTRY)
+
+    def test_tile_writing_retries_safest_after_silent_kill(self):
+        # Pass 2 died at 24% with no explicit error: a killed process
+        # must retry single-threaded, deleting only the partial
+        # MBTiles, and a second kill must name the signal explicitly.
+        class FakeProcess:
+            def __init__(self, return_code, mbtiles):
+                self.stdout = iter(["Pass 2: 24%\n"])
+                self._rc = return_code
+                Path(mbtiles).write_bytes(b"partial")
+            def wait(self):
+                return self._rc
+        with tempfile.TemporaryDirectory() as directory:
+            mosaic = Path(directory) / "mosaic.vrt"
+            mosaic.write_text("vrt")
+            mbtiles = Path(directory) / "oman-satellite.mbtiles"
+            calls = []
+            def fake_popen(command, env, **kwargs):
+                calls.append(env)
+                return FakeProcess(-9 if len(calls) == 1 else 0, mbtiles)
+            with mock.patch(
+                    "scripts.build_oman_satellite_package.subprocess.Popen",
+                    side_effect=fake_popen):
+                _translate_to_mbtiles(mosaic, mbtiles)
+            self.assertEqual([c["GDAL_NUM_THREADS"] for c in calls], ["2", "1"])
+            self.assertEqual([c["GDAL_CACHEMAX"] for c in calls], ["256", "128"])
+            calls.clear()
+            def always_killed(command, env, **kwargs):
+                calls.append(env)
+                return FakeProcess(-9, mbtiles)
+            with mock.patch(
+                    "scripts.build_oman_satellite_package.subprocess.Popen",
+                    side_effect=always_killed):
+                with self.assertRaisesRegex(RuntimeError, "SIGKILL"):
+                    _translate_to_mbtiles(mosaic, mbtiles)
+            self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":

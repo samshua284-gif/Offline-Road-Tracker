@@ -18,6 +18,7 @@ import json
 import math
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import traceback
@@ -453,6 +454,78 @@ def _build_strip(task: dict) -> dict:
     }
 
 
+def _translate_to_mbtiles(mosaic_vrt: Path, mbtiles: Path) -> None:
+    """Write the tile pyramid with bounded memory, retrying safest.
+
+    Pass 2 (tile writing) died at 24% with no explicit error under
+    GDAL_NUM_THREADS=ALL_CPUS and a 1 GiB GDAL cache: the signature
+    of the runner killing the process (OOM) rather than GDAL
+    reporting a data error.  Bound threads/cache first, and if the
+    process still dies, delete the partial MBTiles and retry once
+    single-threaded with a small cache.  The strips stay untouched,
+    so the retry never rebuilds the cloud-free mosaic and coverage
+    is unchanged.  A final failure names the exit signal, the last
+    progress line, free disk and the partial file size instead of
+    surfacing as a bare non-zero exit.
+    """
+    attempts = ((2, 256), (1, 128))
+    last_error = None
+    for attempt, (threads, cache_mb) in enumerate(attempts, start=1):
+        _free_intermediates(mbtiles)
+        for sidecar in mbtiles.parent.glob(mbtiles.name + "-*"):
+            _remove_path(sidecar)
+        env = dict(
+            os.environ,
+            GDAL_CACHEMAX=str(cache_mb),
+            GDAL_NUM_THREADS=str(threads),
+            GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+            VSI_CACHE="FALSE",
+        )
+        free = shutil.disk_usage(mbtiles.parent).free
+        print(
+            f"Tile writing attempt {attempt}: threads={threads} "
+            f"cache={cache_mb}MiB freeDisk={free} bytes",
+            flush=True,
+        )
+        process = subprocess.Popen(
+            [
+                "gdal_translate", "-of", "MBTILES",
+                "-co", "TILE_FORMAT=JPEG", "-co", "QUALITY=85",
+                "-co", f"MINZOOM={MIN_TILE_ZOOM}",
+                "-co", f"MAXZOOM={MAX_TILE_ZOOM}",
+                "-co", "RESAMPLING=AVERAGE",
+                str(mosaic_vrt), str(mbtiles),
+            ],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace",
+        )
+        tail = []
+        assert process.stdout is not None
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            tail.append(line.rstrip())
+            del tail[:-5]
+        return_code = process.wait()
+        if return_code == 0 and mbtiles.is_file() and mbtiles.stat().st_size > 0:
+            return
+        if return_code < 0:
+            try:
+                reason = f"killed by signal {signal.Signals(-return_code).name}"
+            except ValueError:
+                reason = f"killed by signal {-return_code}"
+        else:
+            reason = f"exit code {return_code}"
+        partial = mbtiles.stat().st_size if mbtiles.exists() else 0
+        free = shutil.disk_usage(mbtiles.parent).free
+        last_error = RuntimeError(
+            f"gdal_translate tile writing failed ({reason}) on attempt "
+            f"{attempt}; partial MBTiles {partial} bytes; free disk "
+            f"{free} bytes; last output: {' | '.join(tail) or 'none'}"
+        )
+        print(str(last_error), file=sys.stderr, flush=True)
+    raise last_error
+
+
 def build(args: argparse.Namespace) -> dict:
     audit_path = Path(args.audit)
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
@@ -562,17 +635,8 @@ def build(args: argparse.Namespace) -> dict:
         check=True,
     )
     # -multi/-wo are gdalwarp-only flags; gdal_translate rejects them
-    # ("unknown option") after the whole mosaic has been built. Thread
-    # hints for translate go through the GDAL_NUM_THREADS config option.
-    env = dict(os.environ, GDAL_CACHEMAX="1024",
-               GDAL_NUM_THREADS="ALL_CPUS")
-    subprocess.run([
-        "gdal_translate", "-of", "MBTILES",
-        "-co", "TILE_FORMAT=JPEG", "-co", "QUALITY=85",
-        "-co", f"MINZOOM={MIN_TILE_ZOOM}",
-        "-co", f"MAXZOOM={MAX_TILE_ZOOM}",
-        "-co", "RESAMPLING=AVERAGE", str(mosaic_vrt), str(mbtiles),
-    ], check=True, env=env)
+    # ("unknown option") after the whole mosaic has been built.
+    _translate_to_mbtiles(mosaic_vrt, mbtiles)
     # Tiles now live in MBTiles.  The multi-gigabyte strip mosaic is
     # no longer needed; keeping it beside MBTiles+PMTiles+ZIP filled
     # the runner disk during packaging after the tiles were built.
