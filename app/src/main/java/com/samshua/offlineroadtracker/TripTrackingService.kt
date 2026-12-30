@@ -90,7 +90,8 @@ class TripTrackingService : Service(), LocationListener {
                 }
             }
             ACTION_STOP -> {
-                finishTrip(intent.getStringExtra(EXTRA_ROUTE_NAME)?.trim().orEmpty())
+                finishTrip(intent.getStringExtra(EXTRA_ROUTE_NAME)?.trim().orEmpty(),
+                    intent.getStringExtra(EXTRA_ROUTE_MODE).orEmpty())
                 stopForeground(true)
                 stopSelf()
                 return START_NOT_STICKY
@@ -195,7 +196,7 @@ class TripTrackingService : Service(), LocationListener {
         editor.apply()
     }
 
-    private fun finishTrip(routeName: String = "") {
+    private fun finishTrip(routeName: String = "", routeMode: String = "") {
         try { locationManager.removeUpdates(this) } catch (_: Exception) { }
         val live = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
         val startedAt = live.getLong("started_at", 0L)
@@ -240,6 +241,10 @@ class TripTrackingService : Service(), LocationListener {
                 put("averageSpeed", average.toDouble())
                 put("savedAt", savedAt)
                 put("name", routeName.ifBlank { "طريق $savedAt" })
+                // Hilal's chosen coding: walking, car or bicycle.
+                // An absent/invalid choice falls back to the
+                // average-speed suggestion, never a guess beyond it.
+                put("travelMode", validSavedRouteMode(routeMode, average))
                 put("routePoints", points)
             }
             val updated = JSONArray().apply {
@@ -308,6 +313,7 @@ class TripTrackingService : Service(), LocationListener {
         const val ACTION_UPDATE_PROFILE = "com.samshua.offlineroadtracker.action.UPDATE_PROFILE"
         const val ACTION_DISCARD = "com.samshua.offlineroadtracker.action.DISCARD_TRIP"
         const val EXTRA_ROUTE_NAME = "route_name"
+        const val EXTRA_ROUTE_MODE = "route_mode"
         private const val CHANNEL_ID = "trip_tracking"
         private const val NOTIFICATION_ID = 2001
         private const val LIVE_PREFS = "trip_live"

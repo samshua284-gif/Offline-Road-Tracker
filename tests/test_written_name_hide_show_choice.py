@@ -5,9 +5,9 @@ MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').r
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class WrittenNameHideShowTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 168',GRADLE)
-        self.assertIn('versionName = "1.167.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.167.0")',MAIN)
+        self.assertIn('versionCode = 169',GRADLE)
+        self.assertIn('versionName = "1.168.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.168.0")',MAIN)
     def test_default_visible_persisted_choice(self):
         for text in ('val hidden: Boolean = false','optBoolean("hidden", false)',
                      'put("hidden", place.hidden)','fun setSavedPlaceHidden',

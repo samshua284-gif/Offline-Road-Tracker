@@ -53,10 +53,10 @@ class ZoomOutBlurClearBandsTest(unittest.TestCase):
         self.assertIn("MAP_LABEL_RULES_VERSION = 204", PKG)
 
     def test_version(self):
-        self.assertIn("versionCode = 168", GRADLE)
-        self.assertIn('versionName = "1.167.0"', GRADLE)
+        self.assertIn("versionCode = 169", GRADLE)
+        self.assertIn('versionName = "1.168.0"', GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.167.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.168.0")', MAIN)
 
 
 if __name__ == "__main__":

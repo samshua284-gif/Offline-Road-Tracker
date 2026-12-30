@@ -450,6 +450,12 @@ internal class BackupManager(context: Context) {
                     .put("averageSpeed", average)
                     .put("savedAt", stringValue(item, "savedAt", 100))
                     .put("name", stringValue(item, "name", 200))
+                    // Saved-route coding rides the backup and the
+                    // Google Drive copy (same file); older backups
+                    // without it derive the speed suggestion.
+                    .put("travelMode", validSavedRouteMode(
+                        stringValue(item, "travelMode", 20),
+                        average.toFloat()))
                     .put("routePoints", points)
             )
         }

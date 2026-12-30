@@ -26,8 +26,8 @@ class NameManagerCompactCardsTest(unittest.TestCase):
                      "نسخ الإحداثيات", "حذف اسمي", "استعادة الأصلي"):
             self.assertIn(text, seg)
     def test_version(self):
-        self.assertIn("versionCode = 168", GRADLE)
-        self.assertIn('versionName = "1.167.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.167.0")', MAIN)
+        self.assertIn("versionCode = 169", GRADLE)
+        self.assertIn('versionName = "1.168.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.168.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

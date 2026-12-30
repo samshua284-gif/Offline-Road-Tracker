@@ -6,22 +6,22 @@ BACKUP=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/BackupManager.kt'
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class RouteDirectionNaming(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 168',GRADLE)
-        self.assertIn('versionName = "1.167.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.167.0")',MAIN)
+        self.assertIn('versionCode = 169',GRADLE)
+        self.assertIn('versionName = "1.168.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.168.0")',MAIN)
         self.assertIn('minSdk = 23',GRADLE)
     def test_details_real_line_breaks_and_metres(self):
         # Hilal screenshot: literal \n separators and 0.22 km.
         self.assertNotIn(r'\\n',MAIN)
-        self.assertIn(r'"%s\nالمسافة: %s\nالمدة:',MAIN)
+        self.assertIn(r'"%s\nالتصنيف: %s\nالمسافة: %s\nالمدة:',MAIN)
         self.assertIn('tripDistanceText(trip.distanceMeters),',MAIN)
         self.assertIn('if (meters < 1000f) String.format(Locale.US, "%.0f متر", meters)',MAIN)
     def test_recording_named_at_save_and_renamed_later(self):
         self.assertIn('title = { Text("حفظ الطريق المسجل") }',MAIN)
         self.assertIn('label = { Text("اسم الطريق") }',MAIN)
-        self.assertIn('fun renameSavedTrip(trip: TripSummary, chosenName: String)',MAIN)
-        self.assertIn('title = { Text("إعادة تسمية المسار") }',MAIN)
-        self.assertIn('Text("إعادة تسمية المسار", maxLines = 1)',MAIN)
+        self.assertIn('fun renameSavedTrip(',MAIN)
+        self.assertIn('title = { Text("إعادة تسمية المسار وتصنيفه") }',MAIN)
+        self.assertIn('Text("إعادة تسمية المسار وتصنيفه", maxLines = 1)',MAIN)
         self.assertGreaterEqual(MAIN.count('tripBeingRenamed = item'),2)
         self.assertIn('persistTripHistory(tripHistory.toMutableList()',MAIN)
     def test_direction_named_at_save_and_renamed_later(self):
@@ -33,7 +33,7 @@ class RouteDirectionNaming(unittest.TestCase):
     def test_names_in_search_backup_and_voice(self):
         self.assertIn('"saved-route"',MAIN)
         self.assertIn('"saved-direction"',MAIN)
-        self.assertIn('"مسار محفوظ • " + tripDistanceText(trip.distanceMeters)',MAIN)
+        self.assertIn('"مسار محفوظ • " + savedRouteModeLabel(trip.travelMode)',MAIN)
         self.assertIn('openSavedTrip(trip)',MAIN)
         # Backup/Drive carry both names (same backup file).
         self.assertIn('.put("name", stringValue(item, "name", 200))',BACKUP)

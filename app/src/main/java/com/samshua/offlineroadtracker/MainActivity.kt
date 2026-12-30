@@ -613,8 +613,28 @@ private data class TripSummary(
     val averageSpeedKmh: Float,
     val savedAt: String,
     val name: String = "",
-    val routePoints: List<LatLng> = emptyList()
+    val routePoints: List<LatLng> = emptyList(),
+    // Hilal: a saved route is coded walking, car or bicycle.
+    val travelMode: String = "walking"
 )
+
+// Saved-route coding label in Hilal's words: المشي، السيارة، الدراجة.
+internal fun savedRouteModeLabel(key: String): String = when (key) {
+    "driving" -> "السيارة"
+    "cycling" -> "الدراجة"
+    else -> "المشي"
+}
+// Sensible suggestion from the recorded average speed only; Hilal
+// always chooses the final coding himself at save and can change
+// it later, because a car in traffic can average bicycle speed.
+internal fun suggestedSavedRouteMode(averageSpeedKmh: Float): String = when {
+    averageSpeedKmh > 25f -> "driving"
+    averageSpeedKmh > 7f -> "cycling"
+    else -> "walking"
+}
+internal fun validSavedRouteMode(key: String, averageSpeedKmh: Float): String =
+    if (key in setOf("walking", "driving", "cycling")) key
+    else suggestedSavedRouteMode(averageSpeedKmh)
 
 class MainActivity : ComponentActivity() {
     private var arabicTts: TextToSpeech? = null
@@ -1487,8 +1507,10 @@ private fun RoadTrackerApp(
     var showDeleteRouteDialog by remember { mutableStateOf(false) }
     var showSavedTrips by remember { mutableStateOf(false) }
     var routeNameDraft by remember { mutableStateOf("") }
+    var routeModeDraft by remember { mutableStateOf("walking") }
     var tripBeingRenamed by remember { mutableStateOf<TripSummary?>(null) }
     var tripRenameDraft by remember { mutableStateOf("") }
+    var tripRenameModeDraft by remember { mutableStateOf("walking") }
     var recordingFollowZoomDone by remember { mutableStateOf(false) }
     var headingUpBearing by remember { mutableStateOf<Double?>(null) }
     var tripPanelExpanded by remember { mutableStateOf(true) }
@@ -2127,7 +2149,9 @@ val installed = stream.use {
             TripSummary(
                 item.optInt("duration"), item.optDouble("distance").toFloat(),
                 item.optDouble("averageSpeed").toFloat(), item.optString("savedAt"),
-                item.optString("name"), points
+                item.optString("name"), points,
+                validSavedRouteMode(item.optString("travelMode"),
+                    item.optDouble("averageSpeed").toFloat())
             )
         }
     }.getOrDefault(emptyList())
@@ -2153,6 +2177,7 @@ val installed = stream.use {
                 put("averageSpeed", item.averageSpeedKmh.toDouble())
                 put("savedAt", item.savedAt)
                 put("name", item.name)
+                put("travelMode", item.travelMode)
                 put("routePoints", points)
             })
         }
@@ -2163,17 +2188,21 @@ val installed = stream.use {
     // Rename one saved recorded route exactly; the new name rides
     // the lists, details, search and the backup/Drive copy, which
     // already carry TripSummary.name.
-    fun renameSavedTrip(trip: TripSummary, chosenName: String) {
+    fun renameSavedTrip(
+        trip: TripSummary, chosenName: String, chosenMode: String
+    ) {
         val name = chosenName.trim()
         if (name.isBlank()) return
         val index = tripHistory.indexOf(trip)
         if (index < 0) return
-        val renamed = trip.copy(name = name)
+        val renamed = trip.copy(name = name,
+            travelMode = validSavedRouteMode(chosenMode, trip.averageSpeedKmh))
         persistTripHistory(tripHistory.toMutableList().also { it[index] = renamed })
         if (selectedTrip == trip) selectedTrip = renamed
         if (displayedSavedTrip == trip) displayedSavedTrip = renamed
         if (returnGuidanceTrip == trip) returnGuidanceTrip = renamed
-        locationMessage = "صار اسم المسار «" + name + "»"
+        locationMessage = "صار اسم المسار «" + name + "» وتصنيفه " +
+            savedRouteModeLabel(renamed.travelMode)
     }
     // Hilal: tapping a saved route did nothing visible because its
     // details dialog is composed before the settings dialog, so
@@ -2349,7 +2378,8 @@ val installed = stream.use {
         else "الرجوع بالمسار يعمل دون إنترنت، والصوت العربي غير جاهز على الجهاز"
         locationMessage = returnStatus
         navigationVoice("بدأ الرجوع بالمسار «" +
-            trip.name.ifBlank { "المحفوظ" } + "» مع الإرشاد الصوتي")
+            trip.name.ifBlank { "المحفوظ" } + "» " +
+            savedRouteModeLabel(trip.travelMode) + " مع الإرشاد الصوتي")
         returnTravelPoints = currentLocationPoint?.let { listOf(it) }
             ?: emptyList()
         currentLocationPoint?.let { returnLocationPoint = it }
@@ -5084,7 +5114,8 @@ val installed = stream.use {
                 .map { trip ->
                     val start = trip.routePoints.first()
                     OfflinePlaceResult(trip.name, start.latitude, start.longitude,
-                        "مسار محفوظ • " + tripDistanceText(trip.distanceMeters),
+                        "مسار محفوظ • " + savedRouteModeLabel(trip.travelMode) +
+                            " • " + tripDistanceText(trip.distanceMeters),
                         "", trip.name, "saved-route", trip.savedAt)
                 }
             val matches = (routeMatches + directionMatches +
@@ -7006,6 +7037,11 @@ val installed = stream.use {
                                         routeNameDraft = "طريق " + java.text.SimpleDateFormat(
                                             "yyyy-MM-dd HH:mm", Locale.getDefault()
                                         ).format(java.util.Date())
+                                        routeModeDraft = suggestedSavedRouteMode(
+                                            if (tripSeconds > 0)
+                                                (tripDistanceMeters / 1000f) /
+                                                    (tripSeconds / 3600f)
+                                            else 0f)
                                         showRouteNameDialog = true
                                     } else {
                                         val fine = ContextCompat.checkSelfPermission(
@@ -7627,6 +7663,26 @@ val installed = stream.use {
                             label = { Text("اسم الطريق") },
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Text("تصنيف المسار — اقترحته من متوسط سرعتك، واختر أنت الصحيح:",
+                            style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("walking", "driving", "cycling").forEach { modeKey ->
+                                val selected = routeModeDraft == modeKey
+                                Button(
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                    shape = RoundedCornerShape(22.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (selected)
+                                            Color(0xFF1565C0) else Color(0xFFE3F2FD),
+                                        contentColor = if (selected)
+                                            Color.White else Color(0xFF0D47A1)),
+                                    onClick = { routeModeDraft = modeKey }
+                                ) { Text(savedRouteModeLabel(modeKey), maxLines = 1) }
+                            }
+                        }
                     }
                 },
                 confirmButton = {
@@ -7636,6 +7692,7 @@ val installed = stream.use {
                             Intent(context, TripTrackingService::class.java)
                                 .setAction(TripTrackingService.ACTION_STOP)
                                 .putExtra(TripTrackingService.EXTRA_ROUTE_NAME, routeNameDraft.trim())
+                                .putExtra(TripTrackingService.EXTRA_ROUTE_MODE, routeModeDraft)
                         )
                         // Saved: the panel returns clean at once.
                         // Hide/delete belong to an opened saved
@@ -7720,19 +7777,41 @@ val installed = stream.use {
         tripBeingRenamed?.let { trip ->
             AlertDialog(
                 onDismissRequest = { tripBeingRenamed = null },
-                title = { Text("إعادة تسمية المسار") },
+                title = { Text("إعادة تسمية المسار وتصنيفه") },
                 text = {
-                    OutlinedTextField(
-                        value = tripRenameDraft,
-                        onValueChange = { tripRenameDraft = it },
-                        singleLine = true,
-                        label = { Text("اسم المسار") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = tripRenameDraft,
+                            onValueChange = { tripRenameDraft = it },
+                            singleLine = true,
+                            label = { Text("اسم المسار") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("تصنيف المسار:",
+                            style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("walking", "driving", "cycling").forEach { modeKey ->
+                                val selected = tripRenameModeDraft == modeKey
+                                Button(
+                                    modifier = Modifier.weight(1f).height(44.dp),
+                                    shape = RoundedCornerShape(22.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (selected)
+                                            Color(0xFF1565C0) else Color(0xFFE3F2FD),
+                                        contentColor = if (selected)
+                                            Color.White else Color(0xFF0D47A1)),
+                                    onClick = { tripRenameModeDraft = modeKey }
+                                ) { Text(savedRouteModeLabel(modeKey), maxLines = 1) }
+                            }
+                        }
+                    }
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        renameSavedTrip(trip, tripRenameDraft)
+                        renameSavedTrip(trip, tripRenameDraft, tripRenameModeDraft)
                         tripBeingRenamed = null
                     }) { Text("حفظ") }
                 },
@@ -7752,8 +7831,9 @@ val installed = stream.use {
                     Text(
                         String.format(
                             Locale.US,
-                            "%s\nالمسافة: %s\nالمدة: %02d:%02d:%02d\nمتوسط السرعة: %.1f كم/س",
+                            "%s\nالتصنيف: %s\nالمسافة: %s\nالمدة: %02d:%02d:%02d\nمتوسط السرعة: %.1f كم/س",
                             trip.savedAt,
+                            savedRouteModeLabel(trip.travelMode),
                             tripDistanceText(trip.distanceMeters),
                             trip.durationSeconds / 3600,
                             (trip.durationSeconds % 3600) / 60,
@@ -7773,8 +7853,9 @@ val installed = stream.use {
                             onClick = {
                                 tripBeingRenamed = trip
                                 tripRenameDraft = trip.name
+                                tripRenameModeDraft = trip.travelMode
                             }) {
-                            Text("إعادة تسمية المسار", maxLines = 1)
+                            Text("إعادة تسمية المسار وتصنيفه", maxLines = 1)
                         }
                     }
                 },
@@ -7852,7 +7933,8 @@ val installed = stream.use {
                                     },
                                     supportingContent = {
                                         Text(String.format(
-                                            Locale.US, "%s • %02d:%02d:%02d • متوسط %.1f كم/س",
+                                            Locale.US, "%s • %s • %02d:%02d:%02d • متوسط %.1f كم/س",
+                                            savedRouteModeLabel(item.travelMode),
                                             tripDistanceText(item.distanceMeters),
                                             item.durationSeconds / 3600,
                                             (item.durationSeconds % 3600) / 60,
@@ -7864,6 +7946,7 @@ val installed = stream.use {
                                         TextButton(onClick = {
                                             tripBeingRenamed = item
                                             tripRenameDraft = item.name
+                                            tripRenameModeDraft = item.travelMode
                                         }) { Text("إعادة تسمية") }
                                     }
                                 )
@@ -8534,7 +8617,8 @@ val installed = stream.use {
                                             headlineContent = { Text(item.name.ifBlank { "رحلة ${index + 1}" } + " • ${item.savedAt}") },
                                             supportingContent = {
                                                 Text(String.format(
-                                                    Locale.US, "%s • %02d:%02d:%02d • متوسط %.1f كم/س",
+                                                    Locale.US, "%s • %s • %02d:%02d:%02d • متوسط %.1f كم/س",
+                                            savedRouteModeLabel(item.travelMode),
                                                     tripDistanceText(item.distanceMeters),
                                                     item.durationSeconds / 3600,
                                                     (item.durationSeconds % 3600) / 60,
@@ -8547,6 +8631,7 @@ val installed = stream.use {
                                                     TextButton(onClick = {
                                                         tripBeingRenamed = item
                                                         tripRenameDraft = item.name
+                                            tripRenameModeDraft = item.travelMode
                                                     }) { Text("إعادة تسمية") }
                                                     TextButton(onClick = {
                                                         tripPendingDelete = item
@@ -9141,7 +9226,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.167.0")
+                        Text("الإصدار 1.168.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
