@@ -1,4 +1,4 @@
-"""1.169.0: Hilal asked to code a saved route as walking, car or
+"""1.170.0: Hilal asked to code a saved route as walking, car or
 bicycle, then clarified: at save the coding is immediate and
 automatic (from the recorded average speed, no choice delaying
 the save), and he edits it to any mode afterwards in Settings.
@@ -20,10 +20,10 @@ def suggested(avg):
 
 class SavedRouteModeCodingTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.169.0"', GRADLE)
-        self.assertIn("versionCode = 170", GRADLE)
+        self.assertIn('versionName = "1.170.0"', GRADLE)
+        self.assertIn("versionCode = 171", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.169.0", MAIN)
+        self.assertIn("الإصدار 1.170.0", MAIN)
 
     def test_suggestion_from_average_speed(self):
         self.assertEqual(suggested(3.5), "walking")
@@ -63,6 +63,17 @@ class SavedRouteModeCodingTest(unittest.TestCase):
         self.assertEqual(MAIN.count("savedRouteModeLabel(item.travelMode)"), 2)
         self.assertIn('"مسار محفوظ • " + savedRouteModeLabel(trip.travelMode)',
                       MAIN)
+
+    def test_mode_buttons_show_full_words(self):
+        # Hilal: السيارة وليس السيار — default button padding
+        # clipped the final ة of السيارة/الدراجة on his phone.
+        self.assertIn("contentPadding = PaddingValues(", MAIN)
+        self.assertIn("horizontal = 2.dp", MAIN)
+        self.assertIn("softWrap = false", MAIN)
+        self.assertIn('"driving" -> "السيارة"', MAIN)
+        self.assertIn('"cycling" -> "الدراجة"', MAIN)
+        self.assertNotIn('"السيار"', MAIN)
+        self.assertNotIn('"الدراج"', MAIN)
 
     def test_backup_and_drive_carry_coding(self):
         self.assertIn('.put("travelMode", validSavedRouteMode(', BACKUP)

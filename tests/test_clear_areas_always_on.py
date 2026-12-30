@@ -32,9 +32,9 @@ class AlwaysOnTest(unittest.TestCase):
         self.assertIn("clearAreaStyleTick++", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 170", GRADLE)
-        self.assertIn('versionName = "1.169.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.169.0")', MAIN)
+        self.assertIn("versionCode = 171", GRADLE)
+        self.assertIn('versionName = "1.170.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.170.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

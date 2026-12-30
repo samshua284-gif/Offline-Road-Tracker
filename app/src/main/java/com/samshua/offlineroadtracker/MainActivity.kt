@@ -7788,13 +7788,22 @@ val installed = stream.use {
                                 Button(
                                     modifier = Modifier.weight(1f).height(44.dp),
                                     shape = RoundedCornerShape(22.dp),
+                                    // Hilal: default button padding clipped
+                                    // the final ة, showing السيار/الدراج
+                                    // instead of السيارة/الدراجة.
+                                    contentPadding = PaddingValues(
+                                        horizontal = 2.dp, vertical = 0.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (selected)
                                             Color(0xFF1565C0) else Color(0xFFE3F2FD),
                                         contentColor = if (selected)
                                             Color.White else Color(0xFF0D47A1)),
                                     onClick = { tripRenameModeDraft = modeKey }
-                                ) { Text(savedRouteModeLabel(modeKey), maxLines = 1) }
+                                ) {
+                                    Text(savedRouteModeLabel(modeKey),
+                                        maxLines = 1, softWrap = false,
+                                        fontSize = 15.sp)
+                                }
                             }
                         }
                     }
@@ -9216,7 +9225,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.169.0")
+                        Text("الإصدار 1.170.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
