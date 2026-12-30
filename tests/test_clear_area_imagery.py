@@ -97,8 +97,8 @@ class ClearAreaTest(unittest.TestCase):
                            MAIN.index('Text("تحديد مربع على الخريطة وتنزيله")'))
 
     def test_version(self):
-        self.assertIn("versionCode = 156", GRADLE)
-        self.assertIn('versionName = "1.155.0"', GRADLE)
+        self.assertIn("versionCode = 157", GRADLE)
+        self.assertIn('versionName = "1.156.0"', GRADLE)
 
 if __name__ == "__main__":
     unittest.main()

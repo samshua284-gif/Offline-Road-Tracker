@@ -548,6 +548,19 @@ class MainActivity : ComponentActivity() {
             val prefs = getSharedPreferences(
                 "app_settings", android.content.Context.MODE_PRIVATE)
             val version = currentAppVersionCode()
+            // Kept data keeps this marker across uninstall and
+            // reinstall of the same version, so the ambient
+            // resource cache files are purged on every launch
+            // regardless of the marker; only the heavier derived
+            // rebuild stays gated on a version change.
+            listOf(filesDir, cacheDir).forEach { dir ->
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile &&
+                        file.name.startsWith("mbgl-cache.db")) {
+                        file.delete()
+                    }
+                }
+            }
             if (prefs.getLong("derived_cache_app_version", -1L) == version &&
                 prefs.getInt("derived_cache_rules_version", -1) ==
                     MAP_LABEL_RULES_VERSION) return@runCatching false
@@ -597,7 +610,7 @@ class MainActivity : ComponentActivity() {
         startupHandler.postDelayed(watchdog, 8000L)
         window.decorView.post {
             if (attempt != startupAttempt || startupReady) return@post
-            val derivedCachesMigrated = migrateDerivedCachesOnUpgrade()
+            migrateDerivedCachesOnUpgrade()
             val engineReady = runCatching {
                 MapLibre.getInstance(this)
                 val mapRequestDispatcher = Dispatcher().apply {
@@ -620,25 +633,6 @@ class MainActivity : ComponentActivity() {
                 startupWatchdogExpired = true
                 return@post
             }
-            if (derivedCachesMigrated) {
-                // The real MapLibre resources database is
-                // mbgl-offline.db in filesDir, not the ambient
-                // mbgl-cache.db the migration deletes; it can hold
-                // stale glyph/label resources keyed by URL across
-                // an install-over upgrade. Clear only the ambient
-                // cache: saved offline regions, packs, names and
-                // routes are untouched.
-                runCatching {
-                    org.maplibre.android.offline.OfflineManager
-                        .getInstance(this)
-                        .clearAmbientCache(object :
-                            org.maplibre.android.offline.OfflineManager
-                                .FileSourceCallback {
-                            override fun onSuccess() {}
-                            override fun onError(message: String) {}
-                        })
-                }
-            }
             // Speech is useful, never a startup gate: its failure
             // must not stop the four offline layers opening.
             runCatching {
@@ -650,9 +644,42 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            startupWatchdog?.let { startupHandler.removeCallbacks(it) }
-            startupWatchdogExpired = false
-            startupReady = true
+            // The real MapLibre resources database is
+            // mbgl-offline.db in filesDir; its ambient cache can
+            // hold stale glyph/label resources keyed by URL.
+            // Keeping data across uninstall/reinstall also keeps
+            // the migration marker, so gating this clear on an
+            // upgrade never purged those entries (field report:
+            // no labels even after deleting the version and
+            // keeping data). Clear on EVERY launch and finish
+            // startup only after the clear completes, so the map
+            // can never fetch glyphs from the stale cache first
+            // and lose every label for the session. Saved
+            // offline regions, packs, names and routes are
+            // untouched. A timeout proceeds anyway: a slow clear
+            // must not hang startup.
+            var startupFinished = false
+            fun finishStartup() {
+                if (startupFinished || attempt != startupAttempt) return
+                startupFinished = true
+                startupWatchdog?.let { startupHandler.removeCallbacks(it) }
+                startupWatchdogExpired = false
+                startupReady = true
+            }
+            startupHandler.postDelayed({ finishStartup() }, 4000L)
+            val clearStarted = runCatching {
+                org.maplibre.android.offline.OfflineManager
+                    .getInstance(this)
+                    .clearAmbientCache(object :
+                        org.maplibre.android.offline.OfflineManager
+                            .FileSourceCallback {
+                        override fun onSuccess() { finishStartup() }
+                        override fun onError(message: String) {
+                            finishStartup()
+                        }
+                    })
+            }.isSuccess
+            if (!clearStarted) finishStartup()
         }
     }
 
@@ -8671,7 +8698,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.155.0")
+                        Text("الإصدار 1.156.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

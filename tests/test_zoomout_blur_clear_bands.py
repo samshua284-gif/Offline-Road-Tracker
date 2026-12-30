@@ -50,13 +50,13 @@ class ZoomOutBlurClearBandsTest(unittest.TestCase):
         self.assertIn('if (installed.layerType == "terrain") 0.0', PKG)
 
     def test_cached_styles_invalidated(self):
-        self.assertIn("MAP_LABEL_RULES_VERSION = 200", PKG)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 201", PKG)
 
     def test_version(self):
-        self.assertIn("versionCode = 156", GRADLE)
-        self.assertIn('versionName = "1.155.0"', GRADLE)
+        self.assertIn("versionCode = 157", GRADLE)
+        self.assertIn('versionName = "1.156.0"', GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.155.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.156.0")', MAIN)
 
 
 if __name__ == "__main__":

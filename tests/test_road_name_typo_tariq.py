@@ -16,9 +16,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class RoadNameTypoTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 156", GRADLE)
-        self.assertIn('versionName = "1.155.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.155.0")', MAIN)
+        self.assertIn("versionCode = 157", GRADLE)
+        self.assertIn('versionName = "1.156.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.156.0")', MAIN)
 
     def test_cleaner_corrects_road_typo_only(self):
         self.assertEqual(
@@ -38,7 +38,7 @@ class RoadNameTypoTest(unittest.TestCase):
         self.assertIn("val name = savedDirectionNameDraft.trim()", MAIN)
 
     def test_map_labels_all_layers_and_router(self):
-        self.assertIn("MAP_LABEL_RULES_VERSION = 200", PKG)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 201", PKG)
         self.assertIn('setOf("waterways", "roads")', PKG)
         self.assertIn('"طيرق "', PKG)
         self.assertIn('"طريق "', PKG)

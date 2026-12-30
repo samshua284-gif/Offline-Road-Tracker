@@ -12,8 +12,8 @@ class HighwayStraightLabelsAlwaysTest(unittest.TestCase):
     # screenshot showed the orange line leaving the straight
     # highway and looping back, labels gone.
     def test_version(self):
-        self.assertIn('versionName = "1.155.0"', GRADLE)
-        self.assertIn("versionCode = 156", GRADLE)
+        self.assertIn('versionName = "1.156.0"', GRADLE)
+        self.assertIn("versionCode = 157", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_no_zoom10_routing(self):
@@ -33,7 +33,7 @@ class HighwayStraightLabelsAlwaysTest(unittest.TestCase):
         self.assertIn('MessageDigest.getInstance("SHA-256")', MGR)
         # All ranges verified before glyphs are claimed.
         self.assertIn("rootDir.takeIf { ranges.all { rangeComplete(it) } }", MGR)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 200", MGR)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 201", MGR)
 
     def test_speed_preserved(self):
         # Hierarchical through-road graph + A* unchanged.
