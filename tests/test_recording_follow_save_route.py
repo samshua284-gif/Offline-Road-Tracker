@@ -12,9 +12,10 @@ class RecordingFollowSaveTest(unittest.TestCase):
     def test_service_publishes_every_fix(self):
         self.assertIn('putFloat("current_lat", location.latitude.toFloat())', SERVICE)
         self.assertIn('putFloat("current_lon", location.longitude.toFloat())', SERVICE)
-        # Published before the accuracy rejection, so the dot moves
-        # even when a fix is too coarse to store as a route point.
-        self.assertLess(SERVICE.index("current_lat"), SERVICE.index("maxAccuracyMeters) return"))
+        # 1.171.0: coordinates publish only after the stable gate
+        # accepts the fix; a coarse far fix no longer jumps the dot.
+        self.assertLess(SERVICE.index("locationFilter.accept(fix"),
+                        SERVICE.index('putFloat("current_lat"'))
         self.assertIn('remove("current_lat")', SERVICE)
 
     def test_ui_dot_and_camera_follow_recording(self):
@@ -51,9 +52,9 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 171", GRADLE)
-        self.assertIn('versionName = "1.170.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.170.0")', MAIN)
+        self.assertIn("versionCode = 172", GRADLE)
+        self.assertIn('versionName = "1.171.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.171.0")', MAIN)
 
 
 if __name__ == "__main__":

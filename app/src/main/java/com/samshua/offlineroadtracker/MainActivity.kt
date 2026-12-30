@@ -1388,6 +1388,12 @@ private fun RoadTrackerApp(
     var returnRemainingMeters by remember { mutableFloatStateOf(0f) }
     var returnLocationPoint by remember { mutableStateOf<LatLng?>(null) }
     var returnTravelPoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+    // One stable-fix gate per live trip: stale, inaccurate or
+    // impossible-jump provider fixes never reach the dot, guidance
+    // or travel history (Hilal: dot jumped far, direction changed
+    // with map rotation, as in the Guardian).
+    val returnLocationFilter = remember { StableLocationFilter() }
+    val goToLocationFilter = remember { StableLocationFilter() }
     var returnLastSpokenKey by remember { mutableStateOf("") }
     var returnLastSpokenAt by remember { mutableLongStateOf(0L) }
     // Hilal's next step: direction to a chosen point/place along
@@ -2381,9 +2387,10 @@ val installed = stream.use {
         navigationVoice("بدأ الرجوع بالمسار «" +
             trip.name.ifBlank { "المحفوظ" } + "» " +
             savedRouteModeLabel(trip.travelMode) + " مع الإرشاد الصوتي")
-        returnTravelPoints = currentLocationPoint?.let { listOf(it) }
-            ?: emptyList()
-        currentLocationPoint?.let { returnLocationPoint = it }
+        // No seed from whatever point an earlier search left: the
+        // stable filter seeds one recent accurate fix, and travel
+        // history starts only from accepted fixes.
+        returnTravelPoints = emptyList(); returnLocationPoint = null
     }
     fun updateReturnGuidance(point: LatLng) {
         if (returnGuidanceTrip == null) return
@@ -2420,6 +2427,8 @@ val installed = stream.use {
         returnWaypointIndex = targetIndex
         val target = waypoints[targetIndex]
         val targetDistance = routeDistanceMeters(point, target)
+        // True geographic bearing from the accepted point; map
+        // rotation is display only and never feeds this direction.
         val direction = arabicCardinalDirection(routeBearingDegrees(point, target))
         val remainingText = if (remaining >= 1000.0)
             String.format(Locale.US, "بقي %.2f كيلومتر", remaining / 1000.0)
@@ -2547,7 +2556,8 @@ val installed = stream.use {
             showSearchMarker(map, point, goToTargetName)
             map.style?.let { style -> addGoToDirectionLine(style) }
         }
-        currentLocationPoint?.let { goToLocationPoint = it }
+        // Same stable seeding as return: no stale point at start.
+        goToLocationPoint = null
     }
     fun pauseGoTo() {
         if (goToTargetPoint == null || goToPaused) return
@@ -5391,9 +5401,17 @@ val installed = stream.use {
                     }
                 }
             }
-            val lastKnown = enabledProviders.mapNotNull { provider ->
+            // Seed one recent accurate last-known fix only; an old
+            // or coarse far fix no longer jumps the dot on one tap.
+            val searchFilter = StableLocationFilter()
+            val lastKnownByFix = enabledProviders.mapNotNull { provider ->
                 runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
-            }.maxByOrNull { it.time }
+            }.mapNotNull { location ->
+                stableLocationFix(location)?.let { it to location }
+            }.toMap()
+            val seeded = searchFilter.seed(
+                lastKnownByFix.keys.toList(), System.currentTimeMillis())
+            val lastKnown = seeded?.let { lastKnownByFix[it] }
             if (lastKnown != null) {
                 showLocation(lastKnown)
                 locationMessage = "جارٍ تحديث موقعك…"
@@ -5411,9 +5429,14 @@ val installed = stream.use {
                 locationSearchListener = null
             }
             listener = android.location.LocationListener { location ->
-                val accuracy = if (location.hasAccuracy()) location.accuracy else Float.MAX_VALUE
-                // First fresh fix shows at once; a more accurate fix
-                // arriving shortly after recentres, then listening stops.
+                val fix = stableLocationFix(location) ?: return@LocationListener
+                if (!searchFilter.accept(fix, System.currentTimeMillis()))
+                    return@LocationListener
+                val accuracy = fix.accuracyMeters
+                // First accepted fresh fix shows at once; a more
+                // accurate accepted fix shortly after recentres,
+                // then listening stops. Rejected provider fixes
+                // never move the dot.
                 if (!shownFresh || accuracy < bestAccuracy) {
                     shownFresh = true
                     bestAccuracy = accuracy
@@ -5459,22 +5482,36 @@ val installed = stream.use {
         if (returnGuidanceTrip == null) { onDispose { } } else {
             val manager = context.getSystemService(LocationManager::class.java)
             val listener = android.location.LocationListener { location ->
-                if (location.latitude.isFinite() && location.longitude.isFinite())
-                    returnLocationPoint = LatLng(location.latitude, location.longitude)
+                val fix = stableLocationFix(location)
+                if (fix != null && returnLocationFilter.accept(
+                        fix, System.currentTimeMillis())
+                ) returnLocationPoint = fix.point
             }
             val providers = mutableListOf(LocationManager.GPS_PROVIDER,
                 LocationManager.NETWORK_PROVIDER)
             if (android.os.Build.VERSION.SDK_INT >= 31)
                 providers.add(LocationManager.FUSED_PROVIDER)
-            providers.filter { provider ->
+            val enabledProviders = providers.filter { provider ->
                 runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
-            }.ifEmpty { providers }.forEach { provider ->
+            }.ifEmpty { providers }
+            // Seed exactly one recent accurate last-known fix; the
+            // old per-provider seeding let the last provider win
+            // even when its fix was old or far away.
+            returnLocationFilter.seed(
+                enabledProviders.mapNotNull { provider ->
+                    runCatching { manager.getLastKnownLocation(provider) }
+                        .getOrNull()?.let { stableLocationFix(it) }
+                },
+                System.currentTimeMillis()
+            )?.let { returnLocationPoint = it.point }
+            enabledProviders.forEach { provider ->
                 runCatching { manager.requestLocationUpdates(provider, 1000L, 2f,
                     listener, android.os.Looper.getMainLooper()) }
-                runCatching { manager.getLastKnownLocation(provider)?.let {
-                    returnLocationPoint = LatLng(it.latitude, it.longitude) } }
             }
-            onDispose { runCatching { manager.removeUpdates(listener) } }
+            onDispose {
+                runCatching { manager.removeUpdates(listener) }
+                returnLocationFilter.reset()
+            }
         }
     }
     LaunchedEffect(returnLocationPoint, returnGuidanceTrip) {
@@ -5485,22 +5522,36 @@ val installed = stream.use {
         if (goToTargetPoint == null) { onDispose { } } else {
             val manager = context.getSystemService(LocationManager::class.java)
             val listener = android.location.LocationListener { location ->
-                if (location.latitude.isFinite() && location.longitude.isFinite())
-                    goToLocationPoint = LatLng(location.latitude, location.longitude)
+                val fix = stableLocationFix(location)
+                if (fix != null && goToLocationFilter.accept(
+                        fix, System.currentTimeMillis())
+                ) goToLocationPoint = fix.point
             }
             val providers = mutableListOf(LocationManager.GPS_PROVIDER,
                 LocationManager.NETWORK_PROVIDER)
             if (android.os.Build.VERSION.SDK_INT >= 31)
                 providers.add(LocationManager.FUSED_PROVIDER)
-            providers.filter { provider ->
+            val enabledProviders = providers.filter { provider ->
                 runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
-            }.ifEmpty { providers }.forEach { provider ->
+            }.ifEmpty { providers }
+            // Seed exactly one recent accurate last-known fix; the
+            // old per-provider seeding let the last provider win
+            // even when its fix was old or far away.
+            goToLocationFilter.seed(
+                enabledProviders.mapNotNull { provider ->
+                    runCatching { manager.getLastKnownLocation(provider) }
+                        .getOrNull()?.let { stableLocationFix(it) }
+                },
+                System.currentTimeMillis()
+            )?.let { goToLocationPoint = it.point }
+            enabledProviders.forEach { provider ->
                 runCatching { manager.requestLocationUpdates(provider, 1000L, 2f,
                     listener, android.os.Looper.getMainLooper()) }
-                runCatching { manager.getLastKnownLocation(provider)?.let {
-                    goToLocationPoint = LatLng(it.latitude, it.longitude) } }
             }
-            onDispose { runCatching { manager.removeUpdates(listener) } }
+            onDispose {
+                runCatching { manager.removeUpdates(listener) }
+                goToLocationFilter.reset()
+            }
         }
     }
     LaunchedEffect(goToLocationPoint, goToTargetPoint) {
@@ -9225,7 +9276,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.170.0")
+                        Text("الإصدار 1.171.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

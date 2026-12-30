@@ -9,9 +9,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class RoadRoutingConnectivityTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.170.0"', GRADLE)
-        self.assertIn("versionCode = 171", GRADLE)
-        self.assertIn('Text("الإصدار 1.170.0")', MAIN)
+        self.assertIn('versionName = "1.171.0"', GRADLE)
+        self.assertIn("versionCode = 172", GRADLE)
+        self.assertIn('Text("الإصدار 1.171.0")', MAIN)
     def test_manifest_asset_is_truth(self):
         self.assertIn('asset.optString("sourceLayer") != "roads"', ROUTER)
         self.assertIn('json.optString("layerType") == "road"', ROUTER)

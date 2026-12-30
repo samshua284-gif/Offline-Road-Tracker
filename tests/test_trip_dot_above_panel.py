@@ -22,10 +22,10 @@ def dot_y(map_h, panel_h, margin):
 
 class TripDotAbovePanelTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.170.0"', GRADLE)
-        self.assertIn("versionCode = 171", GRADLE)
+        self.assertIn('versionName = "1.171.0"', GRADLE)
+        self.assertIn("versionCode = 172", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.170.0", MAIN)
+        self.assertIn("الإصدار 1.171.0", MAIN)
 
     def test_dot_above_panel_all_modes_measured(self):
         # 2400px screen, 60dp margin at density 2.75 ~= 165px.

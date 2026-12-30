@@ -1,4 +1,4 @@
-"""1.170.0: stopping return leaves recording-start panel clean (Hilal)."""
+"""1.171.0: stopping return leaves recording-start panel clean (Hilal)."""
 import pathlib
 import unittest
 
@@ -9,9 +9,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class StopReturnPanelCleanTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 171", GRADLE)
-        self.assertIn('versionName = "1.170.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.170.0")', MAIN)
+        self.assertIn("versionCode = 172", GRADLE)
+        self.assertIn('versionName = "1.171.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.171.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_stop_return_clears_displayed_saved_route(self):

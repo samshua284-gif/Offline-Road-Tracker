@@ -71,8 +71,8 @@ class DownloadSpeedTest(unittest.TestCase):
         self.assertIn("fun onRateLimited()", MGR)
 
     def test_version_and_preserved(self):
-        self.assertIn('versionName = "1.170.0"', GRADLE)
-        self.assertIn("versionCode = 171", GRADLE)
+        self.assertIn('versionName = "1.171.0"', GRADLE)
+        self.assertIn("versionCode = 172", GRADLE)
         self.assertIn("MAX_SIDE_KM = 500.0", MGR)
         self.assertIn("نزّل الحزمة كاملة أولًا", MAIN)
 

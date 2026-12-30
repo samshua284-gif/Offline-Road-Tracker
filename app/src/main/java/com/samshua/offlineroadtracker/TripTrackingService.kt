@@ -22,6 +22,9 @@ import java.util.Locale
 class TripTrackingService : Service(), LocationListener {
     private lateinit var locationManager: LocationManager
     private var previousLocation: Location? = null
+    // Same stable-fix gate as return/direction: a stale, coarse or
+    // impossible-jump fix never moves the recording dot or line.
+    private val locationFilter = StableLocationFilter()
     private var lastRouteSaveAt = 0L
     private var profile: RecordingAccuracy = RecordingAccuracy.BALANCED
 
@@ -51,7 +54,7 @@ class TripTrackingService : Service(), LocationListener {
                     !prefs.getBoolean("paused", false)
                 ) {
                     try { locationManager.removeUpdates(this) } catch (_: Exception) { }
-                    previousLocation = null
+                    previousLocation = null; locationFilter.reset()
                     prefs.edit().putBoolean("paused", true)
                         .putLong("pause_started_at", System.currentTimeMillis())
                         .putFloat("speed_kmh", 0f).apply()
@@ -69,7 +72,7 @@ class TripTrackingService : Service(), LocationListener {
                             (System.currentTimeMillis() - pauseStartedAt)
                                 .coerceAtLeast(0L)
                         } else 0L
-                    previousLocation = null
+                    previousLocation = null; locationFilter.reset()
                     prefs.edit().putBoolean("paused", false)
                         .putLong("paused_total_ms", pausedTotal)
                         .putLong("pause_started_at", 0L).apply()
@@ -116,7 +119,7 @@ class TripTrackingService : Service(), LocationListener {
                         .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
                         .remove("current_lat").remove("current_lon")
                         .putString("route_points", "[]").apply()
-                    previousLocation = null
+                    previousLocation = null; locationFilter.reset()
                 } else if (!prefs.getBoolean("active", false)) {
                     stopSelf()
                     return START_NOT_STICKY
@@ -151,16 +154,23 @@ class TripTrackingService : Service(), LocationListener {
         if (getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
                 .getBoolean("paused", false)
         ) return
-        // Publish the real measured accuracy radius even for a rejected fix,
-        // so the interface shows measurement, not a decorative label.
+        // Publish the real measured accuracy radius even for a rejected
+        // fix, so the interface shows measurement, not a decorative
+        // label; but the dot itself moves only on an accepted stable
+        // fix. The old code published every fix's coordinates before
+        // the accuracy gate, so a coarse far fix jumped the dot.
         getSharedPreferences(LIVE_PREFS, MODE_PRIVATE).edit()
-            .putFloat("current_lat", location.latitude.toFloat())
-            .putFloat("current_lon", location.longitude.toFloat())
             .putFloat("accuracy_meters", if (location.hasAccuracy()) location.accuracy else -1f)
             .putLong("accuracy_at", System.currentTimeMillis())
             .putString("accuracy_profile", profile.id)
             .apply()
-        if (!location.hasAccuracy() || location.accuracy > profile.maxAccuracyMeters) return
+        locationFilter.maxAccuracyMeters = profile.maxAccuracyMeters
+        val fix = stableLocationFix(location) ?: return
+        if (!locationFilter.accept(fix, System.currentTimeMillis())) return
+        getSharedPreferences(LIVE_PREFS, MODE_PRIVATE).edit()
+            .putFloat("current_lat", location.latitude.toFloat())
+            .putFloat("current_lon", location.longitude.toFloat())
+            .apply()
         val prefs = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
         val previous = previousLocation
         var distance = prefs.getFloat("distance_meters", 0f)
@@ -263,7 +273,7 @@ class TripTrackingService : Service(), LocationListener {
             .putLong("started_at", 0L)
             .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
             .putString("route_points", "[]").commit()
-        previousLocation = null
+        previousLocation = null; locationFilter.reset()
     }
 
     private fun discardTrip() {
@@ -277,7 +287,7 @@ class TripTrackingService : Service(), LocationListener {
             .putLong("started_at", 0L)
             .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
             .putString("route_points", "[]").commit()
-        previousLocation = null
+        previousLocation = null; locationFilter.reset()
     }
 
     private fun createNotificationChannel() {

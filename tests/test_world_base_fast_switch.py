@@ -26,9 +26,9 @@ ASSET = ROOT / "app/src/main/assets/world-base.geojson"
 
 class WorldBaseTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 171", GRADLE)
-        self.assertIn('versionName = "1.170.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.170.0")', MAIN)
+        self.assertIn("versionCode = 172", GRADLE)
+        self.assertIn('versionName = "1.171.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.171.0")', MAIN)
 
     def test_asset_neighbours_sea_and_mask(self):
         self.assertLess(ASSET.stat().st_size, 400_000)

@@ -1,4 +1,4 @@
-"""1.170.0: Hilal asked to code a saved route as walking, car or
+"""1.171.0: Hilal asked to code a saved route as walking, car or
 bicycle, then clarified: at save the coding is immediate and
 automatic (from the recorded average speed, no choice delaying
 the save), and he edits it to any mode afterwards in Settings.
@@ -20,10 +20,10 @@ def suggested(avg):
 
 class SavedRouteModeCodingTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.170.0"', GRADLE)
-        self.assertIn("versionCode = 171", GRADLE)
+        self.assertIn('versionName = "1.171.0"', GRADLE)
+        self.assertIn("versionCode = 172", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.170.0", MAIN)
+        self.assertIn("الإصدار 1.171.0", MAIN)
 
     def test_suggestion_from_average_speed(self):
         self.assertEqual(suggested(3.5), "walking")

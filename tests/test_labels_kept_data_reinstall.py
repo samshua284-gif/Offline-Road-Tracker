@@ -6,8 +6,8 @@ MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageMan
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class T(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 171",GRADLE)
-        self.assertIn('versionName = "1.170.0"',GRADLE)
+        self.assertIn("versionCode = 172",GRADLE)
+        self.assertIn('versionName = "1.171.0"',GRADLE)
         self.assertIn("minSdk = 23",GRADLE)
         self.assertIn("MAP_LABEL_RULES_VERSION = 204",MGR)
     def test_ambient_clear_every_launch_awaited(self):
