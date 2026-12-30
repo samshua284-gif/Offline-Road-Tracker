@@ -6,8 +6,8 @@ MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageMan
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class T(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 157",GRADLE)
-        self.assertIn('versionName = "1.156.0"',GRADLE)
+        self.assertIn("versionCode = 158",GRADLE)
+        self.assertIn('versionName = "1.157.0"',GRADLE)
         self.assertIn("minSdk = 23",GRADLE)
         self.assertIn("MAP_LABEL_RULES_VERSION = 201",MGR)
     def test_derived_urls_unique_per_app_version(self):

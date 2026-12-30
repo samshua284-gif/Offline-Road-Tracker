@@ -1492,6 +1492,13 @@ private fun RoadTrackerApp(
     }
     var nearestBuiltInPlace by remember { mutableStateOf<OfflinePlaceResult?>(null) }
     var nearestLineLabel by remember { mutableStateOf<LineLabelChoice?>(null) }
+    // Exact tap selection: a written name's card data shows only
+    // when that written label itself was pressed, and an original
+    // label press never pulls in a written name kilometres away
+    // (field screenshots). Null written id = no written section.
+    var selectedUserPlaceId by remember { mutableStateOf<Long?>(null) }
+    var selectedBuiltInLabel by remember {
+        mutableStateOf<Triple<String, Double, Double>?>(null) }
     var lineLabelBeingEdited by remember { mutableStateOf<LineLabelChoice?>(null) }
     var lineEditAllMatching by remember { mutableStateOf(false) }
     var builtInBeingEdited by remember { mutableStateOf<OfflinePlaceResult?>(null) }
@@ -2666,6 +2673,8 @@ val installed = stream.use {
                 org.maplibre.geojson.Point.fromLngLat(
                     place.longitude, place.latitude)).apply {
                 addStringProperty("name", place.name.trim())
+                addStringProperty("kind", "written")
+                addNumberProperty("userPlaceId", place.id)
                 addStringProperty("color", place.colorHex)
                 addNumberProperty("textSize", place.textSizeSp)
             })
@@ -2679,6 +2688,7 @@ val installed = stream.use {
                 org.maplibre.geojson.Point.fromLngLat(
                     o.longitude, o.latitude)).apply {
                 addStringProperty("name", o.customName)
+                addStringProperty("kind", "edited-original")
                 addStringProperty("color", "#1F2A33")
                 addNumberProperty("textSize", 14f)
             })
@@ -4309,6 +4319,51 @@ val installed = stream.use {
                 // a waterway; a long press opens the full card
                 // anywhere (save/copy/add name, hide/edit).
                 fun handleMapPress(coordinate: LatLng, onlyWadi: Boolean): Boolean {
+                    // Exact label under the finger: query only the
+                    // rendered point labels around the press and
+                    // take the nearest anchor. A written name a
+                    // few kilometres away is not selected, and an
+                    // original label press selects the original.
+                    val pointSelection = runCatching {
+                        val screen = map.projection.toScreenLocation(coordinate)
+                        val ids = map.style?.layers.orEmpty().filter { layer ->
+                            layer.id == "user-names-live-labels" ||
+                                layer.id.startsWith("offline-place-labels-")
+                        }.map { it.id }
+                        if (ids.isEmpty()) null else {
+                            val rect = android.graphics.RectF(
+                                screen.x - 140f, screen.y - 56f,
+                                screen.x + 140f, screen.y + 56f)
+                            map.queryRenderedFeatures(rect, *ids.toTypedArray())
+                                .mapNotNull { feature ->
+                                    val name = feature.getStringProperty("name")
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: return@mapNotNull null
+                                    val point = feature.geometry() as?
+                                        org.maplibre.geojson.Point
+                                        ?: return@mapNotNull null
+                                    val anchor = map.projection.toScreenLocation(
+                                        LatLng(point.latitude(), point.longitude()))
+                                    val dx = (anchor.x - screen.x) / 140f
+                                    val dy = (anchor.y - screen.y) / 56f
+                                    val score = dx * dx + dy * dy
+                                    if (score > 1f) null else
+                                        Triple(score, name, feature)
+                                }.minByOrNull { it.first }?.let { (_, name, feature) ->
+                                    val point = feature.geometry() as
+                                        org.maplibre.geojson.Point
+                                    val kind = feature.getStringProperty("kind")
+                                    val userId = feature.getNumberProperty(
+                                        "userPlaceId")?.toLong()
+                                    Triple(
+                                        if (kind == "written") userId else null,
+                                        if (kind == "written") null else
+                                            Triple(name, point.latitude(),
+                                                point.longitude()),
+                                        name)
+                                }
+                        }
+                    }.getOrNull()
                     val lineLabel = runCatching {
                         val screen = map.projection.toScreenLocation(coordinate)
                         val layers = map.style?.layers.orEmpty()
@@ -4505,12 +4560,18 @@ val installed = stream.use {
                             else -> null
                         }
                     }.getOrNull()
-                    if (onlyWadi && lineLabel?.sourceLayer != "waterways") {
+                    if (onlyWadi && lineLabel?.sourceLayer != "waterways" &&
+                        pointSelection == null) {
                         return false
                     }
                     selectedMapCoordinate = coordinate
+                    selectedUserPlaceId = pointSelection?.first
+                    selectedBuiltInLabel = pointSelection?.second
                     nearestBuiltInPlace = null
-                    nearestLineLabel = lineLabel
+                    // A written label press shows that written name
+                    // alone; a line/original press shows its own.
+                    nearestLineLabel = if (selectedUserPlaceId != null)
+                        null else lineLabel
                     Thread {
                         val nearest = runCatching {
                             offlinePlaceDatabase.nearestPlace(
@@ -6286,15 +6347,11 @@ val installed = stream.use {
                                 }
                                 Button(
                                     onClick = {
-                                        val targetName = savedPlaces.minByOrNull { place ->
-                                            val dLat = place.latitude - coordinate.latitude
-                                            val dLon = (place.longitude - coordinate.longitude) * 0.92
-                                            dLat * dLat + dLon * dLon
-                                        }?.takeIf { place ->
-                                            val dLat = place.latitude - coordinate.latitude
-                                            val dLon = (place.longitude - coordinate.longitude) * 0.92
-                                            kotlin.math.sqrt(dLat * dLat + dLon * dLon) <= 0.03
-                                        }?.name ?: nearestBuiltInPlace?.displayName
+                                        val targetName = savedPlaces.firstOrNull {
+                                            it.id == selectedUserPlaceId
+                                        }?.name ?: selectedBuiltInLabel?.first
+                                            ?: nearestLineLabel?.displayName
+                                            ?: nearestBuiltInPlace?.displayName
                                             ?: "النقطة المحددة"
                                         startGoTo(targetName, coordinate)
                                     },
@@ -6307,14 +6364,8 @@ val installed = stream.use {
                                     Text("الاتجاه إلى هنا",
                                         style = MaterialTheme.typography.labelMedium)
                                 }
-                                val nearestUserPlace = savedPlaces.minByOrNull { place ->
-                                    val dLat = place.latitude - coordinate.latitude
-                                    val dLon = (place.longitude - coordinate.longitude) * 0.92
-                                    dLat * dLat + dLon * dLon
-                                }?.takeIf { place ->
-                                    val dLat = place.latitude - coordinate.latitude
-                                    val dLon = (place.longitude - coordinate.longitude) * 0.92
-                                    kotlin.math.sqrt(dLat * dLat + dLon * dLon) <= 0.03
+                                val nearestUserPlace = savedPlaces.firstOrNull {
+                                    it.id == selectedUserPlaceId
                                 }
                                 nearestUserPlace?.let { userPlace ->
                                     Text("اسم أضفته أنت: " + userPlace.name +
@@ -6424,10 +6475,16 @@ val installed = stream.use {
                                     }
                                 }
                                 nearestBuiltInPlace?.takeIf { builtIn ->
-                                    nearestLineLabel == null ||
+                                    selectedUserPlaceId == null &&
+                                    (selectedBuiltInLabel == null ||
+                                        (kotlin.math.abs(builtIn.latitude -
+                                            selectedBuiltInLabel!!.second) <= 0.02 &&
+                                         kotlin.math.abs(builtIn.longitude -
+                                            selectedBuiltInLabel!!.third) <= 0.02)) &&
+                                    (nearestLineLabel == null ||
                                         OfflinePlaceSearchDatabase.normalize(builtIn.displayName) !=
                                         OfflinePlaceSearchDatabase.normalize(
-                                            nearestLineLabel!!.displayName)
+                                            nearestLineLabel!!.displayName))
                                 }?.let { builtIn ->
                                     val existingOverride = nameOverrides.firstOrNull {
                                         it.key == overrideKeyFor(builtIn)
@@ -8698,7 +8755,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.156.0")
+                        Text("الإصدار 1.157.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

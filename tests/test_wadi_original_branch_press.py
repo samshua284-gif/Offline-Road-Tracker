@@ -20,8 +20,10 @@ class WadiOriginalBranchPressTest(unittest.TestCase):
         self.assertIn("handleMapPress(coordinate, onlyWadi = true)", MAIN)
         self.assertIn("map.addOnMapLongClickListener", MAIN)
         self.assertIn("handleMapPress(coordinate, onlyWadi = false)", MAIN)
-        # A plain tap away from a waterway does not open the card.
-        self.assertIn('if (onlyWadi && lineLabel?.sourceLayer != "waterways")', MAIN)
+        # A plain tap away from any exact name does not open the card;
+        # tapping an original or written label opens its own card.
+        self.assertIn('if (onlyWadi && lineLabel?.sourceLayer != "waterways" &&', MAIN)
+        self.assertIn("pointSelection == null", MAIN)
 
     def test_connected_geometry_finds_original_branch(self):
         self.assertIn('"offline-waterway-lines"', MAIN)
@@ -53,9 +55,9 @@ class WadiOriginalBranchPressTest(unittest.TestCase):
         self.assertIn('"وادي $name"', DB)
 
     def test_version(self):
-        self.assertIn("versionCode = 157", GRADLE)
-        self.assertIn('versionName = "1.156.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.156.0")', MAIN)
+        self.assertIn("versionCode = 158", GRADLE)
+        self.assertIn('versionName = "1.157.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.157.0")', MAIN)
 
 
 if __name__ == "__main__":
