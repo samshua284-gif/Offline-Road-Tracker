@@ -41,6 +41,13 @@ class HybridTests(unittest.TestCase):
                 m=json.loads(z.read("manifest.json")); self.assertEqual(m["layerType"],"hybrid")
                 self.assertEqual(len(m["assets"]),3); self.assertTrue(any(n.startswith("glyphs/") for n in z.namelist()))
                 self.assertEqual(m["dataUpdatedAt"],"2026.12.25")
+    def test_consume_sources_frees_downloaded_zips(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t); make(p/"r.zip","road"); make(p/"s.zip","satellite")
+            build(p/"r.zip",p/"s.zip",p/"h.zip",consume_sources=True)
+            self.assertFalse((p/"r.zip").exists())
+            self.assertFalse((p/"s.zip").exists())
+            self.assertTrue((p/"h.zip").exists())
     def test_rejects_wrong_layer(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)/"x.zip"; make(p,"satellite")

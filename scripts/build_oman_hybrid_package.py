@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a Hybrid package by combining the verified Oman Road and Satellite packages."""
-import argparse, datetime as dt, hashlib, json, urllib.request, zipfile
+import argparse, datetime as dt, hashlib, json, shutil, urllib.request, zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -9,25 +9,44 @@ LIMIT=2*1024*1024*1024
 
 def sha(data): return hashlib.sha256(data).hexdigest()
 
-def pmtiles(data, role):
+def pmtiles(data, role, total_size=None):
     if len(data)<127 or data[:7]!=b"PMTiles" or data[7]!=3: raise ValueError("Source is not PMTiles v3")
     u=lambda n:int.from_bytes(data[n:n+8],"little")
     a,b,c,d,e,f,g,h=u(8),u(16),u(24),u(32),u(40),u(48),u(56),u(64)
-    size=len(data)
+    size=total_size if total_size is not None else len(data)
     if not (a>=127 and a<=size and 0<b<=size-a and c>=a+b and c<=size and 0<d<=size-c and e>=c+d and e<=size and 0<=f<=size-e and g>=e+f and g<=size and 0<=h<=size-g and u(72)>0):
         raise ValueError("PMTiles header sections are invalid")
     if role=="vector" and data[99]!=1: raise ValueError("Road archive is not MVT")
     if role=="raster" and data[99] not in (2,3,4,5): raise ValueError("Satellite archive is not raster")
     if data[100]>data[101] or data[101]>22: raise ValueError("Invalid PMTiles zoom range")
 
+def _stream_sha(stream):
+    h=hashlib.sha256(); head=b""; size=0
+    while True:
+        chunk=stream.read(1024*1024)
+        if not chunk: break
+        if len(head)<130: head+=chunk[:130-len(head)]
+        size+=len(chunk); h.update(chunk)
+    return h.hexdigest(),size,head
+
 def read_package(path, layer):
+    """Validate by streaming; never hold a whole source package in RAM."""
     if path.stat().st_size>LIMIT: raise ValueError("Source package exceeds size limit")
+    inventory={}
     with zipfile.ZipFile(path) as z:
-        if z.testzip() is not None: raise ValueError("Source package CRC failure")
         names=z.namelist()
         if len(names)!=len(set(names)): raise ValueError("Duplicate source package paths")
-        files={n:z.read(n) for n in names if not n.endswith("/")}
-    manifest=json.loads(files["manifest.json"])
+        for info in z.infolist():
+            if info.is_dir(): continue
+            # Reading to EOF also verifies the entry CRC.
+            with z.open(info) as stream:
+                digest,size,head=_stream_sha(stream)
+            if size!=info.file_size: raise ValueError("Source package entry size mismatch: "+info.filename)
+            inventory[info.filename]={"sha256":digest,"size":size,"head":head}
+        manifest_info=inventory.get("manifest.json")
+        if manifest_info is None or manifest_info["size"]>16*1024*1024:
+            raise ValueError("Source package manifest missing or too large")
+        manifest=json.loads(z.read("manifest.json"))
     if manifest.get("packageSchemaVersion")!=1 or manifest.get("region")!="OM" or manifest.get("layerType")!=layer:
         raise ValueError("Source package manifest type/schema/region mismatch")
     assets=manifest.get("assets")
@@ -35,17 +54,17 @@ def read_package(path, layer):
     expected="vector" if layer=="road" else "raster"
     for item in assets:
         name=item.get("file","")
-        data=files.get("assets/"+name)
-        if not name or ".." in Path(name).parts or data is None or sha(data)!=item.get("sha256") or item.get("role")!=expected:
+        entry=inventory.get("assets/"+name)
+        if not name or ".." in Path(name).parts or entry is None or entry["sha256"]!=item.get("sha256") or item.get("role")!=expected:
             raise ValueError("Source asset missing, unsafe, wrong role, or hash mismatch: "+str(name))
-        pmtiles(data,expected)
+        pmtiles(entry["head"],expected,entry["size"])
     if layer=="road":
         glyphs=manifest.get("glyphs")
         if not isinstance(glyphs,dict) or not glyphs.get("files"): raise ValueError("Road glyph inventory missing")
         for item in glyphs["files"]:
-            data=files.get(item.get("file",""))
-            if data is None or sha(data)!=item.get("sha256"): raise ValueError("Road glyph checksum mismatch")
-    return manifest,files
+            entry=inventory.get(item.get("file",""))
+            if entry is None or entry["sha256"]!=item.get("sha256"): raise ValueError("Road glyph checksum mismatch")
+    return manifest,inventory
 
 def sources_merge(a,b):
     out={}; satellite_ids={}
@@ -98,26 +117,26 @@ def hybrid_version(road_version,sat_version):
         return ".".join(base.split(".")[:3])+"."+str(max(revisions))
     return base
 
-def build(road_path,sat_path,out_path):
+def build(road_path,sat_path,out_path,consume_sources=False):
     road,rf=read_package(road_path,"road")
     sat,sf=read_package(sat_path,"satellite")
     sources,satellite_source_ids=sources_merge(road.get("sources",[]),sat.get("sources",[]))
     ids={x["id"] for x in sources}; assets=[]; payload={}
-    for manifest,files,role in ((road,rf,"vector"),(sat,sf,"raster")):
+    for manifest,files,role,source_path in ((road,rf,"vector",road_path),(sat,sf,"raster",sat_path)):
         for original in manifest["assets"]:
             item=dict(original); item["role"]=role
             if role=="raster": item["sourceId"]=satellite_source_ids[item["sourceId"]]
             if item.get("sourceId") not in ids: raise ValueError("Asset references unknown source")
             name=item["file"]; dest="assets/"+name
             if dest in payload: raise ValueError("Asset filename collision")
-            payload[dest]=files[dest]; assets.append(item)
+            payload[dest]=(source_path,dest,files[dest]["size"]); assets.append(item)
     if sum(x["role"]=="vector" for x in assets)<1 or sum(x["role"]=="raster" for x in assets)!=1 or len(assets)>20:
         raise ValueError("Hybrid requires one raster and one or more vector assets (maximum twenty total)")
     glyphs=road["glyphs"]
     for item in glyphs["files"]:
         name=item["file"]
         if name in payload or name not in rf: raise ValueError("Missing/duplicate glyph")
-        payload[name]=rf[name]
+        payload[name]=(road_path,name,rf[name]["size"])
     manifest={"packageSchemaVersion":1,"packageId":"oman-hybrid-sentinel2-osm",
       "version":hybrid_version(road["version"],sat["version"]),
       "dataUpdatedAt":max(
@@ -130,23 +149,48 @@ def build(road_path,sat_path,out_path):
        "roadDataQuality":road.get("dataQuality",{}),"satelliteDataQuality":sat.get("dataQuality",{}),
        "coverageNote":"Hybrid coverage is limited by source package coverage; satellite transparency and verified road labels are preserved."}}
     out_path.parent.mkdir(parents=True,exist_ok=True); tmp=out_path.with_suffix(out_path.suffix+".tmp")
+    tmp.unlink(missing_ok=True)  # stale duplicate from a failed run
+    payload_bytes=sum(size for _src,_name,size in payload.values())
+    reclaimable=sum(Path(x).stat().st_size for x in (road_path,sat_path)) if consume_sources else 0
+    free=shutil.disk_usage(out_path.parent).free
+    print(f"Disk free before hybrid ZIP: {free} bytes; payload {payload_bytes}; reclaimable sources {reclaimable}",flush=True)
+    if free+reclaimable < payload_bytes+16*1024*1024:
+        raise OSError("Not enough disk space for hybrid ZIP packaging")
     try:
-        with zipfile.ZipFile(tmp,"w",compression=zipfile.ZIP_STORED) as z:
+        with zipfile.ZipFile(tmp,"w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
             z.writestr("manifest.json",json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
-            for n,d in payload.items(): z.writestr(n,d)
+            # Stream entry-to-entry grouped by source.  Downloaded
+            # sources are deleted as soon as their entries are copied,
+            # so source ZIPs + hybrid ZIP do not all peak together.
+            for source_path in (road_path,sat_path):
+                entries=[(dest,name) for dest,(src,name,_size) in payload.items() if src==source_path]
+                if entries:
+                    with zipfile.ZipFile(source_path) as zin:
+                        for dest,name in entries:
+                            info=zipfile.ZipInfo(dest,date_time=(1980,1,1,0,0,0))
+                            info.compress_type=zipfile.ZIP_STORED
+                            info.external_attr=0o600<<16
+                            with zin.open(name) as src,z.open(info,"w",force_zip64=True) as dst:
+                                shutil.copyfileobj(src,dst,1024*1024)
+                if consume_sources:
+                    Path(source_path).unlink(missing_ok=True)
         with zipfile.ZipFile(tmp) as z:
-            if z.testzip() is not None: raise ValueError("Hybrid ZIP CRC failure")
             stored=json.loads(z.read("manifest.json"))
             if stored!=manifest: raise ValueError("Hybrid manifest verification failed")
             for item in assets:
-                if sha(z.read("assets/"+item["file"]))!=item["sha256"]: raise ValueError("Hybrid asset hash mismatch")
+                with z.open("assets/"+item["file"]) as stream:
+                    digest,_size,_head=_stream_sha(stream)
+                if digest!=item["sha256"]: raise ValueError("Hybrid asset hash mismatch")
             for item in glyphs["files"]:
-                if sha(z.read(item["file"]))!=item["sha256"]: raise ValueError("Hybrid glyph hash mismatch")
+                with z.open(item["file"]) as stream:
+                    digest,_size,_head=_stream_sha(stream)
+                if digest!=item["sha256"]: raise ValueError("Hybrid glyph hash mismatch")
             expected={"manifest.json"}|{"assets/"+x["file"] for x in assets}|{x["file"] for x in glyphs["files"]}
             if set(z.namelist())!=expected: raise ValueError("Hybrid package inventory mismatch")
         tmp.replace(out_path)
     finally: tmp.unlink(missing_ok=True)
-    return {"package":str(out_path),"packageBytes":out_path.stat().st_size,"sha256":sha(out_path.read_bytes()),
+    with out_path.open("rb") as stream: package_sha,_size,_head=_stream_sha(stream)
+    return {"package":str(out_path),"packageBytes":out_path.stat().st_size,"sha256":package_sha,
       "assets":[{"file":x["file"],"role":x["role"]} for x in assets],"glyphCount":len(glyphs["files"])}
 
 def main():
@@ -175,5 +219,5 @@ def main():
     else:
         if not a.road_package or not a.satellite_package: p.error("provide --download-dir or both source package paths")
         road,sat=a.road_package,a.satellite_package
-    print(json.dumps(build(road,sat,a.output),ensure_ascii=False,indent=2))
+    print(json.dumps(build(road,sat,a.output,consume_sources=bool(a.download_dir)),ensure_ascii=False,indent=2))
 if __name__=="__main__": main()
