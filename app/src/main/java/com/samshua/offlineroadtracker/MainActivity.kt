@@ -5368,7 +5368,8 @@ val installed = stream.use {
                 }
             }
             tripPaused = active && live.getBoolean("paused", false)
-            tripDistanceMeters = live.getFloat("distance_meters", tripDistanceMeters)
+            tripDistanceMeters = if (active) live.getFloat("distance_meters", tripDistanceMeters)
+                else if (displayedSavedTrip == null) 0f else tripDistanceMeters
             tripSpeedKmh = live.getFloat("speed_kmh", 0f)
             if (!showAccuracySettings) {
                 liveAccuracyMeters = live.getFloat("accuracy_meters", liveAccuracyMeters)
@@ -6934,7 +6935,7 @@ val installed = stream.use {
                                 }
                             }
                             }
-                            if (!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null && routePoints.size >= 2) {
+                            if (!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null && displayedSavedTrip != null && routePoints.size >= 2) {
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -7488,7 +7489,14 @@ val installed = stream.use {
                                 .setAction(TripTrackingService.ACTION_STOP)
                                 .putExtra(TripTrackingService.EXTRA_ROUTE_NAME, routeNameDraft.trim())
                         )
+                        // Saved: the panel returns clean at once.
+                        // Hide/delete belong to an opened saved
+                        // route, not to the just-saved recording.
+                        routePoints = emptyList()
+                        displayedSavedTrip = null
                         tripSpeedKmh = 0f
+                        tripDistanceMeters = 0f
+                        tripSeconds = 0
                         locationMessage = "تم إيقاف التسجيل وحفظ الطريق"
                     }) { Text("حفظ الطريق") }
                 },
@@ -8911,7 +8919,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.161.0")
+                        Text("الإصدار 1.162.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

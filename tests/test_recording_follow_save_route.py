@@ -51,9 +51,9 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 162", GRADLE)
-        self.assertIn('versionName = "1.161.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.161.0")', MAIN)
+        self.assertIn("versionCode = 163", GRADLE)
+        self.assertIn('versionName = "1.162.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.162.0")', MAIN)
 
 
 if __name__ == "__main__":
@@ -62,7 +62,7 @@ if __name__ == "__main__":
 
 class DeleteRouteTest(unittest.TestCase):
     def test_hide_delete_controls_visible(self):
-        self.assertIn('if (!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null && routePoints.size >= 2)', MAIN)
+        self.assertIn('if (!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null && displayedSavedTrip != null && routePoints.size >= 2)', MAIN)
         self.assertGreaterEqual(MAIN.count('"حذف المسار"'), 4)
         self.assertIn('"إخفاء المسار"', MAIN)
         self.assertIn('title = { Text("حذف المسار؟") }', MAIN)

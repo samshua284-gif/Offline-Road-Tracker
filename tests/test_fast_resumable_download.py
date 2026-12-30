@@ -8,9 +8,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 
 class FastDownloadTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 162", GRADLE)
-        self.assertIn('versionName = "1.161.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.161.0")', MAIN)
+        self.assertIn("versionCode = 163", GRADLE)
+        self.assertIn('versionName = "1.162.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.162.0")', MAIN)
     def test_parallel_ranges(self):
         self.assertIn("PARALLEL_CONNECTIONS = 8", DL)
         self.assertIn('"bytes=0-0"', DL)               # probe learns size + ranges

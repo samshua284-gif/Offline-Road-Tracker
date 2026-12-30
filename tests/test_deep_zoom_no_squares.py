@@ -33,8 +33,8 @@ class DeepZoomNoSquaresTest(unittest.TestCase):
         self.assertIn('.put("raster-resampling", "linear")', MGR)
         self.assertIn('.put("raster-fade-duration", 100)', MGR)
     def test_version(self):
-        self.assertIn("versionCode = 162", GRADLE)
-        self.assertIn('versionName = "1.161.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.161.0")', MAIN)
+        self.assertIn("versionCode = 163", GRADLE)
+        self.assertIn('versionName = "1.162.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.162.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

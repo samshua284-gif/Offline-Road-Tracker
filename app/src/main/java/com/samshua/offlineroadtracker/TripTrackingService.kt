@@ -248,9 +248,16 @@ class TripTrackingService : Service(), LocationListener {
             }
             history.edit().putString("items", updated.toString()).commit()
         }
+        // Hilal: after saving, hide/delete route stayed in the
+        // panel with the old distance and duration. The saved
+        // route carries its own points in history, so clear the
+        // live copy exactly like discard: no line, no stats and
+        // no panel buttons until a saved route is opened.
         live.edit().putBoolean("active", false).putBoolean("paused", false)
-            .putLong("pause_started_at", 0L)
-            .putFloat("speed_kmh", 0f).commit()
+            .putLong("paused_total_ms", 0L).putLong("pause_started_at", 0L)
+            .putLong("started_at", 0L)
+            .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
+            .putString("route_points", "[]").commit()
         previousLocation = null
     }
 

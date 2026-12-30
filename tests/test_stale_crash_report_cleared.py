@@ -5,9 +5,9 @@ GRADLE = (ROOT/'app/build.gradle.kts').read_text()
 
 class StaleCrashReportCleared(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 162', GRADLE)
-        self.assertIn('versionName = "1.161.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.161.0")', MAIN)
+        self.assertIn('versionCode = 163', GRADLE)
+        self.assertIn('versionName = "1.162.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.162.0")', MAIN)
         self.assertIn('minSdk = 23', GRADLE)
 
     def test_regex_fix_still_present(self):

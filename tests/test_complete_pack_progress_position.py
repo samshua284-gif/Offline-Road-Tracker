@@ -26,8 +26,8 @@ class CompletePackProgressPositionTest(unittest.TestCase):
 
     def test_version_bumped(self):
         gradle = (ROOT / "app/build.gradle.kts").read_text()
-        self.assertIn('versionName = "1.161.0"', gradle)
-        self.assertIn("versionCode = 162", gradle)
+        self.assertIn('versionName = "1.162.0"', gradle)
+        self.assertIn("versionCode = 163", gradle)
 
 if __name__ == "__main__":
     unittest.main()

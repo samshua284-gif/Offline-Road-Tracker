@@ -5,9 +5,9 @@ MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').r
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class LightWhiteHaloTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 162',GRADLE)
-        self.assertIn('versionName = "1.161.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.161.0")',MAIN)
+        self.assertIn('versionCode = 163',GRADLE)
+        self.assertIn('versionName = "1.162.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.162.0")',MAIN)
     def test_written_name_light_white_halo(self):
         block=MAIN.split('val overlay =')[1].split('val suppressed')[0]
         self.assertIn('textHaloWidth(0.9f)',block)
