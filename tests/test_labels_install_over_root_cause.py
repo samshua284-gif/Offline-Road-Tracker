@@ -15,7 +15,8 @@ class T(unittest.TestCase):
         # no cache keyed by their file:// URL can serve stale
         # bytes after an install-over upgrade.
         self.assertIn('"bundled-glyphs-v" + MAP_LABEL_RULES_VERSION +\n                        "-" + appVersion',MGR)
-        self.assertIn('"|" + currentAppVersionCode()',MAIN)
+        self.assertIn('"|" + currentAppVersionCode(context)',MAIN)
+        self.assertIn('private fun currentAppVersionCode(\n    context: android.content.Context',MAIN)
     def test_ambient_cache_cleared_on_upgrade(self):
         self.assertIn("clearAmbientCache",MAIN)
         self.assertIn("mbgl-offline.db",MAIN)

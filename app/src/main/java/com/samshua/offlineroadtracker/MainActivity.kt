@@ -286,6 +286,19 @@ private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNigh
     }
 }
 
+// Shared by MainActivity and the RoadTrackerApp composable: the
+// composable is not inside the activity, so it passes its Context
+// explicitly instead of calling an activity member (compile error:
+// unresolved currentAppVersionCode in the labels-file key).
+private fun currentAppVersionCode(
+    context: android.content.Context
+): Long = runCatching {
+    val info = context.packageManager.getPackageInfo(
+        context.packageName, 0)
+    if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode
+    else @Suppress("DEPRECATION") info.versionCode.toLong()
+}.getOrDefault(0L)
+
 private const val PLACES_SEED_VERSION = 124
 
 // Geographic selection-box scale: pixel size comes from the map's own
@@ -643,11 +656,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun currentAppVersionCode(): Long = runCatching {
-        val info = packageManager.getPackageInfo(packageName, 0)
-        if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode
-        else @Suppress("DEPRECATION") info.versionCode.toLong()
-    }.getOrDefault(0L)
+    private fun currentAppVersionCode(): Long =
+        currentAppVersionCode(this)
 
     private fun currentAppVersionName(): String = runCatching {
         packageManager.getPackageInfo(packageName, 0).versionName ?: ""
@@ -3559,7 +3569,7 @@ val installed = stream.use {
         // after an install-over upgrade.
         val key = placeLabelsVersion.toString() + "|" +
             PLACES_SEED_VERSION + "|" + MAP_LABEL_RULES_VERSION +
-            "|" + currentAppVersionCode()
+            "|" + currentAppVersionCode(context)
         if (placeLabelsFileCache[0] == key) return@synchronized placeLabelsFileCache[1]
         // Across restarts too: the labels file for this exact data
         // version is remembered, so the first layer switch after
