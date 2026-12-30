@@ -2307,6 +2307,12 @@ val installed = stream.use {
         meters >= 100.0 -> String.format(Locale.US, "%.0f متر", meters)
         else -> String.format(Locale.US, "%.0f متر", meters)
     }
+    // Recording distance is stored in metres. Below one kilometre
+    // show whole metres (80 متر), never 0.08 كم, so a short walk
+    // reads plainly; from one kilometre show kilometres.
+    fun tripDistanceText(meters: Float): String =
+        if (meters < 1000f) String.format(Locale.US, "%.0f متر", meters)
+        else String.format(Locale.US, "%.2f كم", meters / 1000f)
     fun goToDurationText(seconds: Long): String = when {
         seconds < 60L -> "أقل من دقيقة"
         seconds < 3600L -> String.format(
@@ -6981,7 +6987,7 @@ val installed = stream.use {
                                         color = Color(0xFF616161))
                                 }
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(String.format(Locale.US, "%.2f كم", tripDistanceMeters / 1000f),
+                                    Text(tripDistanceText(tripDistanceMeters),
                                         style = MaterialTheme.typography.titleMedium)
                                     Text("مسافة", style = MaterialTheme.typography.bodySmall,
                                         color = Color(0xFF616161))
@@ -7578,9 +7584,9 @@ val installed = stream.use {
                     Text(
                         String.format(
                             Locale.US,
-                            "%s\\nالمسافة: %.2f كم\\nالمدة: %02d:%02d:%02d\\nمتوسط السرعة: %.1f كم/س",
+                            "%s\\nالمسافة: %s\\nالمدة: %02d:%02d:%02d\\nمتوسط السرعة: %.1f كم/س",
                             trip.savedAt,
-                            trip.distanceMeters / 1000f,
+                            tripDistanceText(trip.distanceMeters),
                             trip.durationSeconds / 3600,
                             (trip.durationSeconds % 3600) / 60,
                             trip.durationSeconds % 60,
@@ -7671,8 +7677,8 @@ val installed = stream.use {
                                     },
                                     supportingContent = {
                                         Text(String.format(
-                                            Locale.US, "%.2f كم • %02d:%02d:%02d • متوسط %.1f كم/س",
-                                            item.distanceMeters / 1000f,
+                                            Locale.US, "%s • %02d:%02d:%02d • متوسط %.1f كم/س",
+                                            tripDistanceText(item.distanceMeters),
                                             item.durationSeconds / 3600,
                                             (item.durationSeconds % 3600) / 60,
                                             item.durationSeconds % 60,
@@ -8318,8 +8324,8 @@ val installed = stream.use {
                                             headlineContent = { Text(item.name.ifBlank { "رحلة ${index + 1}" } + " • ${item.savedAt}") },
                                             supportingContent = {
                                                 Text(String.format(
-                                                    Locale.US, "%.2f كم • %02d:%02d:%02d • متوسط %.1f كم/س",
-                                                    item.distanceMeters / 1000f,
+                                                    Locale.US, "%s • %02d:%02d:%02d • متوسط %.1f كم/س",
+                                                    tripDistanceText(item.distanceMeters),
                                                     item.durationSeconds / 3600,
                                                     (item.durationSeconds % 3600) / 60,
                                                     item.durationSeconds % 60,
@@ -8919,7 +8925,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.162.0")
+                        Text("الإصدار 1.163.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

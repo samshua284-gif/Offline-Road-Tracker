@@ -5,8 +5,8 @@ MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageMan
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class LayerSwitchNoHangTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.162.0"',GRADLE);self.assertIn("versionCode = 163",GRADLE)
-        self.assertIn("الإصدار 1.162.0",MAIN)
+        self.assertIn('versionName = "1.163.0"',GRADLE);self.assertIn("versionCode = 164",GRADLE)
+        self.assertIn("الإصدار 1.163.0",MAIN)
     def test_no_global_lock_around_layer_builds(self):
         self.assertIn("styleBuildLocks",MGR)
         self.assertIn("val installInFlight",MGR)

@@ -6,9 +6,9 @@ BACKUP=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/BackupManager.kt'
 GRADLE=(ROOT/'app/build.gradle.kts').read_text(encoding='utf-8')
 class HaloAttachedTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 163',GRADLE)
-        self.assertIn('versionName = "1.162.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.162.0")',MAIN)
+        self.assertIn('versionCode = 164',GRADLE)
+        self.assertIn('versionName = "1.163.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.163.0")',MAIN)
         self.assertIn('minSdk = 23',GRADLE)
     def test_no_blur_scattering_halo(self):
         block=MAIN.split('val overlay =')[1].split('val suppressed')[0]
