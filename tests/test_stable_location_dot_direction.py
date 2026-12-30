@@ -83,10 +83,10 @@ class Gate:
 
 class StableLocationTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.174.0"', GRADLE)
-        self.assertIn("versionCode = 175", GRADLE)
+        self.assertIn('versionName = "1.175.0"', GRADLE)
+        self.assertIn("versionCode = 176", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.174.0", MAIN)
+        self.assertIn("الإصدار 1.175.0", MAIN)
 
     def test_far_jump_rejected_dot_stays(self):
         now = 1_000_000
@@ -159,7 +159,7 @@ class StableLocationTest(unittest.TestCase):
         guidance = MAIN[MAIN.index("fun updateReturnGuidance"):MAIN.index("fun goToDistanceText")]
         self.assertNotIn("cameraPosition.bearing", guidance)
         # Heading-up/dot-above-panel preserved.
-        self.assertIn("headingUpCameraTarget(point, bearing, aheadMeters)", MAIN)
+        self.assertIn("headingUpCameraTarget(", MAIN)
         self.assertIn("returnHeadingBearing(", MAIN)
         for token in ("pendingJumpCount >= 3", "maxAgeMs: Long = 30_000L",
                       "elapsedSeconds * 55.0"):

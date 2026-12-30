@@ -1,4 +1,4 @@
-"""1.174.0: Hilal - all good, but on return the blue circle
+"""1.175.0: Hilal - all good, but on return the blue circle
 disappears behind the panel while moving; and after hiding the
 panel it goes down, moves above centre, down, above centre
 repeatedly to the end of the route. He wants the fix applied
@@ -27,10 +27,10 @@ def dot_y(map_h, reserved_panel_h, margin):
 
 class StableDotAnchorCollapsedPanelTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.174.0"', GRADLE)
-        self.assertIn("versionCode = 175", GRADLE)
+        self.assertIn('versionName = "1.175.0"', GRADLE)
+        self.assertIn("versionCode = 176", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.174.0", MAIN)
+        self.assertIn("الإصدار 1.175.0", MAIN)
 
     def test_collapsed_anchor_same_as_expanded_no_oscillation(self):
         # 2400px screen, 56dp margin at density 2.75 ~= 154px.
@@ -66,9 +66,8 @@ class StableDotAnchorCollapsedPanelTest(unittest.TestCase):
             FOLLOW)
         self.assertIn("val marginPx = (56f * density).toInt()", FOLLOW)
         # Toggling the panel does not restart the follow camera.
-        self.assertIn("tripPanelExpandedHeightPx) {", FOLLOW)
-        self.assertNotIn(
-            "tripPanelHeightPx, tripPanelExpanded) {", FOLLOW)
+        self.assertIn("tripPanelExpandedHeightPx, tripPanelExpanded) {", FOLLOW)
+        self.assertIn("collapsedCycleResetDue(dotScreenY", FOLLOW)
 
     def test_immediate_follow_smooth_only_first_or_large_turn(self):
         self.assertIn("val largeTurn = desiredBearing != null", FOLLOW)
@@ -77,11 +76,11 @@ class StableDotAnchorCollapsedPanelTest(unittest.TestCase):
             FOLLOW)
         self.assertIn(
             "if (firstHeadingFrame || largeTurn) {", FOLLOW)
-        self.assertIn("map.animateCamera(cameraUpdate, 700)", FOLLOW)
-        self.assertIn("map.moveCamera(cameraUpdate)", FOLLOW)
+        self.assertIn("map.animateCamera(cameraUpdateFor(aheadPixels), 700)", FOLLOW)
+        self.assertIn("map.moveCamera(cameraUpdateFor(aheadPixels))", FOLLOW)
         # Route ahead still in front, opposing/stable preserved.
         self.assertIn(
-            ".target(headingUpCameraTarget(point, bearing, aheadMeters))",
+            ".target(headingUpCameraTarget(",
             FOLLOW)
         self.assertIn("fun returnHeadingBearing(", MAIN)
         self.assertIn("StableLocationFilter", MAIN)

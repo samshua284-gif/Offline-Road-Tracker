@@ -6,10 +6,10 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class LabelsUpdateKeptData(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 175", GRADLE)
-        self.assertIn('versionName = "1.174.0"', GRADLE)
+        self.assertIn("versionCode = 176", GRADLE)
+        self.assertIn('versionName = "1.175.0"', GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.174.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.175.0")', MAIN)
 
     def test_fresh_derived_urls_and_reseed_on_update(self):
         self.assertIn("MAP_LABEL_RULES_VERSION = 204", MGR)

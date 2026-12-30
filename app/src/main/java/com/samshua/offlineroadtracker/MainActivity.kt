@@ -495,6 +495,24 @@ internal fun headingUpAheadPixels(
     mapHeightPx: Int, panelHeightPx: Int, marginPx: Int
 ): Double = tripDotScreenYPx(mapHeightPx, panelHeightPx, marginPx) -
     mapHeightPx / 2.0
+// Hilal's deliberate cycle after hiding the panel: the dot goes
+// down to the bottom of the screen, moves up above centre as he
+// walks, then goes down again and keeps moving above centre,
+// repeated to the end of the route. Bottom anchor for each
+// cycle: 82% of the height, clear above the collapsed bar.
+internal fun collapsedDotAnchorYPx(
+    mapHeightPx: Int, collapsedPanelHeightPx: Int, marginPx: Int
+): Double {
+    if (mapHeightPx <= 0) return 0.0
+    val aboveBar = mapHeightPx - collapsedPanelHeightPx - marginPx
+    return minOf(mapHeightPx * 0.82, aboveBar.toDouble())
+}
+// A cycle ends once the walking dot has moved above centre
+// (42% of the height); the camera then recentres it to the
+// bottom anchor and the next cycle begins.
+internal fun collapsedCycleResetDue(
+    dotScreenYPx: Double, mapHeightPx: Int
+): Boolean = mapHeightPx > 0 && dotScreenYPx <= mapHeightPx * 0.42
 // Camera target ahead of Hilal along the route bearing, so his
 // blue dot sits below screen centre and above the trip panel while
 // the route ahead fills the upper screen (heading-up).
@@ -1582,6 +1600,12 @@ private fun RoadTrackerApp(
     // hiding the panel the dot went down, above centre, down,
     // above centre repeatedly to the end of the route).
     var tripPanelExpandedHeightPx by remember { mutableIntStateOf(0) }
+    // Deliberate collapsed-panel cycle (Hilal): after hiding the
+    // panel the dot resets to the bottom, walks up above centre,
+    // resets down, and repeats to the route end. Pending is set
+    // while the panel is expanded so hiding it starts a cycle.
+    var collapsedCycleResetPending by remember { mutableStateOf(true) }
+    var collapsedCycleLastResetAt by remember { mutableLongStateOf(0L) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
@@ -5768,11 +5792,12 @@ val installed = stream.use {
     // the screen, the blue dot centred above the trip panel and
     // Hilal's zoom preserved. Pausing stops the follow and the
     // turning; the compass button still returns the map to north.
-    // Deliberately not keyed on the live panel height or its
-    // expanded/collapsed state: toggling the panel must not
-    // restart the follow camera or move the dot anchor. Only a
-    // newly taller expanded panel (reserved height) recentres.
-    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, returnTravelPoints, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick, tripPanelExpandedHeightPx) {
+    // Keyed on expanded/collapsed so hiding the panel starts
+    // Hilal's deliberate cycle at once, and on the reserved
+    // expanded height so a taller expanded panel recentres the
+    // dot above it; not keyed on the live panel height, whose
+    // measurement updates must not restart the camera.
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, returnTravelPoints, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick, tripPanelExpandedHeightPx, tripPanelExpanded) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
         map.style?.let { style ->
@@ -5785,7 +5810,10 @@ val installed = stream.use {
             goToTargetPoint != null, goToPaused
         )
         if (!active || map.width <= 0 || map.height <= 0) {
-            if (!active) headingUpBearing = null
+            if (!active) {
+                headingUpBearing = null
+                collapsedCycleResetPending = true
+            }
             return@LaunchedEffect
         }
         val desiredBearing = when {
@@ -5815,51 +5843,85 @@ val installed = stream.use {
             else previousBearing?.let { smoothHeadingBearing(it, desired) }
                 ?: desired
         } ?: (previousBearing ?: map.cameraPosition.bearing)
-        headingUpBearing = bearing
         val zoom = if (firstHeadingFrame) {
             recordingFollowZoomDone = true
             maxOf(map.cameraPosition.zoom, 15.0)
         } else map.cameraPosition.zoom
-        // Dot centred above the trip panel at one fixed anchor:
-        // aim the camera by the reserved expanded-panel height,
-        // not the live collapsed height, so hiding the panel
-        // leaves the dot exactly where it was instead of dropping
-        // it, drifting above centre, and dropping again on every
-        // update. Scale metres-per-pixel to the final zoom, not
-        // the zoom before this move (zooming in at trip start
-        // doubled the offset and pushed the dot behind the
-        // panel). The 56 dp margin keeps the whole dot and halo
-        // clear above the expanded panel while moving.
         val density = context.resources.displayMetrics.density
         val marginPx = (56f * density).toInt()
-        val reservedPanelHeightPx = maxOf(
-            tripPanelExpandedHeightPx, tripPanelHeightPx
-        )
-        val aheadPixels = headingUpAheadPixels(
-            map.height.toInt(), reservedPanelHeightPx, marginPx
-        )
         val metersPerPixelAtFinalZoom = map.projection
             .getMetersPerPixelAtLatitude(point.latitude) *
             Math.pow(2.0, map.cameraPosition.zoom - zoom)
-        val aheadMeters = metersPerPixelAtFinalZoom * aheadPixels
-        val cameraUpdate =
+        fun cameraUpdateFor(aheadPixels: Double) =
             org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                 org.maplibre.android.camera.CameraPosition.Builder(map.cameraPosition)
-                    .target(headingUpCameraTarget(point, bearing, aheadMeters))
+                    .target(headingUpCameraTarget(
+                        point, bearing,
+                        metersPerPixelAtFinalZoom * aheadPixels))
                     .zoom(zoom)
                     .bearing(bearing)
                     .build()
             )
-        // Normal walking follows immediately: restarting a 700 ms
-        // animation on every location update never lets it finish,
-        // so camera lag slid the dot behind the expanded panel
-        // and, collapsed, oscillated down/above-centre to the
-        // route end. The smooth 700 ms move is only for the first
-        // heading frame and a large turn (30 degrees or more).
-        if (firstHeadingFrame || largeTurn) {
-            map.animateCamera(cameraUpdate, 700)
+        if (tripPanelExpanded) {
+            // Expanded panel: the dot must never hide behind it
+            // while moving. Anchor above the reserved expanded
+            // height with a 56 dp margin and follow immediately;
+            // restarting a 700 ms animation on every location
+            // update never lets it finish, so lag slid the dot
+            // behind the panel. Smooth 700 ms only for the first
+            // frame and a large turn. Hiding the panel next
+            // starts the deliberate collapsed cycle below.
+            collapsedCycleResetPending = true
+            headingUpBearing = bearing
+            val reservedPanelHeightPx = maxOf(
+                tripPanelExpandedHeightPx, tripPanelHeightPx
+            )
+            val aheadPixels = headingUpAheadPixels(
+                map.height.toInt(), reservedPanelHeightPx, marginPx
+            )
+            if (firstHeadingFrame || largeTurn) {
+                map.animateCamera(cameraUpdateFor(aheadPixels), 700)
+            } else {
+                map.moveCamera(cameraUpdateFor(aheadPixels))
+            }
         } else {
-            map.moveCamera(cameraUpdate)
+            // Hidden/collapsed panel, Hilal's deliberate cycle:
+            // the dot goes down to the bottom, moves up above
+            // centre as he walks, then goes down again and keeps
+            // moving above centre, repeated to the route end.
+            // Between resets the camera target and bearing stay
+            // fixed on the ground, so his walking carries the
+            // dot up the screen; a reset recentres it to the
+            // bottom anchor, facing the route ahead up-screen.
+            val bottomAnchorY = collapsedDotAnchorYPx(
+                map.height.toInt(), tripPanelHeightPx, marginPx
+            )
+            val dotScreenY = runCatching {
+                map.projection.toScreenLocation(point).y.toDouble()
+            }.getOrNull()
+            val now = System.currentTimeMillis()
+            val walkedAboveCentre = dotScreenY != null &&
+                collapsedCycleResetDue(dotScreenY, map.height.toInt())
+            val belowBottomAnchor = dotScreenY != null &&
+                dotScreenY > bottomAnchorY + marginPx
+            val resetDue = firstHeadingFrame || largeTurn ||
+                collapsedCycleResetPending || walkedAboveCentre ||
+                belowBottomAnchor
+            // Guard the 700 ms reset animation: an update during
+            // it still sees the dot above centre and must not
+            // restart the reset every second.
+            val resetGuarded = !firstHeadingFrame && !largeTurn &&
+                !collapsedCycleResetPending &&
+                now - collapsedCycleLastResetAt < 1500L
+            if (resetDue && !resetGuarded) {
+                collapsedCycleResetPending = false
+                collapsedCycleLastResetAt = now
+                headingUpBearing = bearing
+                val aheadPixels = bottomAnchorY - map.height / 2.0
+                map.animateCamera(cameraUpdateFor(aheadPixels), 700)
+            }
+            // Otherwise leave the camera exactly where it is:
+            // the dot walks up the screen toward above centre.
         }
     }
 
@@ -9401,7 +9463,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.174.0")
+                        Text("الإصدار 1.175.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

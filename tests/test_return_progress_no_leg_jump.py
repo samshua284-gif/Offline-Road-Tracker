@@ -92,10 +92,10 @@ class ReturnProgressNoLegJumpTest(unittest.TestCase):
         self.start = start
 
     def test_version(self):
-        self.assertIn('versionName = "1.174.0"', GRADLE)
-        self.assertIn("versionCode = 175", GRADLE)
+        self.assertIn('versionName = "1.175.0"', GRADLE)
+        self.assertIn("versionCode = 176", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.174.0", MAIN)
+        self.assertIn("الإصدار 1.175.0", MAIN)
 
     def test_global_nearest_jumps_but_continuous_does_not(self):
         # Walking the first leg at arc 100 m, GPS 6 m north of it:

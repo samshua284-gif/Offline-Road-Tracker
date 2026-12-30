@@ -20,10 +20,10 @@ def suggested(avg):
 
 class SavedRouteModeCodingTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.174.0"', GRADLE)
-        self.assertIn("versionCode = 175", GRADLE)
+        self.assertIn('versionName = "1.175.0"', GRADLE)
+        self.assertIn("versionCode = 176", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.174.0", MAIN)
+        self.assertIn("الإصدار 1.175.0", MAIN)
 
     def test_suggestion_from_average_speed(self):
         self.assertEqual(suggested(3.5), "walking")

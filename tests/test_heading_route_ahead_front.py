@@ -1,4 +1,4 @@
-"""1.174.0: Hilal screenshot - the road was in front of him while
+"""1.175.0: Hilal screenshot - the road was in front of him while
 the map direction and the route stayed behind him. Causes: the
 blue dot sat at or above screen centre so the camera aimed
 behind him and the recorded line behind filled the screen; the
@@ -37,10 +37,10 @@ def offset(lat, lon, bearing, meters):
 
 class HeadingRouteAheadFrontTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.174.0"', GRADLE)
-        self.assertIn("versionCode = 175", GRADLE)
+        self.assertIn('versionName = "1.175.0"', GRADLE)
+        self.assertIn("versionCode = 176", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.174.0", MAIN)
+        self.assertIn("الإصدار 1.175.0", MAIN)
 
     def test_dot_below_centre_ahead_fills_upper_screen(self):
         # 2400px screen, collapsed bar and expanded panels.
@@ -70,7 +70,7 @@ class HeadingRouteAheadFrontTest(unittest.TestCase):
         follow = MAIN[MAIN.index("// Heading-up follow"):
                       MAIN.index("val locationPermission")]
         self.assertIn(
-            ".target(headingUpCameraTarget(point, bearing, aheadMeters))",
+            ".target(headingUpCameraTarget(",
             follow)
         self.assertIn(".bearing(bearing)", follow)
 

@@ -8,9 +8,9 @@ def fmt(m):
     return f"{m:.0f} متر" if m<1000 else f"{m/1000:.2f} كم"
 class RecordingDistanceMetres(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 175',GRADLE)
-        self.assertIn('versionName = "1.174.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.174.0")',MAIN)
+        self.assertIn('versionCode = 176',GRADLE)
+        self.assertIn('versionName = "1.175.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.175.0")',MAIN)
         self.assertIn('minSdk = 23',GRADLE)
     def test_short_distance_reads_metres(self):
         self.assertEqual(fmt(80),'80 متر')
