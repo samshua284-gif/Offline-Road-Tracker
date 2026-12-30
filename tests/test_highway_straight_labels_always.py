@@ -12,8 +12,8 @@ class HighwayStraightLabelsAlwaysTest(unittest.TestCase):
     # screenshot showed the orange line leaving the straight
     # highway and looping back, labels gone.
     def test_version(self):
-        self.assertIn('versionName = "1.164.0"', GRADLE)
-        self.assertIn("versionCode = 165", GRADLE)
+        self.assertIn('versionName = "1.165.0"', GRADLE)
+        self.assertIn("versionCode = 166", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_no_zoom10_routing(self):

@@ -8,9 +8,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class SettingsOverlayAfterLockTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 165", GRADLE)
-        self.assertIn('versionName = "1.164.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.164.0")', MAIN)
+        self.assertIn("versionCode = 166", GRADLE)
+        self.assertIn('versionName = "1.165.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.165.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_settings_is_in_activity_overlay_not_dialog_window(self):

@@ -357,6 +357,12 @@ internal fun routeAngleDifference(from: Double, to: Double): Double =
 internal fun smoothHeadingBearing(current: Double, desired: Double): Double {
     val diff = routeAngleDifference(current, desired)
     if (kotlin.math.abs(diff) < 1.5) return (desired + 360.0) % 360.0
+    // Hilal: opposing the route on return, the map did not rotate
+    // to the back. A capped 30-degree step per location update
+    // stalls a half-turn whenever updates pause, so a large turn
+    // goes straight to the desired bearing and the 700 ms camera
+    // animation itself makes the rotation smooth.
+    if (kotlin.math.abs(diff) >= 60.0) return (desired + 360.0) % 360.0
     val step = (diff * 0.4).coerceIn(-30.0, 30.0)
     return (current + step + 360.0) % 360.0
 }
@@ -427,12 +433,31 @@ internal fun routeLookaheadBearing(
 // Recording has no route ahead; face the way Hilal is travelling,
 // measured from a recorded point at least 15 m behind him so GPS
 // jitter while standing cannot spin the map.
-internal fun travelBearing(points: List<LatLng>, point: LatLng): Double? {
+internal fun travelBearing(
+    points: List<LatLng>, point: LatLng, minMeters: Double = 15.0
+): Double? {
     for (index in points.lastIndex downTo 0) {
-        if (routeDistanceMeters(points[index], point) >= 15.0)
+        if (routeDistanceMeters(points[index], point) >= minMeters)
             return routeBearingDegrees(points[index], point)
     }
     return null
+}
+// Heading while returning along a saved route. Normally face the
+// return route ahead (backward along the recorded route). But when
+// Hilal actually walks against that return direction, face his
+// real travel direction so the map rotates to his back-turn
+// instead of keeping the route ahead at the top against him.
+// Guidance, voice and remaining distance stay on the return route.
+internal fun returnHeadingBearing(
+    point: LatLng, route: List<LatLng>, nearestIndex: Int,
+    travelPoints: List<LatLng>
+): Double? {
+    val routeBearing = routeLookaheadBearing(point, route, nearestIndex)
+    val travel = travelBearing(travelPoints, point, 12.0)
+    if (travel != null && routeBearing != null &&
+        kotlin.math.abs(routeAngleDifference(routeBearing, travel)) > 90.0
+    ) return travel
+    return routeBearing ?: travel
 }
 // Screen stays awake only while an activity truly runs: recording
 // (not paused), return guidance, or direction (not paused).
@@ -1273,6 +1298,7 @@ private fun RoadTrackerApp(
     var returnStatus by remember { mutableStateOf("") }
     var returnRemainingMeters by remember { mutableFloatStateOf(0f) }
     var returnLocationPoint by remember { mutableStateOf<LatLng?>(null) }
+    var returnTravelPoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var returnLastSpokenKey by remember { mutableStateOf("") }
     var returnLastSpokenAt by remember { mutableLongStateOf(0L) }
     // Hilal's next step: direction to a chosen point/place along
@@ -2223,7 +2249,8 @@ val installed = stream.use {
         returnCumulativeMeters = emptyList()
         returnWaypoints = emptyList(); returnWaypointIndex = 0
         returnNearestIndex = 0; returnStatus = ""; returnRemainingMeters = 0f
-        returnLocationPoint = null; locationMessage = "أُوقف الرجوع بالمسار"
+        returnLocationPoint = null; returnTravelPoints = emptyList()
+        locationMessage = "أُوقف الرجوع بالمسار"
         if (speak) navigationVoice("تم إيقاف الرجوع بالمسار")
     }
     fun startReturnGuidance(trip: TripSummary) {
@@ -2256,6 +2283,8 @@ val installed = stream.use {
         locationMessage = returnStatus
         navigationVoice("بدأ الرجوع بالمسار «" +
             trip.name.ifBlank { "المحفوظ" } + "» مع الإرشاد الصوتي")
+        returnTravelPoints = currentLocationPoint?.let { listOf(it) }
+            ?: emptyList()
         currentLocationPoint?.let { returnLocationPoint = it }
     }
     fun updateReturnGuidance(point: LatLng) {
@@ -2263,6 +2292,10 @@ val installed = stream.use {
         val full = returnFullRoutePoints; val waypoints = returnWaypoints
         if (full.size < 2 || waypoints.size < 2) return
         currentLocationPoint = point
+        val travelHistory = returnTravelPoints
+        if (travelHistory.isEmpty() ||
+            routeDistanceMeters(travelHistory.last(), point) >= 3.0
+        ) returnTravelPoints = (travelHistory + point).takeLast(40)
         val start = (returnNearestIndex - 25).coerceAtLeast(0)
         val end = (returnNearestIndex + 250).coerceAtMost(full.lastIndex)
         var nearestIndex = start; var nearestDistance = Double.MAX_VALUE
@@ -5506,7 +5539,7 @@ val installed = stream.use {
     // the screen, the blue dot centred above the trip panel and
     // Hilal's zoom preserved. Pausing stops the follow and the
     // turning; the compass button still returns the map to north.
-    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick, tripPanelHeightPx, tripPanelExpanded) {
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, returnTravelPoints, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick, tripPanelHeightPx, tripPanelExpanded) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
         map.style?.let { style ->
@@ -5523,8 +5556,9 @@ val installed = stream.use {
             return@LaunchedEffect
         }
         val desiredBearing = when {
-            returnGuidanceTrip != null -> routeLookaheadBearing(
-                point, returnFullRoutePoints, returnNearestIndex
+            returnGuidanceTrip != null -> returnHeadingBearing(
+                point, returnFullRoutePoints, returnNearestIndex,
+                returnTravelPoints
             )
             goToTargetPoint != null -> routeLookaheadBearing(
                 point, goToRoutePoints, goToNearestIndex
@@ -9050,7 +9084,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.164.0")
+                        Text("الإصدار 1.165.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -29,8 +29,8 @@ class NameManagerAllNamesTest(unittest.TestCase):
         self.assertIn("it.copy(customName = name, hidden = false)", MAIN)
         self.assertIn("overridePendingDelete = o", MGR)
     def test_version(self):
-        self.assertIn("versionCode = 165", GRADLE)
-        self.assertIn('versionName = "1.164.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.164.0")', MAIN)
+        self.assertIn("versionCode = 166", GRADLE)
+        self.assertIn('versionName = "1.165.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.165.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

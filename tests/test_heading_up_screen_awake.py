@@ -20,20 +20,22 @@ def smooth(current, desired):
     diff = angle_diff(current, desired)
     if abs(diff) < 1.5:
         return desired % 360.0
+    if abs(diff) >= 60.0:
+        return desired % 360.0
     step = max(-30.0, min(30.0, diff * 0.4))
     return (current + step) % 360.0
 
 
 class HeadingUpScreenAwakeTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.164.0"', GRADLE)
-        self.assertIn("versionCode = 165", GRADLE)
-        self.assertIn("الإصدار 1.164.0", MAIN)
+        self.assertIn('versionName = "1.165.0"', GRADLE)
+        self.assertIn("versionCode = 166", GRADLE)
+        self.assertIn("الإصدار 1.165.0", MAIN)
 
     def test_smoothing_measured(self):
         # Turns toward the route, capped, no spin from jitter,
         # wraps across north the short way, settles on target.
-        self.assertAlmostEqual(smooth(0.0, 90.0), 30.0)
+        self.assertAlmostEqual(smooth(0.0, 90.0), 90.0)
         self.assertAlmostEqual(smooth(0.0, 10.0), 4.0)
         self.assertAlmostEqual(smooth(350.0, 10.0), 358.0)
         self.assertAlmostEqual(smooth(10.0, 350.0), 2.0)
@@ -50,13 +52,13 @@ class HeadingUpScreenAwakeTest(unittest.TestCase):
         self.assertIn("fun routeLookaheadBearing(", MAIN)
         self.assertIn("ahead < 60.0", MAIN)
         self.assertIn("fun travelBearing(", MAIN)
-        self.assertIn(">= 15.0", MAIN)
+        self.assertIn("minMeters: Double = 15.0", MAIN)
         follow = MAIN[MAIN.index("// Heading-up follow"):
                       MAIN.index("val locationPermission")]
         # Return and direction face along their route; recording
         # faces the travel direction; no-route direction faces the
         # target itself.
-        self.assertIn("returnFullRoutePoints, returnNearestIndex", follow)
+        self.assertIn("point, returnFullRoutePoints, returnNearestIndex,", follow)
         self.assertIn("goToRoutePoints, goToNearestIndex", follow)
         self.assertIn("travelBearing(routePoints, point)", follow)
         self.assertIn(".bearing(bearing)", follow)

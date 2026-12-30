@@ -10,9 +10,9 @@ BACKUP = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/BackupManager
 
 class SavedRoutePanelCleanTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 165", GRADLE)
-        self.assertIn('versionName = "1.164.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.164.0")', MAIN)
+        self.assertIn("versionCode = 166", GRADLE)
+        self.assertIn('versionName = "1.165.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.165.0")', MAIN)
 
     def test_service_clears_live_copy_after_save(self):
         finish = SERVICE.split("private fun finishTrip", 1)[1].split("private fun discardTrip", 1)[0]
