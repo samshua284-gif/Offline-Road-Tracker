@@ -16,16 +16,16 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 def dot_y(map_h, panel_h, margin):
     above = map_h - panel_h - margin
-    centred = min(map_h * 0.50, above)
-    return max(map_h * 0.35, centred) if above >= map_h * 0.35 else above
+    ahead_first = min(map_h * 0.58, above)
+    return max(map_h * 0.35, ahead_first) if above >= map_h * 0.35 else above
 
 
 class TripDotAbovePanelTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.172.0"', GRADLE)
-        self.assertIn("versionCode = 173", GRADLE)
+        self.assertIn('versionName = "1.173.0"', GRADLE)
+        self.assertIn("versionCode = 174", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.172.0", MAIN)
+        self.assertIn("الإصدار 1.173.0", MAIN)
 
     def test_dot_above_panel_all_modes_measured(self):
         # 2400px screen, 60dp margin at density 2.75 ~= 165px.
@@ -41,12 +41,13 @@ class TripDotAbovePanelTest(unittest.TestCase):
             panel_top = 2400 - panel
             self.assertLess(y, panel_top, name)
             self.assertGreaterEqual(panel_top - y, 90, name)
-            self.assertLessEqual(y, 2400 * 0.50, name)
+            self.assertLessEqual(y, 2400 * 0.58, name)
             self.assertGreaterEqual(y, 2400 * 0.35, name)
         # Start of recording/direction/return folds panel to bar:
-        # dot exactly screen centre, never climbing to top.
-        self.assertEqual(dot_y(2400, 150, margin), 1200)
-        self.assertEqual(dot_y(2400, 700, margin), 1200)
+        # dot below centre at 58%, so the road ahead fills the
+        # upper screen in front of it, never climbing to top.
+        self.assertEqual(dot_y(2400, 150, margin), 1392)
+        self.assertEqual(dot_y(2400, 700, margin), 1392)
         # Old fixed offset put the dot at 68% = 1632px, behind a
         # direction panel whose top is at 950px, and behind the
         # recording panel once start zoom doubled the offset.
@@ -79,7 +80,7 @@ class TripDotAbovePanelTest(unittest.TestCase):
         # button expands it again.
         self.assertEqual(MAIN.count("tripPanelExpanded = false"), 5)
         self.assertEqual(MAIN.count("tripPanelExpanded = true"), 1)
-        self.assertIn("mapHeightPx * 0.50", MAIN)
+        self.assertIn("mapHeightPx * 0.58", MAIN)
         self.assertIn("mapHeightPx * 0.35", MAIN)
 
     def test_cloud_and_labels_state_preserved(self):

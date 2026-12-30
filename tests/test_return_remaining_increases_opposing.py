@@ -64,10 +64,10 @@ class ReturnRemainingOpposingTest(unittest.TestCase):
         self.start = start
 
     def test_version(self):
-        self.assertIn('versionName = "1.172.0"', GRADLE)
-        self.assertIn("versionCode = 173", GRADLE)
+        self.assertIn('versionName = "1.173.0"', GRADLE)
+        self.assertIn("versionCode = 174", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.172.0", MAIN)
+        self.assertIn("الإصدار 1.173.0", MAIN)
 
     def test_correct_return_decreases_metre_by_metre(self):
         values = [remaining_on_line(self.route, offset(*self.start, 0.0, m))

@@ -20,25 +20,25 @@ def smooth(current, desired):
     diff = angle_diff(current, desired)
     if abs(diff) < 1.5:
         return desired % 360.0
-    if abs(diff) >= 60.0:
+    if abs(diff) >= 30.0:
         return desired % 360.0
-    step = max(-30.0, min(30.0, diff * 0.4))
+    step = max(-45.0, min(45.0, diff * 0.7))
     return (current + step) % 360.0
 
 
 class HeadingUpScreenAwakeTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.172.0"', GRADLE)
-        self.assertIn("versionCode = 173", GRADLE)
-        self.assertIn("الإصدار 1.172.0", MAIN)
+        self.assertIn('versionName = "1.173.0"', GRADLE)
+        self.assertIn("versionCode = 174", GRADLE)
+        self.assertIn("الإصدار 1.173.0", MAIN)
 
     def test_smoothing_measured(self):
         # Turns toward the route, capped, no spin from jitter,
         # wraps across north the short way, settles on target.
         self.assertAlmostEqual(smooth(0.0, 90.0), 90.0)
-        self.assertAlmostEqual(smooth(0.0, 10.0), 4.0)
-        self.assertAlmostEqual(smooth(350.0, 10.0), 358.0)
-        self.assertAlmostEqual(smooth(10.0, 350.0), 2.0)
+        self.assertAlmostEqual(smooth(0.0, 10.0), 7.0)
+        self.assertAlmostEqual(smooth(350.0, 10.0), 4.0)
+        self.assertAlmostEqual(smooth(10.0, 350.0), 356.0)
         self.assertAlmostEqual(smooth(44.0, 45.0), 45.0)
         bearing = 0.0
         for _ in range(12):
@@ -46,13 +46,13 @@ class HeadingUpScreenAwakeTest(unittest.TestCase):
         self.assertLess(abs(angle_diff(bearing, 180.0)), 1.5)
         # The shipped constants match the measured model.
         self.assertIn("kotlin.math.abs(diff) < 1.5", MAIN)
-        self.assertIn("(diff * 0.4).coerceIn(-30.0, 30.0)", MAIN)
+        self.assertIn("(diff * 0.7).coerceIn(-45.0, 45.0)", MAIN)
 
     def test_route_ahead_bearing_sources(self):
         self.assertIn("fun routeLookaheadBearing(", MAIN)
         self.assertIn("ahead < 60.0", MAIN)
         self.assertIn("fun travelBearing(", MAIN)
-        self.assertIn("minMeters: Double = 15.0", MAIN)
+        self.assertIn("minMeters: Double = 10.0", MAIN)
         follow = MAIN[MAIN.index("// Heading-up follow"):
                       MAIN.index("val locationPermission")]
         # Return and direction face along their route; recording

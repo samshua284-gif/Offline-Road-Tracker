@@ -6,9 +6,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class AllLabelsRestored(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 173", GRADLE)
-        self.assertIn('versionName = "1.172.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.172.0")', MAIN)
+        self.assertIn("versionCode = 174", GRADLE)
+        self.assertIn('versionName = "1.173.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.173.0")', MAIN)
         self.assertIn("MAP_LABEL_RULES_VERSION = 204", MANAGER)
 
     def test_label_less_style_never_served_or_cached(self):

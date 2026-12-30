@@ -25,10 +25,10 @@ def offset(lat, lon, bearing, meters):
 
 class HeadingUpDirectionTripTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.172.0"', GRADLE)
-        self.assertIn("versionCode = 173", GRADLE)
+        self.assertIn('versionName = "1.173.0"', GRADLE)
+        self.assertIn("versionCode = 174", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.172.0", MAIN)
+        self.assertIn("الإصدار 1.173.0", MAIN)
 
     def test_camera_target_ahead_measured(self):
         # Southbound route: camera aims south of Hilal, so he sits
@@ -56,7 +56,7 @@ class HeadingUpDirectionTripTest(unittest.TestCase):
 
     def test_compass_north_and_preserved(self):
         self.assertIn("CameraPosition.Builder(map.cameraPosition).bearing(0.0).build()", MAIN)
-        self.assertIn("rotate((-mapBearing).toFloat())", MAIN)
+        self.assertIn("rotate((-45.0 - mapBearing).toFloat())", MAIN)
         # 1.147 upgrade labels / halo fixes preserved.
         mgr=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageManager.kt").read_text()
         self.assertIn("MAP_LABEL_RULES_VERSION = 204", mgr)

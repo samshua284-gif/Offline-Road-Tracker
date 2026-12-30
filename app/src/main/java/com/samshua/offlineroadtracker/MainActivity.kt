@@ -451,31 +451,37 @@ internal fun smoothHeadingBearing(current: Double, desired: Double): Double {
     val diff = routeAngleDifference(current, desired)
     if (kotlin.math.abs(diff) < 1.5) return (desired + 360.0) % 360.0
     // Hilal: opposing the route on return, the map did not rotate
-    // to the back. A capped 30-degree step per location update
-    // stalls a half-turn whenever updates pause, so a large turn
-    // goes straight to the desired bearing and the 700 ms camera
-    // animation itself makes the rotation smooth.
-    if (kotlin.math.abs(diff) >= 60.0) return (desired + 360.0) % 360.0
-    val step = (diff * 0.4).coerceIn(-30.0, 30.0)
+    // to the back, and later the road was in front of him while
+    // the map direction and route stayed behind him. A capped
+    // step per location update stalls a turn whenever updates
+    // pause and leaves the map facing the old way, so a turn of
+    // 30 degrees or more goes straight to the desired bearing
+    // and the 700 ms camera animation itself makes the rotation
+    // smooth; smaller bends close most of the gap at once.
+    if (kotlin.math.abs(diff) >= 30.0) return (desired + 360.0) % 360.0
+    val step = (diff * 0.7).coerceIn(-45.0, 45.0)
     return (current + step + 360.0) % 360.0
 }
-// Screen Y for Hilal's blue dot during a trip: the middle of the
-// screen, horizontally centred by the heading offset below. At
-// recording/direction/return start the panel folds to its bar, so
-// the dot is exactly centred and crawls with the direction while
-// the route ahead fills the upper half; it never climbs to the
-// top. If Hilal expands the panel, the dot rises only enough to
-// stay a clear margin above it, and never above 35% of the screen
-// unless the expanded panel itself leaves no room below that.
+// Screen Y for Hilal's blue dot during a trip: below screen
+// centre (58% of the height), horizontally centred by the
+// heading offset below, so the road and route ahead of him fill
+// the upper screen in front of the dot instead of the recorded
+// line behind him filling it. Hilal: the road was in front of
+// him while the map direction and route stayed behind him; with
+// the dot at or above centre the camera aimed behind him and
+// only the top strip showed what was ahead. If Hilal expands
+// the panel, the dot rises only enough to stay a clear margin
+// above it, and never above 35% of the screen unless the
+// expanded panel itself leaves no room below that.
 internal fun tripDotScreenYPx(
     mapHeightPx: Int, panelHeightPx: Int, marginPx: Int
 ): Double {
     if (mapHeightPx <= 0) return 0.0
     val panelTop = (mapHeightPx - panelHeightPx).toDouble()
     val abovePanel = panelTop - marginPx
-    val centred = minOf(mapHeightPx * 0.50, abovePanel)
+    val aheadFirst = minOf(mapHeightPx * 0.58, abovePanel)
     return if (abovePanel >= mapHeightPx * 0.35)
-        maxOf(mapHeightPx * 0.35, centred) else abovePanel
+        maxOf(mapHeightPx * 0.35, aheadFirst) else abovePanel
 }
 // Camera target offset in screen pixels: positive aims ahead of
 // Hilal (dot below centre), negative aims behind him when a tall
@@ -508,13 +514,18 @@ internal fun headingUpCameraTarget(
     return LatLng(Math.toDegrees(lat2), Math.toDegrees(lon2))
 }
 // Bearing from Hilal toward a point about 60 m ahead on the route
-// he is following, so bends ahead already lean the map their way.
-// Null when the route end is too close to name a direction.
+// he is following, so bends ahead already lean the map their way
+// and the route ahead, never the part behind him, faces up the
+// screen. The lookahead starts at the end of the segment he is
+// on: measuring from the segment start counted ground already
+// behind him, so the target could sit beside or behind him and
+// turn the map the wrong way. Null when the route end is too
+// close to name a direction.
 internal fun routeLookaheadBearing(
     point: LatLng, route: List<LatLng>, nearestIndex: Int
 ): Double? {
     if (route.size < 2) return null
-    var index = nearestIndex.coerceIn(0, route.lastIndex)
+    var index = (nearestIndex + 1).coerceIn(1, route.lastIndex)
     var ahead = routeDistanceMeters(point, route[index])
     while (index < route.lastIndex && ahead < 60.0) {
         ahead += routeDistanceMeters(route[index], route[index + 1])
@@ -524,10 +535,12 @@ internal fun routeLookaheadBearing(
     return routeBearingDegrees(point, route[index])
 }
 // Recording has no route ahead; face the way Hilal is travelling,
-// measured from a recorded point at least 15 m behind him so GPS
-// jitter while standing cannot spin the map.
+// measured from a recorded point at least 10 m behind him so GPS
+// jitter while standing cannot spin the map, yet a real turn
+// back along his road faces the map his new way promptly
+// instead of leaving the road in front of him behind the map.
 internal fun travelBearing(
-    points: List<LatLng>, point: LatLng, minMeters: Double = 15.0
+    points: List<LatLng>, point: LatLng, minMeters: Double = 10.0
 ): Double? {
     for (index in points.lastIndex downTo 0) {
         if (routeDistanceMeters(points[index], point) >= minMeters)
@@ -5773,14 +5786,19 @@ val installed = stream.use {
             else -> travelBearing(routePoints, point)
         }
         // First heading-up frame of a trip turns straight to the
-        // route direction (smoothly animated below); later frames
-        // ease by the capped step so bends never jerk the map.
+        // route direction (smoothly animated below), never easing
+        // from a stale bearing left by an earlier trip or mode
+        // that faced the road behind Hilal; later frames follow
+        // the desired bearing closely so bends never jerk the map
+        // yet the route ahead stays in front, up the screen.
+        val firstHeadingFrame = !recordingFollowZoomDone
         val bearing = desiredBearing?.let { desired ->
-            headingUpBearing?.let { smoothHeadingBearing(it, desired) }
+            if (firstHeadingFrame) desired
+            else headingUpBearing?.let { smoothHeadingBearing(it, desired) }
                 ?: desired
         } ?: (headingUpBearing ?: map.cameraPosition.bearing)
         headingUpBearing = bearing
-        val zoom = if (!recordingFollowZoomDone) {
+        val zoom = if (firstHeadingFrame) {
             recordingFollowZoomDone = true
             maxOf(map.cameraPosition.zoom, 15.0)
         } else map.cameraPosition.zoom
@@ -6636,8 +6654,12 @@ val installed = stream.use {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("N", style = MaterialTheme.typography.labelSmall,
                                         color = Color(0xFFB71C1C))
+                                    // The Navigation icon itself points
+                                    // north-east; offset it so the arrow
+                                    // truly points north on the rotated
+                                    // map instead of 45 degrees off.
                                     Icon(Icons.Default.Navigation, contentDescription = "البوصلة",
-                                        modifier = Modifier.size(22.dp).rotate((-mapBearing).toFloat()),
+                                        modifier = Modifier.size(22.dp).rotate((-45.0 - mapBearing).toFloat()),
                                         tint = Color(0xFFB71C1C))
                                 }
                             }
@@ -9341,7 +9363,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.172.0")
+                        Text("الإصدار 1.173.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -38,17 +38,17 @@ def angle_diff(frm, to):
 
 def smooth(current, desired):
     diff = angle_diff(current, desired)
-    if abs(diff) < 1.5 or abs(diff) >= 60.0:
+    if abs(diff) < 1.5 or abs(diff) >= 30.0:
         return desired % 360.0
-    return (current + max(-30.0, min(30.0, diff * 0.4))) % 360.0
+    return (current + max(-45.0, min(45.0, diff * 0.7))) % 360.0
 
 
 class ReturnHeadingOpposingRouteTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.172.0"', GRADLE)
-        self.assertIn("versionCode = 173", GRADLE)
+        self.assertIn('versionName = "1.173.0"', GRADLE)
+        self.assertIn("versionCode = 174", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.172.0", MAIN)
+        self.assertIn("الإصدار 1.173.0", MAIN)
 
     def test_half_turn_completes_in_one_frame(self):
         # The old capped step needed many location updates for a
@@ -57,9 +57,9 @@ class ReturnHeadingOpposingRouteTest(unittest.TestCase):
         self.assertAlmostEqual(smooth(90.0, 270.0), 270.0)
         self.assertAlmostEqual(smooth(350.0, 170.0), 170.0)
         # Small bends still ease, no jerk.
-        self.assertAlmostEqual(smooth(0.0, 10.0), 4.0)
-        self.assertAlmostEqual(smooth(350.0, 10.0), 358.0)
-        self.assertIn("kotlin.math.abs(diff) >= 60.0", MAIN)
+        self.assertAlmostEqual(smooth(0.0, 10.0), 7.0)
+        self.assertAlmostEqual(smooth(350.0, 10.0), 4.0)
+        self.assertIn("kotlin.math.abs(diff) >= 30.0", MAIN)
 
     def test_opposing_travel_faces_real_direction(self):
         # Return route runs north; Hilal walks south against it.

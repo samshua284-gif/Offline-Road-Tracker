@@ -7,10 +7,10 @@ GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 CLEAR=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryManager.kt').read_text()
 class LayersAppearFallback(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.172.0"',GRADLE)
-        self.assertIn('versionCode = 173',GRADLE)
+        self.assertIn('versionName = "1.173.0"',GRADLE)
+        self.assertIn('versionCode = 174',GRADLE)
         self.assertIn('minSdk = 23',GRADLE)
-        self.assertIn('Text("الإصدار 1.172.0")',MAIN)
+        self.assertIn('Text("الإصدار 1.173.0")',MAIN)
         self.assertIn('MAP_LABEL_RULES_VERSION = 204',MGR)
     def test_blur_fix_preserved(self):
         self.assertIn('featherLayerId(area.id, band) + "-sharp"',CLEAR)
