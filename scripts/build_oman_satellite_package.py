@@ -17,6 +17,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import traceback
@@ -85,6 +86,28 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _remove_path(path: Path) -> None:
+    """Free one finished intermediate; missing paths are already free."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _free_intermediates(*paths: Path) -> None:
+    for path in paths:
+        _remove_path(path)
+
+
+def _require_free_space(directory: Path, needed_bytes: int, label: str) -> None:
+    free = shutil.disk_usage(directory).free
+    print(f"Disk free before {label}: {free} bytes; needed {needed_bytes}", flush=True)
+    if free < needed_bytes:
+        raise OSError(
+            f"Not enough disk space for {label}: {free} free, "
+            f"{needed_bytes} needed after freeing intermediates")
 
 
 def write_rgba_block(dst, rgb: np.ndarray, alpha: np.ndarray, window: Window) -> None:
@@ -460,6 +483,13 @@ def build(args: argparse.Namespace) -> dict:
     mbtiles = work / "oman-satellite.mbtiles"
     pmtiles = work / "oman-satellite.pmtiles"
     mosaic_vrt = work / "oman-satellite-rgb.vrt"
+    # A failed prior run can leave a whole MBTiles/PMTiles/ZIP beside
+    # the resumable strips.  Those outputs are regenerated, so free
+    # them before building instead of carrying duplicates to the ZIP.
+    _free_intermediates(mbtiles, pmtiles, mosaic_vrt,
+                        output.with_suffix(output.suffix + ".tmp"))
+    for stale in work.glob("oman-satellite.mbtiles-*"):
+        _remove_path(stale)
 
     scene_records = []
     for scene in scenes:
@@ -543,8 +573,17 @@ def build(args: argparse.Namespace) -> dict:
         "-co", f"MAXZOOM={MAX_TILE_ZOOM}",
         "-co", "RESAMPLING=AVERAGE", str(mosaic_vrt), str(mbtiles),
     ], check=True, env=env)
+    # Tiles now live in MBTiles.  The multi-gigabyte strip mosaic is
+    # no longer needed; keeping it beside MBTiles+PMTiles+ZIP filled
+    # the runner disk during packaging after the tiles were built.
+    _free_intermediates(strips_dir, mosaic_vrt)
     subprocess.run(["pmtiles", "convert", str(mbtiles), str(pmtiles)], check=True)
     tile_info = validate_pmtiles(pmtiles)
+    # PMTiles is validated; MBTiles (and SQLite sidecars) are a second
+    # full copy of the tiles and must not survive into ZIP packaging.
+    _free_intermediates(mbtiles)
+    for sidecar in work.glob("oman-satellite.mbtiles-*"):
+        _remove_path(sidecar)
     if pmtiles.stat().st_size > MAX_PACKAGE_BYTES:
         raise ValueError("Satellite PMTiles exceeds the strict package size limit")
 
@@ -591,6 +630,8 @@ def build(args: argparse.Namespace) -> dict:
         },
     }
     temporary = output.with_suffix(output.suffix + ".tmp")
+    _require_free_space(output.parent, pmtiles.stat().st_size + 16 * 1024 * 1024,
+                        "satellite ZIP packaging")
     try:
         with zipfile.ZipFile(
                 temporary, "w", compression=zipfile.ZIP_STORED) as archive:
@@ -611,6 +652,9 @@ def build(args: argparse.Namespace) -> dict:
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
+    # The verified ZIP is the package; do not leave PMTiles/work copies
+    # to consume the disk of the following hybrid/complete steps.
+    _free_intermediates(work)
     return {
         "package": str(output), "packageBytes": output.stat().st_size,
         "sha256": sha256(output), "sceneCount": len(scenes),

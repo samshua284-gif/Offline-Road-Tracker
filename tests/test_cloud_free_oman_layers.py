@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MGR = (ROOT / "app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryManager.kt").read_text()
 SAT = (ROOT / "scripts/build_oman_satellite_package.py").read_text()
 AUDIT = (ROOT / "scripts/audit_oman_sources.py").read_text()
+HYBRID = (ROOT / "scripts/build_oman_hybrid_package.py").read_text()
+COUNTRY = (ROOT / "scripts/build_oman_country_bundle.py").read_text()
 
 
 class CloudFreeOmanTests(unittest.TestCase):
@@ -53,6 +55,23 @@ class CloudFreeOmanTests(unittest.TestCase):
         # carry photographic cloud; only satellite/hybrid rebuild.
         hybrid = (ROOT / "scripts/build_oman_hybrid_package.py").read_text()
         self.assertIn("oman-satellite-package.zip", hybrid)
+
+    def test_packaging_frees_intermediates_before_zip(self):
+        # Disk-full regression: strips + MBTiles + PMTiles + ZIP must
+        # never peak together after the tiles are already built.
+        self.assertIn("_free_intermediates(strips_dir, mosaic_vrt)", SAT)
+        self.assertIn("_free_intermediates(mbtiles)", SAT)
+        self.assertIn("_free_intermediates(work)", SAT)
+        self.assertIn("_require_free_space", SAT)
+        self.assertIn("required_clear_coverage", SAT)
+        # Hybrid/complete stream entry-to-entry and free staging
+        # downloads as they are copied; no whole-package RAM copies.
+        self.assertIn("shutil.copyfileobj", HYBRID)
+        self.assertIn("consume_sources=bool(a.download_dir)", HYBRID)
+        self.assertNotIn("z.read(\"assets/\"+item[\"file\"])", HYBRID)
+        self.assertIn("z.write(path,name)", COUNTRY)
+        self.assertIn("path.unlink(missing_ok=True)", COUNTRY)
+        self.assertNotIn("data=path.read_bytes()", COUNTRY)
 
 
 if __name__ == "__main__":

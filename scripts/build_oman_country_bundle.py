@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Assemble the four published, checksum-pinned Oman layer packages into one country download."""
-import argparse, hashlib, json, urllib.request, zipfile
+import argparse, hashlib, json, shutil, urllib.request, zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -51,7 +51,7 @@ def main():
     entries={x.get("layerType"):x for x in catalog.get("packages",[])}
     if set(entries)!=set(LAYERS): raise ValueError("Catalog must publish exactly Road, Satellite, Hybrid and Terrain")
     a.packages_dir.mkdir(parents=True,exist_ok=True)
-    manifest_packages=[]; files={}; package_manifests={}
+    manifest_packages=[]; files={}; package_manifests={}; downloaded=set()
     for layer in LAYERS:
         item=entries[layer]
         package_id=item.get("packageId")
@@ -60,38 +60,53 @@ def main():
         expected=item.get("sha256","").lower()
         if not package_id or not version or len(expected)!=64: raise ValueError("Incomplete catalog record: "+layer)
         path=a.packages_dir/(layer+".zip")
-        if not path.is_file(): download(url,path)
+        if not path.is_file(): download(url,path); downloaded.add(path)
         actual=sha(path)
         if actual!=expected: raise ValueError("Published "+layer+" checksum does not match catalog")
         with zipfile.ZipFile(path) as z:
-            if z.testzip() is not None: raise ValueError("Published "+layer+" ZIP failed CRC")
+            for info in z.infolist():
+                if info.is_dir(): continue
+                with z.open(info) as stream:
+                    while stream.read(1024*1024): pass  # CRC, streamed
             if len(z.namelist())!=len(set(z.namelist())): raise ValueError("Duplicate entries in "+layer+" package")
             m=json.loads(z.read("manifest.json"))
             package_manifests[layer]=m
             if m.get("region")!="OM" or m.get("layerType")!=layer or m.get("packageId")!=package_id or str(m.get("version"))!=str(version):
                 raise ValueError("Package manifest does not match catalog: "+layer)
         name="packages/"+layer+".zip"
-        data=path.read_bytes()
-        files[name]=data
+        files[name]=path
         manifest_packages.append({"layerType":layer,"packageId":package_id,"version":version,
-            "file":name,"sha256":actual,"sizeBytes":len(data),"dataUpdatedAt":item.get("dataUpdatedAt",version)})
+            "file":name,"sha256":actual,"sizeBytes":path.stat().st_size,"dataUpdatedAt":item.get("dataUpdatedAt",version)})
     validate_hybrid_provenance(package_manifests)
     manifest={"schemaVersion":1,"bundleId":"oman-complete-offline-map","region":"OM",
         "version":"+".join(str(entries[x]["version"]) for x in LAYERS),
         "generatedAt":catalog.get("generatedAt",""),"packages":manifest_packages}
     a.output.parent.mkdir(parents=True,exist_ok=True)
-    tmp=a.output.with_suffix(a.output.suffix+".tmp")
+    tmp=a.output.with_suffix(a.output.suffix+".tmp"); tmp.unlink(missing_ok=True)
+    payload_bytes=sum(path.stat().st_size for path in files.values())
+    reclaimable=sum(path.stat().st_size for path in downloaded)
+    free=shutil.disk_usage(a.output.parent).free
+    print(f"Disk free before country ZIP: {free} bytes; payload {payload_bytes}; reclaimable downloads {reclaimable}",flush=True)
+    if free+reclaimable < payload_bytes+16*1024*1024:
+        raise OSError("Not enough disk space for country bundle ZIP packaging")
     try:
         with zipfile.ZipFile(tmp,"w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
             z.writestr("manifest.json",json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
-            for name,data in files.items(): z.writestr(name,data)
+            for name,path in files.items():
+                z.write(path,name)  # streamed, not read into RAM
+                if path in downloaded:
+                    # Staging download already copied; freeing it now
+                    # keeps four layer ZIPs + bundle from peaking together.
+                    # A rerun re-downloads any missing layer.
+                    path.unlink(missing_ok=True)
         with zipfile.ZipFile(tmp) as z:
-            if z.testzip() is not None: raise ValueError("Country bundle failed ZIP CRC verification")
             saved=json.loads(z.read("manifest.json"))
             if saved!=manifest: raise ValueError("Country bundle manifest changed")
             for item in saved["packages"]:
-                data=z.read(item["file"])
-                if hashlib.sha256(data).hexdigest()!=item["sha256"]: raise ValueError("Nested package hash mismatch")
+                digest=hashlib.sha256()
+                with z.open(item["file"]) as stream:
+                    for chunk in iter(lambda:stream.read(1024*1024),b""): digest.update(chunk)
+                if digest.hexdigest()!=item["sha256"]: raise ValueError("Nested package hash mismatch")
             if set(z.namelist())!={"manifest.json"}|{x["file"] for x in manifest_packages}:
                 raise ValueError("Unexpected country bundle contents")
         tmp.replace(a.output)
