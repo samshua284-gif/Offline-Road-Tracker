@@ -1,8 +1,9 @@
-"""1.168.0: Hilal asked to code a saved route as walking, car or
-bicycle. The coding is chosen by him at save (suggested from the
-recorded average speed), changeable later beside renaming, shown
-in details, both lists and search, and carried by the backup /
-Google Drive copy. Older routes derive the speed suggestion."""
+"""1.169.0: Hilal asked to code a saved route as walking, car or
+bicycle, then clarified: at save the coding is immediate and
+automatic (from the recorded average speed, no choice delaying
+the save), and he edits it to any mode afterwards in Settings.
+Shown in details, both lists and search, and carried by the
+backup / Google Drive copy. Older routes derive the suggestion."""
 import pathlib
 import unittest
 
@@ -19,10 +20,10 @@ def suggested(avg):
 
 class SavedRouteModeCodingTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.168.0"', GRADLE)
-        self.assertIn("versionCode = 169", GRADLE)
+        self.assertIn('versionName = "1.169.0"', GRADLE)
+        self.assertIn("versionCode = 170", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.168.0", MAIN)
+        self.assertIn("الإصدار 1.169.0", MAIN)
 
     def test_suggestion_from_average_speed(self):
         self.assertEqual(suggested(3.5), "walking")
@@ -36,14 +37,21 @@ class SavedRouteModeCodingTest(unittest.TestCase):
         for label in ("المشي", "السيارة", "الدراجة"):
             self.assertIn(label, MAIN)
 
-    def test_chosen_at_save_user_decides(self):
+    def test_automatic_at_save_no_choice_delay(self):
         self.assertIn("routeModeDraft = suggestedSavedRouteMode(", MAIN)
-        self.assertIn("اقترحته من متوسط سرعتك، واختر أنت الصحيح", MAIN)
+        # No mode choice in the save dialog: coding is immediate.
+        self.assertNotIn("اختر أنت الصحيح", MAIN)
+        self.assertNotIn("onClick = { routeModeDraft = modeKey }", MAIN)
+        self.assertIn("سيُرمَّز المسار تلقائيًا", MAIN)
+        self.assertIn("من الإعدادات بعد الحفظ", MAIN)
         self.assertIn("EXTRA_ROUTE_MODE, routeModeDraft", MAIN)
         self.assertIn('put("travelMode", validSavedRouteMode(routeMode, average))',
                       SERVICE)
 
     def test_changeable_beside_rename(self):
+        # Settings saved-routes list and saved-trips list both
+        # expose name+mode editing with a clear label.
+        self.assertEqual(MAIN.count('Text("الاسم والتصنيف")'), 2)
         self.assertIn("إعادة تسمية المسار وتصنيفه", MAIN)
         self.assertIn("renameSavedTrip(trip, tripRenameDraft, tripRenameModeDraft)",
                       MAIN)

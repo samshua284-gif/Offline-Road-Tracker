@@ -6,9 +6,9 @@ BACKUP=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/BackupManager.kt'
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class RouteDirectionNaming(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 169',GRADLE)
-        self.assertIn('versionName = "1.168.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.168.0")',MAIN)
+        self.assertIn('versionCode = 170',GRADLE)
+        self.assertIn('versionName = "1.169.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.169.0")',MAIN)
         self.assertIn('minSdk = 23',GRADLE)
     def test_details_real_line_breaks_and_metres(self):
         # Hilal screenshot: literal \n separators and 0.22 km.

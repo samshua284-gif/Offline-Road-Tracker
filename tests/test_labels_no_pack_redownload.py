@@ -9,9 +9,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class LabelsNoPackRedownload(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 169", GRADLE)
-        self.assertIn('versionName = "1.168.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.168.0")', MAIN)
+        self.assertIn("versionCode = 170", GRADLE)
+        self.assertIn('versionName = "1.169.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.169.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_glyphs_extracted_before_map_composition(self):

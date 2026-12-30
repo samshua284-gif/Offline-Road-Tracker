@@ -17,8 +17,8 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class VoiceSilentStartAllModesTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 169", GRADLE)
-        self.assertIn('versionName = "1.168.0"', GRADLE)
+        self.assertIn("versionCode = 170", GRADLE)
+        self.assertIn('versionName = "1.169.0"', GRADLE)
 
     def test_only_movement_arms_voice(self):
         self.assertEqual(MAIN.count("goToVoiceArmed = true"), 1)

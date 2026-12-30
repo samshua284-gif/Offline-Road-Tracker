@@ -32,8 +32,8 @@ class CoordinateSearchTest(unittest.TestCase):
         for text in ("اسم عدّلته • الأصلي: ", "حذف اسمي", "إخفاء الأصلي فقط"):
             self.assertIn(text, MAIN)
     def test_version(self):
-        self.assertIn("versionCode = 169", GRADLE)
-        self.assertIn('versionName = "1.168.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.168.0")', MAIN)
+        self.assertIn("versionCode = 170", GRADLE)
+        self.assertIn('versionName = "1.169.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.169.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()

@@ -624,9 +624,10 @@ internal fun savedRouteModeLabel(key: String): String = when (key) {
     "cycling" -> "الدراجة"
     else -> "المشي"
 }
-// Sensible suggestion from the recorded average speed only; Hilal
-// always chooses the final coding himself at save and can change
-// it later, because a car in traffic can average bicycle speed.
+// Automatic coding from the recorded average speed only, applied
+// immediately at save with no choice delaying it; Hilal edits it
+// to any mode afterwards in Settings, because a car in traffic
+// can average bicycle speed.
 internal fun suggestedSavedRouteMode(averageSpeedKmh: Float): String = when {
     averageSpeedKmh > 25f -> "driving"
     averageSpeedKmh > 7f -> "cycling"
@@ -7663,26 +7664,15 @@ val installed = stream.use {
                             label = { Text("اسم الطريق") },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Text("تصنيف المسار — اقترحته من متوسط سرعتك، واختر أنت الصحيح:",
+                        // Hilal: coding at save is immediate and
+                        // automatic, with no choice delaying the
+                        // save; he edits it to any mode afterwards
+                        // from Settings (saved routes list).
+                        Text("سيُرمَّز المسار تلقائيًا «" +
+                            savedRouteModeLabel(routeModeDraft) +
+                            "» من متوسط سرعتك، وتستطيع تعديله إلى أي وضع " +
+                            "من الإعدادات بعد الحفظ.",
                             style = MaterialTheme.typography.bodySmall)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf("walking", "driving", "cycling").forEach { modeKey ->
-                                val selected = routeModeDraft == modeKey
-                                Button(
-                                    modifier = Modifier.weight(1f).height(44.dp),
-                                    shape = RoundedCornerShape(22.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (selected)
-                                            Color(0xFF1565C0) else Color(0xFFE3F2FD),
-                                        contentColor = if (selected)
-                                            Color.White else Color(0xFF0D47A1)),
-                                    onClick = { routeModeDraft = modeKey }
-                                ) { Text(savedRouteModeLabel(modeKey), maxLines = 1) }
-                            }
-                        }
                     }
                 },
                 confirmButton = {
@@ -7947,7 +7937,7 @@ val installed = stream.use {
                                             tripBeingRenamed = item
                                             tripRenameDraft = item.name
                                             tripRenameModeDraft = item.travelMode
-                                        }) { Text("إعادة تسمية") }
+                                        }) { Text("الاسم والتصنيف") }
                                     }
                                 )
                             }
@@ -8632,7 +8622,7 @@ val installed = stream.use {
                                                         tripBeingRenamed = item
                                                         tripRenameDraft = item.name
                                             tripRenameModeDraft = item.travelMode
-                                                    }) { Text("إعادة تسمية") }
+                                                    }) { Text("الاسم والتصنيف") }
                                                     TextButton(onClick = {
                                                         tripPendingDelete = item
                                                         showSettings = false
@@ -9226,7 +9216,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.168.0")
+                        Text("الإصدار 1.169.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
