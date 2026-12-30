@@ -362,11 +362,25 @@ internal data class RouteProgress(
     val segmentIndex: Int,
     val nearestPoint: LatLng,
     val nearestDistance: Double,
-    val remainingMeters: Double
+    val remainingMeters: Double,
+    val arcMeters: Double
 )
+// Hilal: the return route was correct, then changed by itself
+// (remaining 233 m east, then 132 m south). The projection
+// searched every segment and took the globally nearest one, so
+// where another leg of his own recorded route passes close by,
+// progress jumped to that leg and remaining/direction changed
+// without him turning. Progress is now continuous: from the
+// previous accepted arc position it may move only as far as he
+// actually travelled since the last fix (plus slack), forward
+// on a correct return and backward when opposing it. The only
+// escape is really being far from the tracked leg while another
+// leg is much closer, which means he truly rejoined elsewhere.
 internal fun routeProgressOnLine(
     points: List<LatLng>, cumulative: List<Double>,
-    point: LatLng, hintIndex: Int
+    point: LatLng, hintIndex: Int,
+    previousArcMeters: Double? = null,
+    maxArcJumpMeters: Double = Double.POSITIVE_INFINITY
 ): RouteProgress? {
     if (points.size < 2) return null
     val cum = if (cumulative.size == points.size) cumulative else {
@@ -381,6 +395,7 @@ internal fun routeProgressOnLine(
     }
     val earth = 6371000.0
     var best: RouteProgress? = null
+    var bestInWindow: RouteProgress? = null
     for (index in 0 until points.lastIndex) {
         val a = points[index]; val b = points[index + 1]
         val cosLat = kotlin.math.cos(Math.toRadians(a.latitude))
@@ -395,26 +410,36 @@ internal fun routeProgressOnLine(
         val dx = px - t * bx; val dy = py - t * by
         val distance = kotlin.math.sqrt(dx * dx + dy * dy)
         val segmentMeters = cum[index + 1] - cum[index]
-        val remaining = distance +
-            (cum.last() - (cum[index] + t * segmentMeters))
-        val current = best
-        val better = current == null ||
+        val arc = cum[index] + t * segmentMeters
+        val remaining = distance + (cum.last() - arc)
+        val candidate = RouteProgress(
+            segmentIndex = index,
+            nearestPoint = LatLng(
+                a.latitude + t * (b.latitude - a.latitude),
+                a.longitude + t * (b.longitude - a.longitude)),
+            nearestDistance = distance,
+            remainingMeters = remaining.coerceAtLeast(0.0),
+            arcMeters = arc
+        )
+        fun nearer(current: RouteProgress?): Boolean = current == null ||
             distance < current.nearestDistance - 0.5 ||
             (distance <= current.nearestDistance + 0.5 &&
                 kotlin.math.abs(index - hintIndex) <
                 kotlin.math.abs(current.segmentIndex - hintIndex))
-        if (better) {
-            best = RouteProgress(
-                segmentIndex = index,
-                nearestPoint = LatLng(
-                    a.latitude + t * (b.latitude - a.latitude),
-                    a.longitude + t * (b.longitude - a.longitude)),
-                nearestDistance = distance,
-                remainingMeters = remaining.coerceAtLeast(0.0)
-            )
-        }
+        if (nearer(best)) best = candidate
+        val previousArc = previousArcMeters
+        if (previousArc != null &&
+            kotlin.math.abs(arc - previousArc) <= maxArcJumpMeters &&
+            nearer(bestInWindow)
+        ) bestInWindow = candidate
     }
-    return best
+    val tracked = bestInWindow
+    val global = best
+    if (tracked != null && global != null &&
+        tracked.nearestDistance > 60.0 &&
+        global.nearestDistance < tracked.nearestDistance - 40.0
+    ) return global
+    return tracked ?: global
 }
 
 // Hilal: on return to a saved route the map itself must turn with
@@ -1384,6 +1409,11 @@ private fun RoadTrackerApp(
     var returnWaypoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
     var returnWaypointIndex by remember { mutableIntStateOf(0) }
     var returnNearestIndex by remember { mutableIntStateOf(0) }
+    var returnProgressArcMeters by remember { mutableStateOf<Double?>(null) }
+    var returnProgressPoint by remember { mutableStateOf<LatLng?>(null) }
+    var returnWaypointCumulativeMeters by remember {
+        mutableStateOf<List<Double>>(emptyList())
+    }
     var returnStatus by remember { mutableStateOf("") }
     var returnRemainingMeters by remember { mutableFloatStateOf(0f) }
     var returnLocationPoint by remember { mutableStateOf<LatLng?>(null) }
@@ -1509,6 +1539,8 @@ private fun RoadTrackerApp(
     }
     var goToNoRoute by remember { mutableStateOf(false) }
     var goToNearestIndex by remember { mutableIntStateOf(0) }
+    var goToProgressArcMeters by remember { mutableStateOf<Double?>(null) }
+    var goToProgressPoint by remember { mutableStateOf<LatLng?>(null) }
     var goToComputedAt by remember { mutableLongStateOf(0L) }
     var tripPendingDelete by remember { mutableStateOf<TripSummary?>(null) }
     var showDeleteRouteDialog by remember { mutableStateOf(false) }
@@ -2344,7 +2376,9 @@ val installed = stream.use {
         returnGuidanceTrip = null; returnFullRoutePoints = emptyList()
         returnCumulativeMeters = emptyList()
         returnWaypoints = emptyList(); returnWaypointIndex = 0
+        returnWaypointCumulativeMeters = emptyList()
         returnNearestIndex = 0; returnStatus = ""; returnRemainingMeters = 0f
+        returnProgressArcMeters = null; returnProgressPoint = null
         returnLocationPoint = null; returnTravelPoints = emptyList()
         // Stopping return also closes the displayed saved route, so
         // the recording-start panel returns clean. Hide/delete
@@ -2377,8 +2411,10 @@ val installed = stream.use {
         returnGuidanceTrip = trip; returnFullRoutePoints = points.asReversed()
         returnCumulativeMeters = cumulativeRouteMeters(returnFullRoutePoints)
         returnWaypoints = returnRouteWaypoints(points)
+        returnWaypointCumulativeMeters = cumulativeRouteMeters(returnWaypoints)
         returnWaypointIndex = if (returnWaypoints.size > 1) 1 else 0
         returnNearestIndex = 0; returnLastSpokenKey = ""; returnLastSpokenAt = 0L
+        returnProgressArcMeters = null; returnProgressPoint = null
         recordingFollowZoomDone = false; tripPanelExpanded = false; selectedTrip = null
         returnStatus = if (voiceAvailable)
             "الرجوع بالمسار يعمل دون إنترنت، بانتظار إشارة الموقع"
@@ -2401,16 +2437,24 @@ val installed = stream.use {
         if (travelHistory.isEmpty() ||
             routeDistanceMeters(travelHistory.last(), point) >= 3.0
         ) returnTravelPoints = (travelHistory + point).takeLast(40)
-        // Project on the route line over the whole route, so
-        // opposing the return far behind the last position is
-        // still measured: remaining rises when moving against
-        // the return and falls when returning correctly.
+        // Project on the route line with continuous progress:
+        // opposing the return moves the arc backward and a
+        // correct return moves it forward, but only as far as
+        // he travelled since the last fix, so a nearby leg of
+        // his own route can never steal the progress and change
+        // remaining/direction by itself.
+        val travelledSinceFix = returnProgressPoint?.let {
+            routeDistanceMeters(it, point)
+        } ?: 0.0
         val progress = routeProgressOnLine(
-            full, returnCumulativeMeters, point, returnNearestIndex)
+            full, returnCumulativeMeters, point, returnNearestIndex,
+            returnProgressArcMeters, travelledSinceFix + 50.0)
             ?: return
         val nearestIndex = progress.segmentIndex
         val nearestDistance = progress.nearestDistance
         returnNearestIndex = nearestIndex
+        returnProgressArcMeters = progress.arcMeters
+        returnProgressPoint = point
         val remaining = progress.remainingMeters
         returnRemainingMeters = remaining.toFloat()
         if (routeDistanceMeters(point, full.last()) <= 25.0 || remaining <= 25.0) {
@@ -2421,9 +2465,18 @@ val installed = stream.use {
             locationMessage = "وصلت إلى بداية المسار «" +
                 arrivedName.ifBlank { "المحفوظ" } + "»"; return
         }
-        var targetIndex = returnWaypointIndex.coerceIn(1, waypoints.lastIndex)
-        while (targetIndex < waypoints.lastIndex &&
-            routeDistanceMeters(point, waypoints[targetIndex]) <= 30.0) targetIndex++
+        // Target waypoint follows the same continuous arc, so it
+        // advances on a correct return and steps back when he
+        // opposes the route; it never jumps to another leg.
+        val waypointCumulative = returnWaypointCumulativeMeters
+        var targetIndex = waypoints.lastIndex
+        if (waypointCumulative.size == waypoints.size) {
+            for (index in 1..waypoints.lastIndex) {
+                if (waypointCumulative[index] > progress.arcMeters + 3.0) {
+                    targetIndex = index; break
+                }
+            }
+        }
         returnWaypointIndex = targetIndex
         val target = waypoints[targetIndex]
         val targetDistance = routeDistanceMeters(point, target)
@@ -2511,6 +2564,7 @@ val installed = stream.use {
         goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
         goToComputeGeneration++
         goToComputing = false; goToNoRoute = false; goToNearestIndex = 0
+        goToProgressArcMeters = null; goToProgressPoint = null
         goToPaused = false; goToVoiceArmed = false; goToDrawPoint = null
         goToLastSpokenKey = ""; goToLastSpokenAt = 0L
         locationMessage = "أُوقف اتجاه " + goToTravelMode.arabicLabel + " إلى " + name
@@ -2539,6 +2593,7 @@ val installed = stream.use {
         goToPreviousPoint = null
         goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
         goToRouteKind = ""; goToNoRoute = false; goToNearestIndex = 0
+        goToProgressArcMeters = null; goToProgressPoint = null
         goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
         goToPaused = false; goToVoiceArmed = false; goToDrawPoint = null
         goToLastSpokenKey = ""; goToLastSpokenAt = 0L
@@ -2622,15 +2677,22 @@ val installed = stream.use {
         // Remaining distance and turns follow the street route
         // itself, like return guidance follows the saved route.
         val route = goToRoutePoints
-        // Same line projection as return guidance: remaining
-        // falls while following the route and rises when
-        // opposing it or walking away from the line.
+        // Same continuous line projection as return guidance:
+        // remaining falls while following the route and rises
+        // when opposing it, and a nearby parallel street leg
+        // can never steal the progress.
+        val travelledSinceFix = goToProgressPoint?.let {
+            routeDistanceMeters(it, point)
+        } ?: 0.0
         val progress = routeProgressOnLine(
-            route, goToCumulativeMeters, point, goToNearestIndex)
+            route, goToCumulativeMeters, point, goToNearestIndex,
+            goToProgressArcMeters, travelledSinceFix + 50.0)
             ?: return
         val nearestIndex = progress.segmentIndex
         val nearestDistance = progress.nearestDistance
         goToNearestIndex = nearestIndex
+        goToProgressArcMeters = progress.arcMeters
+        goToProgressPoint = point
         val remaining = progress.remainingMeters
         goToDistanceMeters = remaining.toFloat()
         if (remaining <= 30.0) {
@@ -2648,6 +2710,7 @@ val installed = stream.use {
             // Far off the route: recompute from here, street first
             // then labelled dirt shortcut, never a straight line.
             goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
+            goToProgressArcMeters = null; goToProgressPoint = null
             goToVoiceArmed = false; goToDrawPoint = null
             computeGoToRoute(point)
             return
@@ -2764,6 +2827,7 @@ val installed = stream.use {
                     goToCumulativeMeters = cumulativeRouteMeters(goToRoutePoints)
                     goToRouteTurns = route.turns
                     goToNearestIndex = 0
+                    goToProgressArcMeters = null; goToProgressPoint = null
                     goToRouteKind = when {
                         !route.dirtShortcut -> "نوع الطريق: شارع"
                         route.dirtMeters < route.distanceMeters * 0.9 ->
@@ -2804,6 +2868,7 @@ val installed = stream.use {
         goToComputing = false
         goToRoutePoints = emptyList(); goToRouteTurns = emptyList()
         goToRouteKind = ""; goToNoRoute = false; goToNearestIndex = 0
+        goToProgressArcMeters = null; goToProgressPoint = null
         goToEstimatedSeconds = 0L; goToRouteDistanceMeters = 0f
         goToVoiceArmed = false; goToDrawPoint = null
         goToLastSpokenKey = ""; goToLastSpokenAt = 0L
@@ -3649,7 +3714,7 @@ val installed = stream.use {
             style.addSource(GeoJsonSource("current-location", feature))
             style.addLayer(
                 CircleLayer("current-location-glow", "current-location").withProperties(
-                    circleRadius(12f),
+                    circleRadius(8.5f),
                     circleColor("#29B6F6"),
                     circleOpacity(0.35f),
                     circleBlur(0.8f)
@@ -3657,9 +3722,9 @@ val installed = stream.use {
             )
             style.addLayer(
                 CircleLayer("current-location-dot", "current-location").withProperties(
-                    circleRadius(6.5f),
+                    circleRadius(4.5f),
                     circleColor("#00A6FF"),
-                    circleStrokeWidth(2.5f),
+                    circleStrokeWidth(2f),
                     circleStrokeColor("#FFFFFF")
                 )
             )
@@ -3755,7 +3820,7 @@ val installed = stream.use {
                 JSONObject().put("id", "current-location-glow")
                     .put("type", "circle").put("source", "current-location")
                     .put(
-                        "paint", JSONObject().put("circle-radius", 12)
+                        "paint", JSONObject().put("circle-radius", 8.5)
                             .put("circle-color", "#29B6F6")
                             .put("circle-opacity", 0.35)
                             .put("circle-blur", 0.8)
@@ -3765,9 +3830,9 @@ val installed = stream.use {
                 JSONObject().put("id", "current-location-dot")
                     .put("type", "circle").put("source", "current-location")
                     .put(
-                        "paint", JSONObject().put("circle-radius", 6.5)
+                        "paint", JSONObject().put("circle-radius", 4.5)
                             .put("circle-color", "#00A6FF")
-                            .put("circle-stroke-width", 2.5)
+                            .put("circle-stroke-width", 2)
                             .put("circle-stroke-color", "#FFFFFF")
                     )
             )
@@ -9276,7 +9341,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.171.0")
+                        Text("الإصدار 1.172.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

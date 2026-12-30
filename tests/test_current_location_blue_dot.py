@@ -1,7 +1,7 @@
 """1.36.0: smaller luminous current-location dot with white ring.
 
 Field order: the blue circle works; make it a little smaller and luminous.
-The dot shrinks from radius 8 to 6.5, brightens to #00A6FF, keeps a small
+The dot shrinks from radius 8 to 6.5, then to 4.5 at Hilal's 2026-12-30 request (glow 12 to 8.5), brightens to #00A6FF, keeps a small
 white ring, and gains a subtle blurred glow beneath it on every style path.
 """
 import pathlib, unittest
@@ -11,21 +11,21 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class CurrentLocationBlueDot(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 172", GRADLE)
-        self.assertIn('versionName = "1.171.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.171.0")', MAIN)
+        self.assertIn("versionCode = 173", GRADLE)
+        self.assertIn('versionName = "1.172.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.172.0")', MAIN)
 
     def test_smaller_luminous_dot_white_ring_drawn(self):
         self.assertIn("fun addCurrentLocationDot(style: Style, point: LatLng)", MAIN)
         self.assertIn('CircleLayer("current-location-glow", "current-location")', MAIN)
         self.assertIn('CircleLayer("current-location-dot", "current-location")', MAIN)
-        self.assertIn("circleRadius(6.5f)", MAIN)
+        self.assertIn("circleRadius(4.5f)", MAIN)
         self.assertNotIn("circleRadius(8f)", MAIN)
         self.assertIn('circleColor("#00A6FF")', MAIN)
         self.assertIn('circleColor("#29B6F6")', MAIN)
         self.assertIn("circleOpacity(0.35f)", MAIN)
         self.assertIn("circleBlur(0.8f)", MAIN)
-        self.assertIn("circleStrokeWidth(2.5f)", MAIN)
+        self.assertIn("circleStrokeWidth(2f)", MAIN)
         self.assertIn('circleStrokeColor("#FFFFFF")', MAIN)
         # showLocation records the point and draws/updates the dot.
         self.assertIn("currentLocationPoint = point", MAIN)
@@ -41,12 +41,12 @@ class CurrentLocationBlueDot(unittest.TestCase):
         self.assertIn('.put("id", "current-location-dot")', MAIN)
         self.assertLess(MAIN.index('.put("id", "current-location-glow")'),
                         MAIN.index('.put("id", "current-location-dot")'))
-        self.assertIn('.put("circle-radius", 6.5)', MAIN)
+        self.assertIn('.put("circle-radius", 4.5)', MAIN)
         self.assertIn('.put("circle-color", "#00A6FF")', MAIN)
         self.assertIn('.put("circle-color", "#29B6F6")', MAIN)
         self.assertIn('.put("circle-opacity", 0.35)', MAIN)
         self.assertIn('.put("circle-blur", 0.8)', MAIN)
-        self.assertIn('.put("circle-stroke-width", 2.5)', MAIN)
+        self.assertIn('.put("circle-stroke-width", 2)', MAIN)
         self.assertIn('.put("circle-stroke-color", "#FFFFFF")', MAIN)
         # Online style path re-adds it after style load.
         self.assertIn("currentLocationPoint?.let { addCurrentLocationDot(style, it) }", MAIN)

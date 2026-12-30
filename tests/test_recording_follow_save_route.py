@@ -12,7 +12,7 @@ class RecordingFollowSaveTest(unittest.TestCase):
     def test_service_publishes_every_fix(self):
         self.assertIn('putFloat("current_lat", location.latitude.toFloat())', SERVICE)
         self.assertIn('putFloat("current_lon", location.longitude.toFloat())', SERVICE)
-        # 1.171.0: coordinates publish only after the stable gate
+        # 1.172.0: coordinates publish only after the stable gate
         # accepts the fix; a coarse far fix no longer jumps the dot.
         self.assertLess(SERVICE.index("locationFilter.accept(fix"),
                         SERVICE.index('putFloat("current_lat"'))
@@ -52,9 +52,9 @@ class RecordingFollowSaveTest(unittest.TestCase):
         self.assertIn("maxLines = 1", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 172", GRADLE)
-        self.assertIn('versionName = "1.171.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.171.0")', MAIN)
+        self.assertIn("versionCode = 173", GRADLE)
+        self.assertIn('versionName = "1.172.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.172.0")', MAIN)
 
 
 if __name__ == "__main__":

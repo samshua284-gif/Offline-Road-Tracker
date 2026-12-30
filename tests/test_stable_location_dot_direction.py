@@ -1,4 +1,4 @@
-"""1.171.0: Hilal screenshot on return (853 m from route) — same
+"""1.172.0: Hilal screenshot on return (853 m from route) — same
 Guardian fault: the dot jumps to a far place and direction changes
 with map rotation. Providers raced and every last-known fix was
 seeded in turn. Now one stable gate accepts only recent, accurate,
@@ -83,10 +83,10 @@ class Gate:
 
 class StableLocationTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.171.0"', GRADLE)
-        self.assertIn("versionCode = 172", GRADLE)
+        self.assertIn('versionName = "1.172.0"', GRADLE)
+        self.assertIn("versionCode = 173", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.171.0", MAIN)
+        self.assertIn("الإصدار 1.172.0", MAIN)
 
     def test_far_jump_rejected_dot_stays(self):
         now = 1_000_000

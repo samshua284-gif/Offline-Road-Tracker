@@ -1,4 +1,4 @@
-"""1.171.0: opposing the route during saved-route return, the map
+"""1.172.0: opposing the route during saved-route return, the map
 did not rotate to the back (Hilal screenshot, 218 m remaining).
 Return heading faces the return route ahead normally, faces real
 travel when walking against it, and a large turn completes in one
@@ -45,10 +45,10 @@ def smooth(current, desired):
 
 class ReturnHeadingOpposingRouteTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.171.0"', GRADLE)
-        self.assertIn("versionCode = 172", GRADLE)
+        self.assertIn('versionName = "1.172.0"', GRADLE)
+        self.assertIn("versionCode = 173", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.171.0", MAIN)
+        self.assertIn("الإصدار 1.172.0", MAIN)
 
     def test_half_turn_completes_in_one_frame(self):
         # The old capped step needed many location updates for a
