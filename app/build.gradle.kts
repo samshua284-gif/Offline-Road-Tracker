@@ -12,8 +12,8 @@ android {
         applicationId = "com.samshua.offlineroadtracker"
         minSdk = 23
         targetSdk = 35
-        versionCode = 167
-        versionName = "1.166.0"
+        versionCode = 168
+        versionName = "1.167.0"
     }
 
     buildFeatures { compose = true }

@@ -25,9 +25,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class BlueBoardZoomOutTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 167", GRADLE)
-        self.assertIn('versionName = "1.166.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.166.0")', MAIN)
+        self.assertIn("versionCode = 168", GRADLE)
+        self.assertIn('versionName = "1.167.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.167.0")', MAIN)
 
     def test_land_fill_low_zoom_source_scales(self):
         self.assertIn('sources.put("world-land-base"', MGR)

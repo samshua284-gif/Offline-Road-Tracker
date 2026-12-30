@@ -349,6 +349,74 @@ internal fun routeBearingDegrees(a: LatLng, b: LatLng): Double {
 internal fun routeAngleDifference(from: Double, to: Double): Double =
     ((to - from + 540.0) % 360.0) - 180.0
 
+// Progress measured by projecting the current position onto the
+// route line itself, not by distance to the nearest recorded
+// point. The old nearest-point measure rose while walking the
+// first half of every segment and fell in the second half, so on
+// return the remaining metres did not fall steadily on the right
+// way back nor rise steadily when opposing the route. Projected
+// on the line: correct return decreases the remaining distance
+// metre by metre, opposing it increases it, and walking away
+// from the line adds the distance back to the line.
+internal data class RouteProgress(
+    val segmentIndex: Int,
+    val nearestPoint: LatLng,
+    val nearestDistance: Double,
+    val remainingMeters: Double
+)
+internal fun routeProgressOnLine(
+    points: List<LatLng>, cumulative: List<Double>,
+    point: LatLng, hintIndex: Int
+): RouteProgress? {
+    if (points.size < 2) return null
+    val cum = if (cumulative.size == points.size) cumulative else {
+        val out = ArrayList<Double>(points.size)
+        var total = 0.0
+        points.forEachIndexed { index, routePoint ->
+            if (index > 0)
+                total += routeDistanceMeters(points[index - 1], routePoint)
+            out.add(total)
+        }
+        out
+    }
+    val earth = 6371000.0
+    var best: RouteProgress? = null
+    for (index in 0 until points.lastIndex) {
+        val a = points[index]; val b = points[index + 1]
+        val cosLat = kotlin.math.cos(Math.toRadians(a.latitude))
+        val bx = Math.toRadians(b.longitude - a.longitude) * earth * cosLat
+        val by = Math.toRadians(b.latitude - a.latitude) * earth
+        val px = Math.toRadians(point.longitude - a.longitude) *
+            earth * cosLat
+        val py = Math.toRadians(point.latitude - a.latitude) * earth
+        val denom = bx * bx + by * by
+        val t = if (denom <= 0.0) 0.0
+            else ((px * bx + py * by) / denom).coerceIn(0.0, 1.0)
+        val dx = px - t * bx; val dy = py - t * by
+        val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+        val segmentMeters = cum[index + 1] - cum[index]
+        val remaining = distance +
+            (cum.last() - (cum[index] + t * segmentMeters))
+        val current = best
+        val better = current == null ||
+            distance < current.nearestDistance - 0.5 ||
+            (distance <= current.nearestDistance + 0.5 &&
+                kotlin.math.abs(index - hintIndex) <
+                kotlin.math.abs(current.segmentIndex - hintIndex))
+        if (better) {
+            best = RouteProgress(
+                segmentIndex = index,
+                nearestPoint = LatLng(
+                    a.latitude + t * (b.latitude - a.latitude),
+                    a.longitude + t * (b.longitude - a.longitude)),
+                nearestDistance = distance,
+                remainingMeters = remaining.coerceAtLeast(0.0)
+            )
+        }
+    }
+    return best
+}
+
 // Hilal: on return to a saved route the map itself must turn with
 // the route direction so the route ahead points up the screen
 // (heading-up), smoothly, and the screen must not turn off while
@@ -2229,14 +2297,6 @@ val installed = stream.use {
         }
         return out
     }
-    fun remainingRouteMeters(
-        points: List<LatLng>, cumulative: List<Double>,
-        nearestIndex: Int, nearestDistance: Double
-    ): Double =
-        if (cumulative.size == points.size && points.isNotEmpty())
-            nearestDistance + (cumulative.last() - cumulative[nearestIndex])
-        else nearestDistance + (nearestIndex until points.lastIndex)
-            .sumOf { routeDistanceMeters(points[it], points[it + 1]) }
     fun speakReturnGuidance(key: String, message: String) {
         val now = System.currentTimeMillis()
         if (key == returnLastSpokenKey && now - returnLastSpokenAt < 30_000L) return
@@ -2303,22 +2363,17 @@ val installed = stream.use {
         if (travelHistory.isEmpty() ||
             routeDistanceMeters(travelHistory.last(), point) >= 3.0
         ) returnTravelPoints = (travelHistory + point).takeLast(40)
-        val start = (returnNearestIndex - 25).coerceAtLeast(0)
-        val end = (returnNearestIndex + 250).coerceAtMost(full.lastIndex)
-        var nearestIndex = start; var nearestDistance = Double.MAX_VALUE
-        for (index in start..end) {
-            val d = routeDistanceMeters(point, full[index])
-            if (d < nearestDistance) { nearestDistance = d; nearestIndex = index }
-        }
-        if (returnNearestIndex == 0 && nearestDistance > 100.0) {
-            for (index in full.indices) {
-                val d = routeDistanceMeters(point, full[index])
-                if (d < nearestDistance) { nearestDistance = d; nearestIndex = index }
-            }
-        }
+        // Project on the route line over the whole route, so
+        // opposing the return far behind the last position is
+        // still measured: remaining rises when moving against
+        // the return and falls when returning correctly.
+        val progress = routeProgressOnLine(
+            full, returnCumulativeMeters, point, returnNearestIndex)
+            ?: return
+        val nearestIndex = progress.segmentIndex
+        val nearestDistance = progress.nearestDistance
         returnNearestIndex = nearestIndex
-        val remaining = remainingRouteMeters(
-            full, returnCumulativeMeters, nearestIndex, nearestDistance)
+        val remaining = progress.remainingMeters
         returnRemainingMeters = remaining.toFloat()
         if (routeDistanceMeters(point, full.last()) <= 25.0 || remaining <= 25.0) {
             val arrivedName = returnGuidanceTrip?.name.orEmpty()
@@ -2336,10 +2391,10 @@ val installed = stream.use {
         val targetDistance = routeDistanceMeters(point, target)
         val direction = arabicCardinalDirection(routeBearingDegrees(point, target))
         val remainingText = if (remaining >= 1000.0)
-            String.format(Locale.US, "بقي %.1f كيلومتر", remaining / 1000.0)
+            String.format(Locale.US, "بقي %.2f كيلومتر", remaining / 1000.0)
         else String.format(Locale.US, "بقي %.0f متر", remaining)
         if (nearestDistance > 60.0) {
-            val back = arabicCardinalDirection(routeBearingDegrees(point, full[nearestIndex]))
+            val back = arabicCardinalDirection(routeBearingDegrees(point, progress.nearestPoint))
             returnStatus = String.format(Locale.US,
                 "أنت بعيد عن المسار %.0f متر، اتجه %s نحو الخط. %s",
                 nearestDistance, back, remainingText)
@@ -2366,7 +2421,7 @@ val installed = stream.use {
         locationMessage = returnStatus
     }
     fun goToDistanceText(meters: Double): String = when {
-        meters >= 1000.0 -> String.format(Locale.US, "%.1f كيلومتر", meters / 1000.0)
+        meters >= 1000.0 -> String.format(Locale.US, "%.2f كيلومتر", meters / 1000.0)
         meters >= 100.0 -> String.format(Locale.US, "%.0f متر", meters)
         else -> String.format(Locale.US, "%.0f متر", meters)
     }
@@ -2526,23 +2581,16 @@ val installed = stream.use {
         // Remaining distance and turns follow the street route
         // itself, like return guidance follows the saved route.
         val route = goToRoutePoints
-        val searchStart = (goToNearestIndex - 25).coerceAtLeast(0)
-        val searchEnd = (goToNearestIndex + 250).coerceAtMost(route.lastIndex)
-        var nearestIndex = searchStart
-        var nearestDistance = Double.MAX_VALUE
-        for (index in searchStart..searchEnd) {
-            val d = routeDistanceMeters(point, route[index])
-            if (d < nearestDistance) { nearestDistance = d; nearestIndex = index }
-        }
-        if (goToNearestIndex == 0 && nearestDistance > 100.0) {
-            for (index in route.indices) {
-                val d = routeDistanceMeters(point, route[index])
-                if (d < nearestDistance) { nearestDistance = d; nearestIndex = index }
-            }
-        }
+        // Same line projection as return guidance: remaining
+        // falls while following the route and rises when
+        // opposing it or walking away from the line.
+        val progress = routeProgressOnLine(
+            route, goToCumulativeMeters, point, goToNearestIndex)
+            ?: return
+        val nearestIndex = progress.segmentIndex
+        val nearestDistance = progress.nearestDistance
         goToNearestIndex = nearestIndex
-        val remaining = remainingRouteMeters(
-            route, goToCumulativeMeters, nearestIndex, nearestDistance)
+        val remaining = progress.remainingMeters
         goToDistanceMeters = remaining.toFloat()
         if (remaining <= 30.0) {
             val name = goToTargetName
@@ -2565,7 +2613,7 @@ val installed = stream.use {
         }
         if (nearestDistance > 60.0) {
             val back = arabicCardinalDirection(
-                routeBearingDegrees(point, route[nearestIndex]))
+                routeBearingDegrees(point, progress.nearestPoint))
             goToStatus = String.format(Locale.US,
                 "أنت بعيد عن الطريق %.0f متر، اتجه %s نحو الخط. %s • %s",
                 nearestDistance, back, remainingText, goToRouteKind)
@@ -9093,7 +9141,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.166.0")
+                        Text("الإصدار 1.167.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
