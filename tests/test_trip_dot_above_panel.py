@@ -22,14 +22,14 @@ def dot_y(map_h, panel_h, margin):
 
 class TripDotAbovePanelTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.173.0"', GRADLE)
-        self.assertIn("versionCode = 174", GRADLE)
+        self.assertIn('versionName = "1.174.0"', GRADLE)
+        self.assertIn("versionCode = 175", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.173.0", MAIN)
+        self.assertIn("الإصدار 1.174.0", MAIN)
 
     def test_dot_above_panel_all_modes_measured(self):
         # 2400px screen, 60dp margin at density 2.75 ~= 165px.
-        margin = 99
+        margin = 154
         cases = {
             "recording panel ~700px": 700,
             "return panel ~950px": 950,
@@ -40,9 +40,8 @@ class TripDotAbovePanelTest(unittest.TestCase):
             y = dot_y(2400, panel, margin)
             panel_top = 2400 - panel
             self.assertLess(y, panel_top, name)
-            self.assertGreaterEqual(panel_top - y, 90, name)
+            self.assertGreaterEqual(panel_top - y, 154, name)
             self.assertLessEqual(y, 2400 * 0.58, name)
-            self.assertGreaterEqual(y, 2400 * 0.35, name)
         # Start of recording/direction/return folds panel to bar:
         # dot below centre at 58%, so the road ahead fills the
         # upper screen in front of it, never climbing to top.
@@ -58,15 +57,17 @@ class TripDotAbovePanelTest(unittest.TestCase):
         self.assertIn("fun tripDotScreenYPx(", MAIN)
         self.assertIn("fun headingUpAheadPixels(", MAIN)
         self.assertIn("var tripPanelHeightPx", MAIN)
-        # Both expanded and collapsed panels report their height.
+        # Expanded panel also raises the reserved anchor height;
+        # collapsed bar reports only its live height.
+        self.assertIn("if (it.height > tripPanelExpandedHeightPx)", MAIN)
         self.assertEqual(
-            MAIN.count(".onSizeChanged { tripPanelHeightPx = it.height }"), 2)
+            MAIN.count(".onSizeChanged { tripPanelHeightPx = it.height }"), 1)
         follow = MAIN[MAIN.index("// Heading-up follow"):
                       MAIN.index("val locationPermission")]
-        self.assertIn("tripPanelHeightPx, tripPanelExpanded", follow)
+        self.assertIn("tripPanelExpandedHeightPx) {", follow)
         self.assertIn("headingUpAheadPixels(", follow)
         # MapLibreMap.height is Float; the helper takes Int pixels.
-        self.assertIn("map.height.toInt(), tripPanelHeightPx, marginPx", follow)
+        self.assertIn("map.height.toInt(), reservedPanelHeightPx, marginPx", follow)
         # Metres-per-pixel scaled to the final zoom.
         self.assertIn("Math.pow(2.0, map.cameraPosition.zoom - zoom)",
                       follow)

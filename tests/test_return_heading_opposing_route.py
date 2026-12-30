@@ -45,10 +45,10 @@ def smooth(current, desired):
 
 class ReturnHeadingOpposingRouteTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.173.0"', GRADLE)
-        self.assertIn("versionCode = 174", GRADLE)
+        self.assertIn('versionName = "1.174.0"', GRADLE)
+        self.assertIn("versionCode = 175", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.173.0", MAIN)
+        self.assertIn("الإصدار 1.174.0", MAIN)
 
     def test_half_turn_completes_in_one_frame(self):
         # The old capped step needed many location updates for a
@@ -83,7 +83,7 @@ class ReturnHeadingOpposingRouteTest(unittest.TestCase):
         self.assertIn("returnTravelPoints", follow)
         self.assertIn(".bearing(bearing)", follow)
         self.assertIn(".target(headingUpCameraTarget(point, bearing, aheadMeters))", follow)
-        self.assertIn("), 700", follow)
+        self.assertIn("map.animateCamera(cameraUpdate, 700)", follow)
         # Travel history recorded, seeded and cleared with return.
         self.assertIn("returnTravelPoints = (travelHistory + point).takeLast(40)", MAIN)
         self.assertIn("returnTravelPoints = emptyList()", MAIN)

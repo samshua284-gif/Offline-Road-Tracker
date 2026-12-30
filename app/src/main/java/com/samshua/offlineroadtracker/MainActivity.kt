@@ -469,10 +469,15 @@ internal fun smoothHeadingBearing(current: Double, desired: Double): Double {
 // line behind him filling it. Hilal: the road was in front of
 // him while the map direction and route stayed behind him; with
 // the dot at or above centre the camera aimed behind him and
-// only the top strip showed what was ahead. If Hilal expands
-// the panel, the dot rises only enough to stay a clear margin
-// above it, and never above 35% of the screen unless the
-// expanded panel itself leaves no room below that.
+// only the top strip showed what was ahead. The panel height
+// passed here is always the reserved expanded-panel height, even
+// after Hilal hides/collapses the panel, so the dot anchor is
+// one fixed screen position for the whole trip: hiding the panel
+// must not drop the dot, let it drift above centre, then drop it
+// again on every location update to the end of the route. The
+// dot rises only enough to stay a clear margin above that
+// reserved expanded panel, and never above 35% of the screen
+// unless the expanded panel itself leaves no room below that.
 internal fun tripDotScreenYPx(
     mapHeightPx: Int, panelHeightPx: Int, marginPx: Int
 ): Double {
@@ -1571,6 +1576,12 @@ private fun RoadTrackerApp(
     // edge in recording, direction and return alike (Hilal video:
     // the dot returned behind the panel in all three modes).
     var tripPanelHeightPx by remember { mutableIntStateOf(0) }
+    // Tallest expanded trip panel measured this session. The dot
+    // anchor reserves this height even while the panel is hidden,
+    // so collapsing/expanding never moves the anchor (Hilal: after
+    // hiding the panel the dot went down, above centre, down,
+    // above centre repeatedly to the end of the route).
+    var tripPanelExpandedHeightPx by remember { mutableIntStateOf(0) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
@@ -5757,7 +5768,11 @@ val installed = stream.use {
     // the screen, the blue dot centred above the trip panel and
     // Hilal's zoom preserved. Pausing stops the follow and the
     // turning; the compass button still returns the map to north.
-    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, returnTravelPoints, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick, tripPanelHeightPx, tripPanelExpanded) {
+    // Deliberately not keyed on the live panel height or its
+    // expanded/collapsed state: toggling the panel must not
+    // restart the follow camera or move the dot anchor. Only a
+    // newly taller expanded panel (reserved height) recentres.
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, returnTravelPoints, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick, tripPanelExpandedHeightPx) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
         map.style?.let { style ->
@@ -5792,42 +5807,60 @@ val installed = stream.use {
         // the desired bearing closely so bends never jerk the map
         // yet the route ahead stays in front, up the screen.
         val firstHeadingFrame = !recordingFollowZoomDone
+        val previousBearing = headingUpBearing
+        val largeTurn = desiredBearing != null && previousBearing != null &&
+            kotlin.math.abs(routeAngleDifference(previousBearing, desiredBearing)) >= 30.0
         val bearing = desiredBearing?.let { desired ->
             if (firstHeadingFrame) desired
-            else headingUpBearing?.let { smoothHeadingBearing(it, desired) }
+            else previousBearing?.let { smoothHeadingBearing(it, desired) }
                 ?: desired
-        } ?: (headingUpBearing ?: map.cameraPosition.bearing)
+        } ?: (previousBearing ?: map.cameraPosition.bearing)
         headingUpBearing = bearing
         val zoom = if (firstHeadingFrame) {
             recordingFollowZoomDone = true
             maxOf(map.cameraPosition.zoom, 15.0)
         } else map.cameraPosition.zoom
-        // Dot centred above the trip panel: aim the camera by
-        // the measured panel height, not a fixed screen fraction
-        // (the tall direction panel swallowed the dot), and scale
-        // metres-per-pixel to the final zoom, not the zoom before
-        // this animation (zooming in at trip start doubled the
-        // offset and pushed the dot behind the panel). Panning
-        // the map therefore returns the dot above the panel, not
-        // behind it, in recording, direction and return.
+        // Dot centred above the trip panel at one fixed anchor:
+        // aim the camera by the reserved expanded-panel height,
+        // not the live collapsed height, so hiding the panel
+        // leaves the dot exactly where it was instead of dropping
+        // it, drifting above centre, and dropping again on every
+        // update. Scale metres-per-pixel to the final zoom, not
+        // the zoom before this move (zooming in at trip start
+        // doubled the offset and pushed the dot behind the
+        // panel). The 56 dp margin keeps the whole dot and halo
+        // clear above the expanded panel while moving.
         val density = context.resources.displayMetrics.density
-        val marginPx = (36f * density).toInt()
+        val marginPx = (56f * density).toInt()
+        val reservedPanelHeightPx = maxOf(
+            tripPanelExpandedHeightPx, tripPanelHeightPx
+        )
         val aheadPixels = headingUpAheadPixels(
-            map.height.toInt(), tripPanelHeightPx, marginPx
+            map.height.toInt(), reservedPanelHeightPx, marginPx
         )
         val metersPerPixelAtFinalZoom = map.projection
             .getMetersPerPixelAtLatitude(point.latitude) *
             Math.pow(2.0, map.cameraPosition.zoom - zoom)
         val aheadMeters = metersPerPixelAtFinalZoom * aheadPixels
-        map.animateCamera(
+        val cameraUpdate =
             org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                 org.maplibre.android.camera.CameraPosition.Builder(map.cameraPosition)
                     .target(headingUpCameraTarget(point, bearing, aheadMeters))
                     .zoom(zoom)
                     .bearing(bearing)
                     .build()
-            ), 700
-        )
+            )
+        // Normal walking follows immediately: restarting a 700 ms
+        // animation on every location update never lets it finish,
+        // so camera lag slid the dot behind the expanded panel
+        // and, collapsed, oscillated down/above-centre to the
+        // route end. The smooth 700 ms move is only for the first
+        // heading frame and a large turn (30 degrees or more).
+        if (firstHeadingFrame || largeTurn) {
+            map.animateCamera(cameraUpdate, 700)
+        } else {
+            map.moveCamera(cameraUpdate)
+        }
     }
 
     val locationPermission = rememberLauncherForActivityResult(
@@ -7002,7 +7035,12 @@ val installed = stream.use {
                         var dragDistance = 0f
                         Column(
                             Modifier.fillMaxWidth()
-                                .onSizeChanged { tripPanelHeightPx = it.height }
+                                .onSizeChanged {
+                                    tripPanelHeightPx = it.height
+                                    if (it.height > tripPanelExpandedHeightPx) {
+                                        tripPanelExpandedHeightPx = it.height
+                                    }
+                                }
                                 .pointerInput(Unit) {
                                 detectVerticalDragGestures(
                                     onVerticalDrag = { _, amount -> dragDistance += amount },
@@ -9363,7 +9401,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.173.0")
+                        Text("الإصدار 1.174.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

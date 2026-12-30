@@ -83,10 +83,10 @@ class Gate:
 
 class StableLocationTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.173.0"', GRADLE)
-        self.assertIn("versionCode = 174", GRADLE)
+        self.assertIn('versionName = "1.174.0"', GRADLE)
+        self.assertIn("versionCode = 175", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.173.0", MAIN)
+        self.assertIn("الإصدار 1.174.0", MAIN)
 
     def test_far_jump_rejected_dot_stays(self):
         now = 1_000_000

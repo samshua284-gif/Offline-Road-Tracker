@@ -5,10 +5,10 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class ExactNameTapSelection(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 174", GRADLE)
-        self.assertIn('versionName = "1.173.0"', GRADLE)
+        self.assertIn("versionCode = 175", GRADLE)
+        self.assertIn('versionName = "1.174.0"', GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.173.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.174.0")', MAIN)
 
     def test_written_overlay_carries_exact_id(self):
         self.assertIn('addStringProperty("kind", "written")', MAIN)

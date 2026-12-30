@@ -5,9 +5,9 @@ MAIN=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").r
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class LayerSwitchNoMainThreadScan(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.173.0"',GRADLE)
-        self.assertIn('versionCode = 174',GRADLE)
-        self.assertIn('Text("الإصدار 1.173.0")',MAIN)
+        self.assertIn('versionName = "1.174.0"',GRADLE)
+        self.assertIn('versionCode = 175',GRADLE)
+        self.assertIn('Text("الإصدار 1.174.0")',MAIN)
     def test_cached_lookup_is_constant_time(self):
         body=MAIN.split("fun cachedLayerStyle(")[1].split("fun diskLayerStyleFile")[0]
         self.assertNotIn("styleHasAllLabels",body)

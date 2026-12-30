@@ -25,10 +25,10 @@ def offset(lat, lon, bearing, meters):
 
 class HeadingUpDirectionTripTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.173.0"', GRADLE)
-        self.assertIn("versionCode = 174", GRADLE)
+        self.assertIn('versionName = "1.174.0"', GRADLE)
+        self.assertIn("versionCode = 175", GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("الإصدار 1.173.0", MAIN)
+        self.assertIn("الإصدار 1.174.0", MAIN)
 
     def test_camera_target_ahead_measured(self):
         # Southbound route: camera aims south of Hilal, so he sits
@@ -45,14 +45,14 @@ class HeadingUpDirectionTripTest(unittest.TestCase):
     def test_first_frame_route_direction_then_smooth(self):
         follow = MAIN[MAIN.index("// Heading-up follow"):
                       MAIN.index("val locationPermission")]
-        self.assertIn("headingUpBearing?.let { smoothHeadingBearing(it, desired) }", follow)
+        self.assertIn("previousBearing?.let { smoothHeadingBearing(it, desired) }", follow)
         self.assertIn("?: desired", follow)
         self.assertIn("goToRoutePoints, goToNearestIndex", follow)
         self.assertIn("point, returnFullRoutePoints, returnNearestIndex,", follow)
         self.assertIn("goToNearestIndex, mapStyleTick", follow)
         self.assertIn(".bearing(bearing)", follow)
         self.assertIn("map.cameraPosition.zoom", follow)
-        self.assertIn("), 700", follow)
+        self.assertIn("map.moveCamera(cameraUpdate)", follow)
 
     def test_compass_north_and_preserved(self):
         self.assertIn("CameraPosition.Builder(map.cameraPosition).bearing(0.0).build()", MAIN)

@@ -9,9 +9,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class StopReturnPanelCleanTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 174", GRADLE)
-        self.assertIn('versionName = "1.173.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.173.0")', MAIN)
+        self.assertIn("versionCode = 175", GRADLE)
+        self.assertIn('versionName = "1.174.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.174.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_stop_return_clears_displayed_saved_route(self):

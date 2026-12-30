@@ -28,9 +28,9 @@ class ClearAreaDownloadPurposeNoteTest(unittest.TestCase):
         self.assertIn("selectionAnchorPanelHeightPx", MAIN)
 
     def test_version(self):
-        self.assertIn("versionCode = 174", GRADLE)
-        self.assertIn('versionName = "1.173.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.173.0")', MAIN)
+        self.assertIn("versionCode = 175", GRADLE)
+        self.assertIn('versionName = "1.174.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.174.0")', MAIN)
 
 if __name__ == "__main__":
     unittest.main()

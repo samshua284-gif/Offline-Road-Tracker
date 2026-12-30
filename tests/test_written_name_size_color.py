@@ -41,8 +41,8 @@ class WrittenNameSizeColorTest(unittest.TestCase):
         self.assertIn('.put("colorHex", writtenNameColor(item))', BACKUP)
         self.assertIn('doubleValue(item, "textSizeSp", 14.0)', BACKUP)
     def test_version(self):
-        self.assertIn("versionCode = 174", GRADLE)
-        self.assertIn('versionName = "1.173.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.173.0")', MAIN)
+        self.assertIn("versionCode = 175", GRADLE)
+        self.assertIn('versionName = "1.174.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.174.0")', MAIN)
 if __name__ == "__main__":
     unittest.main()
