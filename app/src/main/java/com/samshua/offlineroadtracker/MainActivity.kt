@@ -530,14 +530,14 @@ class MainActivity : ComponentActivity() {
     // labels appear (field report). Delete only rebuildable
     // derived files before MapLibre opens; packs, clear areas,
     // written names, routes, directions and settings stay.
-    private fun migrateDerivedCachesOnUpgrade() {
-        runCatching {
+    private fun migrateDerivedCachesOnUpgrade(): Boolean {
+        return runCatching {
             val prefs = getSharedPreferences(
                 "app_settings", android.content.Context.MODE_PRIVATE)
             val version = currentAppVersionCode()
             if (prefs.getLong("derived_cache_app_version", -1L) == version &&
                 prefs.getInt("derived_cache_rules_version", -1) ==
-                    MAP_LABEL_RULES_VERSION) return
+                    MAP_LABEL_RULES_VERSION) return@runCatching false
             fun derived(file: java.io.File): Boolean {
                 val name = file.name
                 return name == "last-offline-layer-style.json" ||
@@ -568,7 +568,8 @@ class MainActivity : ComponentActivity() {
                 .putInt("derived_cache_rules_version",
                     MAP_LABEL_RULES_VERSION)
                 .commit()
-        }
+            true
+        }.getOrDefault(false)
     }
 
     private fun initializeAfterFirstFrame(attempt: Int) {
@@ -583,7 +584,7 @@ class MainActivity : ComponentActivity() {
         startupHandler.postDelayed(watchdog, 8000L)
         window.decorView.post {
             if (attempt != startupAttempt || startupReady) return@post
-            migrateDerivedCachesOnUpgrade()
+            val derivedCachesMigrated = migrateDerivedCachesOnUpgrade()
             val engineReady = runCatching {
                 MapLibre.getInstance(this)
                 val mapRequestDispatcher = Dispatcher().apply {
@@ -605,6 +606,25 @@ class MainActivity : ComponentActivity() {
             if (!engineReady) {
                 startupWatchdogExpired = true
                 return@post
+            }
+            if (derivedCachesMigrated) {
+                // The real MapLibre resources database is
+                // mbgl-offline.db in filesDir, not the ambient
+                // mbgl-cache.db the migration deletes; it can hold
+                // stale glyph/label resources keyed by URL across
+                // an install-over upgrade. Clear only the ambient
+                // cache: saved offline regions, packs, names and
+                // routes are untouched.
+                runCatching {
+                    org.maplibre.android.offline.OfflineManager
+                        .getInstance(this)
+                        .clearAmbientCache(object :
+                            org.maplibre.android.offline.OfflineManager
+                                .FileSourceCallback {
+                            override fun onSuccess() {}
+                            override fun onError(message: String) {}
+                        })
+                }
             }
             // Speech is useful, never a startup gate: its failure
             // must not stop the four offline layers opening.
@@ -3533,8 +3553,13 @@ val installed = stream.use {
         // (field report: app hangs after the complete pack and
         // switching layers). The lock makes the scan run once
         // however many layers ask together.
+        // App version in the key: the labels file name (and its
+        // file:// URL) must never repeat across versions, or a
+        // cache keyed by that URL can serve the old labels file
+        // after an install-over upgrade.
         val key = placeLabelsVersion.toString() + "|" +
-            PLACES_SEED_VERSION + "|" + MAP_LABEL_RULES_VERSION
+            PLACES_SEED_VERSION + "|" + MAP_LABEL_RULES_VERSION +
+            "|" + currentAppVersionCode()
         if (placeLabelsFileCache[0] == key) return@synchronized placeLabelsFileCache[1]
         // Across restarts too: the labels file for this exact data
         // version is remembered, so the first layer switch after
@@ -8636,7 +8661,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.154.0")
+                        Text("الإصدار 1.155.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

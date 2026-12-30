@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 199
+internal const val MAP_LABEL_RULES_VERSION = 200
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -544,8 +544,21 @@ internal class OfflineMapPackageManager(context: Context) {
                 // corrupt range left by an older version; size
                 // alone accepted it, so labels appeared only
                 // after uninstalling (field report).
+                // Unique per app version too: a derived glyph URL
+                // must never repeat across versions, or any cache
+                // keyed by that URL can serve stale bytes after an
+                // install-over upgrade (field report: labels only
+                // after deleting the installed version).
+                val appVersion = runCatching {
+                    val info = appContext.packageManager
+                        .getPackageInfo(appContext.packageName, 0)
+                    if (android.os.Build.VERSION.SDK_INT >= 28)
+                        info.longVersionCode
+                    else @Suppress("DEPRECATION") info.versionCode.toLong()
+                }.getOrDefault(0L)
                 val rootDir = File(appContext.filesDir,
-                    "bundled-glyphs-v" + MAP_LABEL_RULES_VERSION)
+                    "bundled-glyphs-v" + MAP_LABEL_RULES_VERSION +
+                        "-" + appVersion)
                 val fontDir = File(rootDir, "Noto Sans Regular")
                 fun rangeComplete(range: String) =
                     File(fontDir, "$range.pbf").length() > 10_000

@@ -9,7 +9,7 @@ MANIFEST=(ROOT/"app/src/main/AndroidManifest.xml").read_text()
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class StartupOomMemory(unittest.TestCase):
  def test_version_and_large_heap(self):
-  self.assertIn('versionName = "1.151.0"',GRADLE);self.assertIn('versionCode = 152',GRADLE)
+  self.assertIn('versionName = "1.155.0"',GRADLE);self.assertIn('versionCode = 156',GRADLE)
   self.assertIn('android:largeHeap="true"',MANIFEST)
  def test_one_prewarm_heap_guarded(self):
   self.assertIn('Sequential, not one async waiter',MAIN)
