@@ -152,11 +152,11 @@ internal class BackupManager(context: Context) {
             )
             finalOverrides = overrideMerge.first
             updatedOverrides = overrideMerge.second
-            finalDirections = mergeById(
+            finalDirections = mergeDirections(
                 current.getJSONArray("savedDirections"),
                 imported.getJSONArray("savedDirections")
             )
-            finalRoutes = mergeExact(
+            finalRoutes = mergeRoutes(
                 current.getJSONArray("savedRoutes"),
                 imported.getJSONArray("savedRoutes")
             )
@@ -168,9 +168,11 @@ internal class BackupManager(context: Context) {
         }
 
         val dedupedPlaces = dedupePlaces(finalPlaces)
+        val dedupedDirections = dedupeDirections(finalDirections)
+        val dedupedRoutes = dedupeRoutes(finalRoutes)
         val clearPlan = prepareClearAreas(imported.getJSONArray("clearAreas"))
         applyAtomically(
-            dedupedPlaces, finalOverrides, finalDirections, finalRoutes,
+            dedupedPlaces, finalOverrides, dedupedDirections, dedupedRoutes,
             finalSettings, mode, clearPlan
         )
         return BackupRestoreResult(
@@ -262,10 +264,10 @@ internal class BackupManager(context: Context) {
                 ?: throw IllegalArgumentException("إعدادات النسخة الاحتياطية مفقودة")
         )
         return JSONObject()
-            .put("savedPlaces", places)
+            .put("savedPlaces", dedupePlaces(places))
             .put("nameOverrides", overrides)
-            .put("savedDirections", directions)
-            .put("savedRoutes", routes)
+            .put("savedDirections", dedupeDirections(directions))
+            .put("savedRoutes", dedupeRoutes(routes))
             .put("clearAreas", clearAreas)
             .put("settings", settings)
     }
@@ -714,15 +716,83 @@ internal class BackupManager(context: Context) {
         return out to updated
     }
 
-    private fun mergeExact(current: JSONArray, imported: JSONArray): JSONArray {
-        val out = copyArray(current)
+    // A restored route is the same route when its recorded content
+    // matches, even if a derived field (average speed or coding)
+    // differs between the phone copy and the backup copy. Comparing
+    // whole JSON duplicated Hilal's identical route on restore.
+    private fun routeContentKey(item: JSONObject): String =
+        item.optString("name").trim() + "|" +
+            item.optString("savedAt").trim() + "|" +
+            item.optLong("duration") + "|" +
+            item.optDouble("distance") + "|" +
+            canonical(item.optJSONArray("routePoints") ?: JSONArray())
+
+    private fun dedupeRoutes(routes: JSONArray): JSONArray {
+        val out = JSONArray()
+        val seen = mutableSetOf<String>()
+        for (index in 0 until routes.length()) {
+            val item = routes.getJSONObject(index)
+            if (seen.add(routeContentKey(item))) out.put(copyObject(item))
+        }
+        return out
+    }
+
+    private fun mergeRoutes(current: JSONArray, imported: JSONArray): JSONArray {
+        val out = dedupeRoutes(current)
         val seen = mutableSetOf<String>()
         for (index in 0 until out.length()) {
-            seen.add(canonical(out.getJSONObject(index)))
+            seen.add(routeContentKey(out.getJSONObject(index)))
         }
         for (index in 0 until imported.length()) {
             val item = copyObject(imported.getJSONObject(index))
-            if (seen.add(canonical(item))) out.put(item)
+            if (seen.add(routeContentKey(item))) out.put(item)
+        }
+        return out
+    }
+
+    // Same flaw for directions: identity is the saved content, not
+    // the id a restore happened to assign it.
+    private fun directionContentKey(item: JSONObject): String =
+        item.optString("name").trim() + "|" +
+            item.optDouble("latitude") + "|" +
+            item.optDouble("longitude") + "|" +
+            item.optString("routeKind") + "|" +
+            item.optDouble("distanceMeters") + "|" +
+            item.optString("travelMode") + "|" +
+            item.optLong("estimatedSeconds")
+
+    private fun dedupeDirections(directions: JSONArray): JSONArray {
+        val out = JSONArray()
+        val seen = mutableSetOf<String>()
+        for (index in 0 until directions.length()) {
+            val item = directions.getJSONObject(index)
+            if (seen.add(directionContentKey(item))) out.put(copyObject(item))
+        }
+        return out
+    }
+
+    private fun mergeDirections(current: JSONArray, imported: JSONArray): JSONArray {
+        val out = dedupeDirections(current)
+        val seen = mutableSetOf<String>()
+        val usedIds = mutableSetOf<Long>()
+        var nextId = 0L
+        for (index in 0 until out.length()) {
+            val item = out.getJSONObject(index)
+            seen.add(directionContentKey(item))
+            usedIds.add(item.optLong("id"))
+            nextId = maxOf(nextId, item.optLong("id"))
+        }
+        for (index in 0 until imported.length()) {
+            val item = copyObject(imported.getJSONObject(index))
+            if (!seen.add(directionContentKey(item))) continue
+            if (!usedIds.add(item.optLong("id"))) {
+                // Same id but genuinely different direction: keep both.
+                item.put("id", ++nextId)
+                usedIds.add(nextId)
+            } else {
+                nextId = maxOf(nextId, item.optLong("id"))
+            }
+            out.put(item)
         }
         return out
     }

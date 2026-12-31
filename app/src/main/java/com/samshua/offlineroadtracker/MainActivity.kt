@@ -714,6 +714,20 @@ private data class TripSummary(
     val travelMode: String = "walking"
 )
 
+// Identity of a saved direction/route is its content, not the id
+// a restore assigned: identical copies collapse on load, while a
+// genuinely different name, place, date or track is kept.
+private fun savedDirectionContentKey(item: SavedDirection): String =
+    item.name.trim() + "|" + item.latitude + "|" + item.longitude + "|" +
+        item.routeKind + "|" + item.distanceMeters + "|" +
+        item.travelMode + "|" + item.estimatedSeconds
+
+private fun savedRouteContentKey(item: TripSummary): String =
+    item.name.trim() + "|" + item.savedAt.trim() + "|" +
+        item.durationSeconds + "|" + item.distanceMeters + "|" +
+        item.routePoints.joinToString(";") { it.latitude.toString() + "," + it.longitude }
+
+
 // Saved-route coding label in Hilal's words: المشي، السيارة، الدراجة.
 internal fun savedRouteModeLabel(key: String): String = when (key) {
     "driving" -> "السيارة"
@@ -1575,15 +1589,17 @@ private fun RoadTrackerApp(
                 item.optDouble("distanceMeters", 0.0).toFloat(),
                 RouteTravelMode.fromKey(item.optString("travelMode")).key,
                 item.optLong("estimatedSeconds", 0L))
-        }
+        }.distinctBy { savedDirectionContentKey(it) }
     }.getOrDefault(emptyList())
     var savedDirectionBeingRenamed by remember { mutableStateOf<SavedDirection?>(null) }
     var savedDirectionNameDraft by remember { mutableStateOf("") }
     var savedDirectionPendingDelete by remember { mutableStateOf<SavedDirection?>(null) }
     fun persistSavedDirections(items: List<SavedDirection>) {
-        val safeItems = if (savedDirectionsLoaded) items else {
+        val uniqueItems = items.distinctBy { savedDirectionContentKey(it) }
+        val safeItems = if (savedDirectionsLoaded) uniqueItems else {
             val loaded = loadSavedDirections()
-            loaded.filterNot { old -> items.any { it.id == old.id } } + items
+            (loaded.filterNot { old -> uniqueItems.any { it.id == old.id } } + uniqueItems)
+                .distinctBy { savedDirectionContentKey(it) }
         }
         savedDirectionsLoaded = true
         val array = JSONArray()
@@ -1840,7 +1856,7 @@ private fun RoadTrackerApp(
                 item.optString("customName"), item.optBoolean("hidden"), lat, lon,
                 item.optString("sourceLayer"), item.optString("scope"),
                 item.optString("featureId"))
-        }
+        }.distinctBy { it.key }
     }.getOrDefault(emptyList())
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
@@ -2305,14 +2321,15 @@ val installed = stream.use {
                 validSavedRouteMode(item.optString("travelMode"),
                     item.optDouble("averageSpeed").toFloat())
             )
-        }
+        }.distinctBy { savedRouteContentKey(it) }
     }.getOrDefault(emptyList())
     var tripHistory by remember { mutableStateOf<List<TripSummary>>(emptyList()) }
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.Default) { loadTripHistory() }
         if (tripHistory.isEmpty()) tripHistory = loaded
     }
-    fun persistTripHistory(items: List<TripSummary>) {
+    fun persistTripHistory(rawItems: List<TripSummary>) {
+        val items = rawItems.distinctBy { savedRouteContentKey(it) }
         tripHistory = items
         // Serialising every saved route point and commit()ing it
         // blocked the main thread; do it on a background thread.
@@ -5421,7 +5438,8 @@ val installed = stream.use {
     fun persistSavedPlaces(items: List<SavedPlace>) {
         val safeItems = if (userNamesLoaded) items else {
             val loaded = loadSavedPlaces()
-            loaded.filterNot { old -> items.any { it.id == old.id } } + items
+            (loaded.filterNot { old -> uniqueItems.any { it.id == old.id } } + uniqueItems)
+                .distinctBy { savedDirectionContentKey(it) }
         }
         if (!userNamesLoaded) {
             nameOverrides = loadNameOverrides()
@@ -9618,7 +9636,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.190.0")
+                        Text("الإصدار 1.191.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
