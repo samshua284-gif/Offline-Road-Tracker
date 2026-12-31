@@ -765,14 +765,10 @@ class MainActivity : ComponentActivity() {
             // resource cache files are purged on every launch
             // regardless of the marker; only the heavier derived
             // rebuild stays gated on a version change.
-            listOf(filesDir, cacheDir).forEach { dir ->
-                dir.listFiles()?.forEach { file ->
-                    if (file.isFile &&
-                        file.name.startsWith("mbgl-cache.db")) {
-                        file.delete()
-                    }
-                }
-            }
+            // No every-launch cache purge: glyph/label URLs are
+            // versioned per app version, and deleting MapLibre's
+            // resource cache under it starved glyph fetches
+            // (labels empty after update, field report).
             if (prefs.getLong("derived_cache_app_version", -1L) == version &&
                 prefs.getInt("derived_cache_rules_version", -1) ==
                     MAP_LABEL_RULES_VERSION) return@runCatching false
@@ -924,38 +920,14 @@ class MainActivity : ComponentActivity() {
             // Wait up to 20 s, and if the clear still lands late,
             // tick the composition to rebuild the style fresh.
             startupHandler.postDelayed({ finishStartup() }, 20000L)
-            // Radical root-cause fix (field report: labels gone
-            // after simply closing and reopening, worse since the
-            // every-launch clear): the ambient resource cache is
-            // the one store that can serve stale/empty glyph and
-            // label resources keyed by URL across sessions, and
-            // clearing it raced the map's own glyph fetch. This
-            // app needs no ambient cache at all: every resource
-            // is a local file or pack tile. Disable it (size 0
-            // also erases what it already holds) before the map
-            // loads, so glyphs and labels are fetched fresh from
-            // disk on every launch, update, kept-data reinstall
-            // and backup restore alike. Saved offline regions,
-            // packs, names and routes are untouched.
-            val callback = object :
-                org.maplibre.android.offline.OfflineManager
-                    .FileSourceCallback {
-                override fun onSuccess() {
-                    if (startupFinished) ambientCacheClearedTick++
-                    ambientDone = true
-                    maybeFinishStartup()
-                }
-                override fun onError(message: String) {
-                    ambientDone = true
-                    maybeFinishStartup()
-                }
-            }
-            val clearStarted = runCatching {
-                org.maplibre.android.offline.OfflineManager
-                    .getInstance(this)
-                    .setMaximumAmbientCacheSize(0L, callback)
-            }.isSuccess
-            if (!clearStarted) { ambientDone = true; maybeFinishStartup() }
+            // Ambient cache left at its default: disabling it
+            // (size 0) and clearing it raced/emptied the glyph
+            // and label resources MapLibre fetches, leaving an
+            // empty map after update (field report 2026-12-31).
+            // Versioned glyph/label URLs already prevent stale
+            // entries across upgrades.
+            ambientDone = true
+            maybeFinishStartup()
         }
     }
 
@@ -4458,17 +4430,6 @@ val installed = stream.use {
                     }
                     offlineMapPackageManager
                         .clearGlyphsDirectoryCache()
-                    runCatching {
-                        org.maplibre.android.offline.OfflineManager
-                            .getInstance(context)
-                            .clearAmbientCache(
-                                object : org.maplibre.android.offline
-                                    .OfflineManager.FileSourceCallback {
-                                    override fun onSuccess() {}
-                                    override fun onError(
-                                        message: String) {}
-                                })
-                    }
                     lastAppliedStyleJson = null
                     lastAppliedStyleTick = -1
                     clearAreaStyleTick++
@@ -9558,7 +9519,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.179.0")
+                        Text("الإصدار 1.180.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

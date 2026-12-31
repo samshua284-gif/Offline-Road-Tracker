@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 205
+internal const val MAP_LABEL_RULES_VERSION = 206
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -578,6 +578,54 @@ internal class OfflineMapPackageManager(context: Context) {
                         .bufferedReader().use { it.readText() }
                     val zipBytes = android.util.Base64.decode(
                         encoded, android.util.Base64.DEFAULT)
+                    // Proven root cause (2026-12-31 audit): every
+                    // bundled glyph PBF carries the internal stack
+                    // name "Sans Regular", while every label layer
+                    // requests text-font "Noto Sans Regular".
+                    // MapLibre keys parsed glyphs by that internal
+                    // name, so the requested stack never matches
+                    // and geometry draws with zero names. Rewrite
+                    // the stack name inside each PBF to the exact
+                    // requested fontstack on extraction.
+                    fun patchGlyphStackName(raw: ByteArray): ByteArray {
+                        fun readVarint(bytes: ByteArray, start: Int): Pair<Int, Int> {
+                            var shift = 0; var value = 0; var i = start
+                            while (i < bytes.size) {
+                                value = value or ((bytes[i].toInt() and 0x7f) shl shift)
+                                i++
+                                if (bytes[i - 1].toInt() and 0x80 == 0) break
+                                shift += 7
+                            }
+                            return value to i
+                        }
+                        fun varint(value: Int): ByteArray {
+                            val out = mutableListOf<Byte>(); var v = value
+                            while (true) {
+                                val b = v and 0x7f; v = v ushr 7
+                                if (v == 0) { out.add(b.toByte()); break }
+                                out.add((b or 0x80).toByte())
+                            }
+                            return out.toByteArray()
+                        }
+                        if (raw.isEmpty() || raw[0].toInt() != 0x0a) return raw
+                        val (total, afterTotal) = readVarint(raw, 1)
+                        if (afterTotal >= raw.size ||
+                            raw[afterTotal].toInt() != 0x0a) return raw
+                        val (nameLength, nameStart) =
+                            readVarint(raw, afterTotal + 1)
+                        val oldName = String(raw, nameStart, nameLength,
+                            Charsets.UTF_8)
+                        val newName = "Noto Sans Regular"
+                        if (oldName == newName) return raw
+                        val delta = newName.length - nameLength
+                        val out = ByteArrayOutputStream()
+                        out.write(0x0a); out.write(varint(total + delta))
+                        out.write(0x0a); out.write(varint(newName.length))
+                        out.write(newName.toByteArray(Charsets.UTF_8))
+                        out.write(raw, nameStart + nameLength,
+                            raw.size - nameStart - nameLength)
+                        return out.toByteArray()
+                    }
                     ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
                         var entry = zip.nextEntry
                         while (entry != null) {
@@ -588,7 +636,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                 val tmp = File.createTempFile(
                                     "glyph-", ".tmp", fontDir)
                                 tmp.outputStream().buffered().use {
-                                    zip.copyTo(it)
+                                    it.write(patchGlyphStackName(zip.readBytes()))
                                 }
                                 val exact = tmp.length() > 10_000 &&
                                     target.isFile &&

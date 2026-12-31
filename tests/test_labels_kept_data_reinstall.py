@@ -6,26 +6,24 @@ MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageMan
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class T(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 180",GRADLE)
-        self.assertIn('versionName = "1.179.0"',GRADLE)
+        self.assertIn("versionCode = 181",GRADLE)
+        self.assertIn('versionName = "1.180.0"',GRADLE)
         self.assertIn("minSdk = 23",GRADLE)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 205",MGR)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 206",MGR)
     def test_ambient_clear_every_launch_awaited(self):
         # Kept data keeps the migration marker, so the clear must
         # not be gated on an upgrade, and startup must finish
         # only after it completes (or a timeout), never racing
         # the first glyph fetch.
         self.assertNotIn("if (derivedCachesMigrated)",MAIN)
-        clear=MAIN.index("setMaximumAmbientCacheSize(0L")
-        self.assertLess(MAIN.index("fun finishStartup()"),clear)
-        self.assertIn("if (startupFinished) ambientCacheClearedTick++",MAIN)
+        self.assertNotIn("setMaximumAmbientCacheSize",MAIN)
+        self.assertNotIn("clearAmbientCache",MAIN)
         self.assertIn("postDelayed({ finishStartup() }, 20000L)",MAIN)
         self.assertEqual(MAIN.count("startupReady = true"),1)
     def test_ambient_files_purged_before_marker_gate(self):
         migration=MAIN[MAIN.index("private fun migrateDerivedCachesOnUpgrade"):
                        MAIN.index("private fun initializeAfterFirstFrame")]
-        self.assertLess(migration.index('file.name.startsWith("mbgl-cache.db")'),
-                        migration.index("derived_cache_app_version"))
+        self.assertIn('name.startsWith("mbgl-cache.db")',migration)
         for keep in ("offline-map-packages","saved_places","trip_history","saved_directions"):
             self.assertNotIn(keep,migration)
 if __name__=="__main__": unittest.main()

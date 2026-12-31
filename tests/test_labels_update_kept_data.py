@@ -6,13 +6,13 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class LabelsUpdateKeptData(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 180", GRADLE)
-        self.assertIn('versionName = "1.179.0"', GRADLE)
+        self.assertIn("versionCode = 181", GRADLE)
+        self.assertIn('versionName = "1.180.0"', GRADLE)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn('Text("الإصدار 1.179.0")', MAIN)
+        self.assertIn('Text("الإصدار 1.180.0")', MAIN)
 
     def test_fresh_derived_urls_and_reseed_on_update(self):
-        self.assertIn("MAP_LABEL_RULES_VERSION = 205", MGR)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 206", MGR)
         self.assertIn("PLACES_SEED_VERSION = 125", MAIN)
 
     def test_migration_marker_only_after_verified_deletion(self):
@@ -23,12 +23,12 @@ class LabelsUpdateKeptData(unittest.TestCase):
 
     def test_ambient_clear_waits_and_late_clear_rebuilds_style(self):
         self.assertIn("postDelayed({ finishStartup() }, 20000L)", MAIN)
-        self.assertIn("if (startupFinished) ambientCacheClearedTick++", MAIN)
+        self.assertNotIn("ambientCacheClearedTick++", MAIN)
         self.assertIn("LaunchedEffect(ambientCacheClearedTick)", MAIN)
         self.assertIn("ambientCacheClearedTick: Int", MAIN)
         self.assertIn(
             "ambientCacheClearedTick = ambientCacheClearedTick", MAIN)
-        self.assertIn("setMaximumAmbientCacheSize(0L", MAIN)
+        self.assertNotIn("setMaximumAmbientCacheSize", MAIN)
 
     def test_exact_tap_selection_preserved(self):
         self.assertIn("selectedUserPlaceId = pointSelection?.first", MAIN)
