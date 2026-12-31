@@ -5,9 +5,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class RouteEndpointMarkers(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.202.0"', GRADLE)
-        self.assertIn("versionCode = 203", GRADLE)
-        self.assertIn("الإصدار 1.202.0", KT)
+        self.assertIn('versionName = "1.203.0"', GRADLE)
+        self.assertIn("versionCode = 204", GRADLE)
+        self.assertIn("الإصدار 1.203.0", KT)
     def test_markers_both_lines(self):
         self.assertIn("fun addRouteEndpointMarkers", KT)
         self.assertIn('"recording-route-endpoints"', KT)
@@ -27,6 +27,12 @@ class RouteEndpointMarkers(unittest.TestCase):
         self.assertIn("iconSize(1f)", KT)
         self.assertIn("createBitmap(\n                    72, 72", KT)
         self.assertIn("canvas.drawPath(flag, flagPaint)", KT)
+        # Paint.style must be qualified: bare `style =` inside
+        # Paint.apply binds to the outer MapLibre Style val and
+        # fails compilation (run #528).
+        self.assertNotIn("\n                    style = android.graphics.Paint", KT)
+        self.assertEqual(KT.count("this.style = android.graphics.Paint.Style.FILL"), 2)
+        self.assertEqual(KT.count("this.style = android.graphics.Paint.Style.STROKE"), 2)
         self.assertIn("canvas.drawLine(36f, 5f, 36f, 68f, pole)", KT)
         self.assertIn("lineWidth(5f)", KT)
         self.assertIn("style.getLayer(id)?.let { style.removeLayer(it) }", KT)

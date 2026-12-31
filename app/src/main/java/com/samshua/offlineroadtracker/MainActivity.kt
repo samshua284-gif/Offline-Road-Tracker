@@ -2470,12 +2470,12 @@ val installed = stream.use {
                 val canvas = android.graphics.Canvas(bitmap)
                 val outline = android.graphics.Paint().apply {
                     this.color = android.graphics.Color.WHITE
-                    style = android.graphics.Paint.Style.FILL
+                    this.style = android.graphics.Paint.Style.FILL
                     isAntiAlias = true
                 }
                 val flagPaint = android.graphics.Paint().apply {
                     this.color = android.graphics.Color.parseColor(color)
-                    style = android.graphics.Paint.Style.FILL
+                    this.style = android.graphics.Paint.Style.FILL
                     isAntiAlias = true
                 }
                 // White halo triangle, then the coloured flag.
@@ -2492,11 +2492,13 @@ val installed = stream.use {
                 // Pole: white casing with a dark core.
                 val poleCase = android.graphics.Paint().apply {
                     this.color = android.graphics.Color.WHITE
+                    this.style = android.graphics.Paint.Style.STROKE
                     strokeWidth = 9f; isAntiAlias = true
                     strokeCap = android.graphics.Paint.Cap.ROUND
                 }
                 val pole = android.graphics.Paint().apply {
                     this.color = android.graphics.Color.parseColor("#37474F")
+                    this.style = android.graphics.Paint.Style.STROKE
                     strokeWidth = 4f; isAntiAlias = true
                     strokeCap = android.graphics.Paint.Cap.ROUND
                 }
@@ -9899,7 +9901,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.202.0")
+                        Text("الإصدار 1.203.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
