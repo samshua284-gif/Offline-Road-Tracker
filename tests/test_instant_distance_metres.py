@@ -6,15 +6,14 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class InstantDistanceMetres(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.207.0"', GRADLE)
-        self.assertIn("versionCode = 208", GRADLE)
-        self.assertIn("الإصدار 1.207.0", MAIN)
+        self.assertIn('versionName = "1.208.0"', GRADLE)
+        self.assertIn("versionCode = 209", GRADLE)
+        self.assertIn("الإصدار 1.208.0", MAIN)
     def test_counted_from_instant_smoothed_dot(self):
         self.assertIn("var instantDistanceBase = tripDistanceTargetMeters", MAIN)
-        self.assertIn("val segment = routeDistanceMeters(", MAIN)
-        self.assertIn("instantDistanceMeters += segment", MAIN)
-        self.assertIn("segment in 0.05..60.0", MAIN)
-        self.assertIn("location.speed >= 0.3f", MAIN)
+        self.assertIn("val gate = movementGate.update(", MAIN)
+        self.assertIn("instantDistanceMeters += gate.segmentMeters", MAIN)
+        self.assertIn("gate.segmentMeters in 0.05..60.0", MAIN)
     def test_poll_never_pulls_count_back(self):
         self.assertIn("tripDistanceTargetMeters = maxOf(", MAIN)
         self.assertIn('live.getFloat("distance_meters", tripDistanceTargetMeters))', MAIN)
@@ -22,7 +21,7 @@ class InstantDistanceMetres(unittest.TestCase):
         # Service still requests at the chosen profile and owns
         # the saved distance/points exactly as before.
         self.assertIn("active.intervalMs, active.minDistanceMeters", SERVICE)
-        self.assertIn("if (segment in 1f..500f) distance += segment", SERVICE)
+        self.assertIn("distance += gate.segmentMeters.toFloat()", SERVICE)
         self.assertIn('put("distance", distance.toDouble())', SERVICE)
     def test_return_direction_remaining_instant(self):
         # Remaining already follows the 500 ms smoothed point.

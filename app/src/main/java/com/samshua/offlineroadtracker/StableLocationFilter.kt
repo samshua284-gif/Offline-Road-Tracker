@@ -234,3 +234,117 @@ internal class DisplayLocationSmoother {
         return smoothed
     }
 }
+
+/**
+ * Real-movement gate for the recording line and distance.
+ *
+ * Hilal field screenshot 2026-12-31: standing still, GPS jitter
+ * drew a short blue tail behind the dot and counted metres he
+ * never walked. The dot alone shows while still: no line
+ * segment and no distance until displacement from the still
+ * anchor passes a threshold scaled by fix accuracy, confirmed
+ * by GPS speed or by displacement still growing on the next
+ * fix (a jitter offset plateaus, real walking keeps growing).
+ * On confirmation the whole anchor-to-dot segment counts at
+ * once, so the line starts at the true start and the metre
+ * counter catches up metre by metre. Stopping re-arms the
+ * gate, so standing jitter mid-route adds nothing either.
+ */
+internal data class MovementGateResult(
+    val moving: Boolean,
+    val segmentMeters: Double,
+    val confirmedPoint: LatLng?
+)
+
+internal class StationaryMovementGate {
+    private var anchor: LatLng? = null
+    private var lastConfirmed: LatLng? = null
+    private var moving = false
+    private var candidateCount = 0
+    private var candidateDisplacement = 0.0
+    private var stillCount = 0
+
+    fun reset() {
+        anchor = null
+        lastConfirmed = null
+        moving = false
+        candidateCount = 0
+        candidateDisplacement = 0.0
+        stillCount = 0
+    }
+
+    fun update(
+        point: LatLng, speedMps: Float?, accuracyMeters: Float
+    ): MovementGateResult {
+        val stillAnchor = anchor
+        if (stillAnchor == null) {
+            anchor = point
+            lastConfirmed = point
+            return MovementGateResult(false, 0.0, null)
+        }
+        if (!moving) {
+            val displacement = gateDistanceMeters(stillAnchor, point)
+            val threshold = (accuracyMeters * 0.8)
+                .coerceIn(4.0, 8.0)
+            val speedEvidence = speedMps != null && speedMps >= 0.45f
+            if (displacement < threshold) {
+                if (displacement < threshold * 0.6) {
+                    candidateCount = 0
+                    candidateDisplacement = 0.0
+                }
+                return MovementGateResult(false, 0.0, null)
+            }
+            candidateCount++
+            val growing = candidateCount >= 2 &&
+                displacement >= candidateDisplacement + 0.8
+            if (candidateCount == 1) {
+                candidateDisplacement = displacement
+            }
+            val confirmed = (speedEvidence && candidateCount >= 2) ||
+                (speedEvidence && displacement >= threshold + 2.0) ||
+                growing || displacement >= threshold + 6.0
+            if (!confirmed) return MovementGateResult(false, 0.0, null)
+            moving = true
+            stillCount = 0
+            candidateCount = 0
+            candidateDisplacement = 0.0
+            val segment = gateDistanceMeters(
+                lastConfirmed ?: stillAnchor, point)
+            lastConfirmed = point
+            return MovementGateResult(true, segment, point)
+        }
+        val confirmedPoint = lastConfirmed ?: point
+        val segment = gateDistanceMeters(confirmedPoint, point)
+        // Standing again: a slow, short step is jitter, never
+        // counted or drawn; a few in a row re-arm the gate at
+        // the dot, keeping the confirmed line end where it was.
+        if ((speedMps != null && speedMps < 0.2f && segment < 2.0) ||
+            segment < 0.35
+        ) {
+            stillCount++
+            if (stillCount >= 3) {
+                moving = false
+                anchor = point
+                candidateCount = 0
+                candidateDisplacement = 0.0
+                stillCount = 0
+                return MovementGateResult(false, 0.0, null)
+            }
+            return MovementGateResult(true, 0.0, null)
+        }
+        stillCount = 0
+        lastConfirmed = point
+        return MovementGateResult(true, segment, point)
+    }
+}
+
+private fun gateDistanceMeters(a: LatLng, b: LatLng): Double {
+    val earth = 6371000.0
+    val dLat = Math.toRadians(b.latitude - a.latitude)
+    val dLon = Math.toRadians(b.longitude - a.longitude)
+    val lat1 = Math.toRadians(a.latitude)
+    val lat2 = Math.toRadians(b.latitude)
+    val h = sin(dLat / 2) * sin(dLat / 2) +
+        cos(lat1) * cos(lat2) * sin(dLon / 2) * sin(dLon / 2)
+    return 2 * earth * asin(sqrt(h).coerceIn(0.0, 1.0))
+}

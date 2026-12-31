@@ -25,6 +25,10 @@ class TripTrackingService : Service(), LocationListener {
     // Same stable-fix gate as return/direction: a stale, coarse or
     // impossible-jump fix never moves the recording dot or line.
     private val locationFilter = StableLocationFilter()
+    // Still gate for the stored route: standing jitter stores
+    // no second point and counts no distance (Hilal screenshot
+    // 2026-12-31: a blue tail appeared though he did not move).
+    private val movementGate = StationaryMovementGate()
     private var lastRouteSaveAt = 0L
     private var profile: RecordingAccuracy = RecordingAccuracy.BALANCED
 
@@ -54,7 +58,7 @@ class TripTrackingService : Service(), LocationListener {
                     !prefs.getBoolean("paused", false)
                 ) {
                     try { locationManager.removeUpdates(this) } catch (_: Exception) { }
-                    previousLocation = null; locationFilter.reset()
+                    previousLocation = null; locationFilter.reset(); movementGate.reset()
                     prefs.edit().putBoolean("paused", true)
                         .putLong("pause_started_at", System.currentTimeMillis())
                         .putFloat("speed_kmh", 0f).apply()
@@ -72,7 +76,7 @@ class TripTrackingService : Service(), LocationListener {
                             (System.currentTimeMillis() - pauseStartedAt)
                                 .coerceAtLeast(0L)
                         } else 0L
-                    previousLocation = null; locationFilter.reset()
+                    previousLocation = null; locationFilter.reset(); movementGate.reset()
                     prefs.edit().putBoolean("paused", false)
                         .putLong("paused_total_ms", pausedTotal)
                         .putLong("pause_started_at", 0L).apply()
@@ -119,7 +123,7 @@ class TripTrackingService : Service(), LocationListener {
                         .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
                         .remove("current_lat").remove("current_lon")
                         .putString("route_points", "[]").apply()
-                    previousLocation = null; locationFilter.reset()
+                    previousLocation = null; locationFilter.reset(); movementGate.reset()
                 } else if (!prefs.getBoolean("active", false)) {
                     stopSelf()
                     return START_NOT_STICKY
@@ -174,18 +178,23 @@ class TripTrackingService : Service(), LocationListener {
         val prefs = getSharedPreferences(LIVE_PREFS, MODE_PRIVATE)
         val previous = previousLocation
         var distance = prefs.getFloat("distance_meters", 0f)
-        if (previous != null) {
-            val segment = previous.distanceTo(location)
-            if (segment in 1f..500f) distance += segment
+        // Only confirmed real movement counts and is stored:
+        // the first fix is the still anchor (one point, no
+        // line), jitter after it adds neither segment nor
+        // distance, and confirmation counts anchor-to-dot.
+        val gate = movementGate.update(
+            fix.point,
+            if (location.hasSpeed()) location.speed else null,
+            fix.accuracyMeters)
+        if (gate.segmentMeters in 0.05..500.0) {
+            distance += gate.segmentMeters.toFloat()
         }
-        previousLocation = location
+        if (previous == null || gate.confirmedPoint != null) {
+            previousLocation = location
+        }
         val now = System.currentTimeMillis()
-        // Store walking points densely enough for a continuous line
-        // (every 2 m), not only at the profile distance, while the
-        // accuracy gate above still rejects coarse fixes.
         val shouldStorePoint = previous == null ||
-            previous.distanceTo(location) >= 2f ||
-            now - lastRouteSaveAt >= profile.intervalMs
+            gate.confirmedPoint != null
         val editor = prefs.edit()
             .putFloat("distance_meters", distance)
             .putFloat("speed_kmh", if (location.hasSpeed()) location.speed * 3.6f else 0f)
@@ -273,7 +282,7 @@ class TripTrackingService : Service(), LocationListener {
             .putLong("started_at", 0L)
             .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
             .putString("route_points", "[]").commit()
-        previousLocation = null; locationFilter.reset()
+        previousLocation = null; locationFilter.reset(); movementGate.reset()
     }
 
     private fun discardTrip() {
@@ -287,7 +296,7 @@ class TripTrackingService : Service(), LocationListener {
             .putLong("started_at", 0L)
             .putFloat("distance_meters", 0f).putFloat("speed_kmh", 0f)
             .putString("route_points", "[]").commit()
-        previousLocation = null; locationFilter.reset()
+        previousLocation = null; locationFilter.reset(); movementGate.reset()
     }
 
     private fun createNotificationChannel() {

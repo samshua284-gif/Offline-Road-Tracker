@@ -1573,6 +1573,13 @@ private fun RoadTrackerApp(
     var recordingTravelPoints by remember {
         mutableStateOf<List<LatLng>>(emptyList())
     }
+    // Confirmed line head while recording: null while Hilal is
+    // still (dot alone, no jitter tail), the moving dot once
+    // real movement is confirmed, frozen at the confirmed end
+    // when he stops again (Hilal screenshot 2026-12-31).
+    var recordingConfirmedHeadPoint by remember {
+        mutableStateOf<LatLng?>(null)
+    }
     // After arriving at the start on return, the dot keeps
     // moving live beyond the start instead of freezing there
     // when the return listener stops (Hilal 2026-12-31).
@@ -4167,7 +4174,9 @@ val installed = stream.use {
     }
 
     fun displayedRoutePoints(): List<LatLng> {
-        val head = currentLocationPoint
+        // Only the confirmed head extends the line: while still
+        // the dot stands alone with no jitter tail behind it.
+        val head = recordingConfirmedHeadPoint
         return if (tripRecording && head != null &&
             (routePoints.isEmpty() || routePoints.last() != head)
         ) routePoints + head else routePoints
@@ -6015,7 +6024,11 @@ val installed = stream.use {
             // distance and the chosen profile untouched.
             var instantDistanceBase = tripDistanceTargetMeters
             var instantDistanceMeters = 0.0
-            var instantPreviousPoint: LatLng? = currentLocationPoint
+            // Still gate: jitter while standing draws no tail
+            // and counts no metres; real walking confirms and
+            // the line starts at the true start point.
+            val movementGate = StationaryMovementGate()
+            recordingConfirmedHeadPoint = null
             val listener = android.location.LocationListener { location ->
                 val fix = stableLocationFix(location)
                 if (fix != null && instantFilter.accept(
@@ -6027,29 +6040,29 @@ val installed = stream.use {
                     if (location.hasBearing() && location.hasSpeed() &&
                         location.speed >= 0.5f
                     ) liveCourseBearing = location.bearing.toDouble()
-                    val travelHistory = recordingTravelPoints
-                    if (travelHistory.isEmpty() ||
-                        routeDistanceMeters(travelHistory.last(), smoothed) >= 2.0
-                    ) recordingTravelPoints =
-                        (travelHistory + smoothed).takeLast(40)
-                    val previousPoint = instantPreviousPoint
-                    if (previousPoint != null) {
-                        val segment = routeDistanceMeters(
-                            previousPoint, smoothed)
-                        // Standing wobble never counts; real
-                        // walking adds its metres at once.
-                        val moving = !location.hasSpeed() ||
-                            location.speed >= 0.3f
-                        if (moving && segment in 0.05..60.0) {
-                            instantDistanceMeters += segment
-                            tripDistanceTargetMeters = maxOf(
-                                tripDistanceTargetMeters,
-                                instantDistanceBase +
-                                    instantDistanceMeters.toFloat()
-                            )
-                        }
+                    val gate = movementGate.update(
+                        smoothed,
+                        if (location.hasSpeed()) location.speed else null,
+                        fix.accuracyMeters)
+                    if (gate.confirmedPoint != null) {
+                        recordingConfirmedHeadPoint = gate.confirmedPoint
+                        val travelHistory = recordingTravelPoints
+                        if (travelHistory.isEmpty() ||
+                            routeDistanceMeters(
+                                travelHistory.last(), smoothed) >= 2.0
+                        ) recordingTravelPoints =
+                            (travelHistory + smoothed).takeLast(40)
                     }
-                    instantPreviousPoint = smoothed
+                    // Only confirmed real movement counts, metre
+                    // by metre at once; standing jitter adds 0.
+                    if (gate.segmentMeters in 0.05..60.0) {
+                        instantDistanceMeters += gate.segmentMeters
+                        tripDistanceTargetMeters = maxOf(
+                            tripDistanceTargetMeters,
+                            instantDistanceBase +
+                                instantDistanceMeters.toFloat()
+                        )
+                    }
                 }
             }
             val providers = mutableListOf(LocationManager.GPS_PROVIDER,
@@ -6231,6 +6244,7 @@ val installed = stream.use {
             if (active && !tripRecording) {
                 recordingFollowZoomDone = false; tripPanelExpanded = false
                 liveCourseBearing = null; recordingTravelPoints = emptyList()
+                recordingConfirmedHeadPoint = null
                 liveDotAfterReturn = false
             }
             tripRecording = active
@@ -10091,7 +10105,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.207.0")
+                        Text("الإصدار 1.208.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
