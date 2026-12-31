@@ -6,10 +6,10 @@ MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageMan
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class T(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 178",GRADLE)
-        self.assertIn('versionName = "1.177.0"',GRADLE)
+        self.assertIn("versionCode = 180",GRADLE)
+        self.assertIn('versionName = "1.179.0"',GRADLE)
         self.assertIn("minSdk = 23",GRADLE)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 204",MGR)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 205",MGR)
     def test_ambient_clear_every_launch_awaited(self):
         # Kept data keeps the migration marker, so the clear must
         # not be gated on an upgrade, and startup must finish

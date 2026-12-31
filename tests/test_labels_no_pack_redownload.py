@@ -9,9 +9,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class LabelsNoPackRedownload(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 178", GRADLE)
-        self.assertIn('versionName = "1.177.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.177.0")', MAIN)
+        self.assertIn("versionCode = 180", GRADLE)
+        self.assertIn('versionName = "1.179.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.179.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
 
     def test_glyphs_extracted_before_map_composition(self):
@@ -38,7 +38,7 @@ class LabelsNoPackRedownload(unittest.TestCase):
     def test_label_watchdog_self_heals_once(self):
         self.assertIn("fun scheduleLabelWatchdog(", MAIN)
         self.assertIn("map.queryRenderedFeatures(rect, *ids).size", MAIN)
-        self.assertIn("labelHealAttempted.add(", MAIN)
+        self.assertIn("labelHealAttempted[selectedPackageId] = heals", MAIN)
         self.assertIn("clearGlyphsDirectoryCache()", MAIN)
         # Both the identical-style path and the fresh setStyle
         # path arm the watchdog.
@@ -48,7 +48,7 @@ class LabelsNoPackRedownload(unittest.TestCase):
         )
 
     def test_label_rules_renewed(self):
-        self.assertIn("MAP_LABEL_RULES_VERSION = 204", MANAGER)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 205", MANAGER)
 
 
 if __name__ == "__main__":

@@ -1234,7 +1234,7 @@ private fun RoadTrackerApp(
     // whose first glyph fetch failed stayed label-less until a
     // pack redownload changed the style text (field report).
     var lastAppliedStyleTick by remember { mutableIntStateOf(-1) }
-    val labelHealAttempted = remember { mutableSetOf<String>() }
+    val labelHealAttempted = remember { mutableMapOf<String, Int>() }
     var lastCameraSaveAt by remember { mutableLongStateOf(0L) }
     fun persistLastMapView(map: MapLibreMap, commitNow: Boolean = false) {
         val camera = map.cameraPosition
@@ -1318,6 +1318,16 @@ private fun RoadTrackerApp(
     // Such a style must never be restored or served from any
     // cache; it is rebuilt instead, in all four layers.
     fun styleHasAllLabels(json: String): Boolean =
+        // Glyph path must belong to THIS app version (or an
+        // installed pack): a restored style pointing at a
+        // previous version's bundled-glyphs directory, deleted
+        // by migration, draws geometry with zero names and only
+        // a pack redownload (new style text) ever replaced it
+        // (field report 2026-12-31).
+        (json.contains(
+            "bundled-glyphs-v" + MAP_LABEL_RULES_VERSION + "-" +
+                currentAppVersionCode(context) + "/") ||
+            json.contains("/glyphs/{fontstack}/{range}.pbf")) &&
         json.contains("\"glyphs\":\"file://") &&
             json.contains("\"offline-place-labels\"") &&
             (4..12).all { bucket ->
@@ -4391,21 +4401,32 @@ val installed = stream.use {
     fun scheduleLabelWatchdog(
         map: MapLibreMap, selectedPackageId: String, cacheKey: String
     ) {
-        if (selectedPackageId in labelHealAttempted) return
+        // Repeat until labels render or three heals are spent:
+        // the old once-per-session check at 6s+9s could fire
+        // before tiles/glyphs settled, consume its only heal,
+        // and leave the session label-less until a complete
+        // pack redownload changed the style (field report).
+        if ((labelHealAttempted[selectedPackageId] ?: 0) >= 3) return
         val handler = android.os.Handler(
             android.os.Looper.getMainLooper())
         fun checkLabels(attempt: Int) {
             handler.postDelayed({
                 if (selectedPackageId !=
                     activeOfflineMapPackageId) return@postDelayed
-                val style = map.style ?: return@postDelayed
-                if (map.cameraPosition.zoom < 7.0) return@postDelayed
+                val style = map.style
+                if (style == null || map.cameraPosition.zoom < 7.0) {
+                    if (attempt < 20) checkLabels(attempt + 1)
+                    return@postDelayed
+                }
                 val ids = style.layers.map { it.id }.filter {
                     it.startsWith("offline-place-labels-") ||
                         it.startsWith("offline-label-") ||
                         it.startsWith("overlay-offline-label-")
                 }.toTypedArray()
-                if (ids.isEmpty()) return@postDelayed
+                if (ids.isEmpty()) {
+                    if (attempt < 20) checkLabels(attempt + 1)
+                    return@postDelayed
+                }
                 val metrics = context.resources.displayMetrics
                 val rect = android.graphics.RectF(
                     0f, 0f, metrics.widthPixels.toFloat(),
@@ -4413,29 +4434,50 @@ val installed = stream.use {
                 val found = runCatching {
                     map.queryRenderedFeatures(rect, *ids).size
                 }.getOrDefault(-1)
-                if (found == 0) {
-                    if (attempt == 0) {
-                        checkLabels(1)
-                    } else if (labelHealAttempted.add(
-                            selectedPackageId)) {
-                        Thread {
-                            runCatching {
-                                diskLayerStyleFile(cacheKey).delete()
-                                lastLayerStyleFile().delete()
-                            }
-                        }.start()
-                        synchronized(placeLabelsFileLock) {
-                            placeLabelsFileCache[0] = null
-                            placeLabelsFileCache[1] = null
+                if (found > 0) return@postDelayed
+                if (found == 0 && attempt % 2 == 1) {
+                    val heals =
+                        (labelHealAttempted[selectedPackageId] ?: 0) + 1
+                    labelHealAttempted[selectedPackageId] = heals
+                    Thread {
+                        runCatching {
+                            diskLayerStyleFile(cacheKey).delete()
+                            lastLayerStyleFile().delete()
                         }
-                        offlineMapPackageManager
-                            .clearGlyphsDirectoryCache()
-                        lastAppliedStyleJson = null
-                        lastAppliedStyleTick = -1
-                        clearAreaStyleTick++
+                    }.start()
+                    // Clear the in-memory style too: the old heal
+                    // left it cached, so the rebuild returned the
+                    // identical style and MapLibre never refetched
+                    // the failed glyphs.
+                    synchronized(layerStyleCache) {
+                        layerStyleCache.remove(cacheKey)
                     }
+                    synchronized(placeLabelsFileLock) {
+                        placeLabelsFileCache[0] = null
+                        placeLabelsFileCache[1] = null
+                    }
+                    offlineMapPackageManager
+                        .clearGlyphsDirectoryCache()
+                    runCatching {
+                        org.maplibre.android.offline.OfflineManager
+                            .getInstance(context)
+                            .clearAmbientCache(
+                                object : org.maplibre.android.offline
+                                    .OfflineManager.FileSourceCallback {
+                                    override fun onSuccess() {}
+                                    override fun onError(
+                                        message: String) {}
+                                })
+                    }
+                    lastAppliedStyleJson = null
+                    lastAppliedStyleTick = -1
+                    clearAreaStyleTick++
                 }
-            }, if (attempt == 0) 6000L else 9000L)
+                if (attempt < 20 &&
+                    (labelHealAttempted[selectedPackageId] ?: 0) < 3) {
+                    checkLabels(attempt + 1)
+                }
+            }, 8000L)
         }
         checkLabels(0)
     }
@@ -9516,7 +9558,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.178.0")
+                        Text("الإصدار 1.179.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
