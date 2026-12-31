@@ -8031,7 +8031,7 @@ val installed = stream.use {
                         lastDeletedSavedPlace = place
                         savedPlacePendingDelete = null
                         searchStatus = "حُذف «" + place.name + "» وحده"
-                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                    }) { Text("حذف", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false) }
                 },
                 dismissButton = {
                     TextButton(onClick = { savedPlacePendingDelete = null }) { Text("إلغاء") }
@@ -8053,7 +8053,7 @@ val installed = stream.use {
                         persistNameOverrides(removeExactlyOne(nameOverrides, o))
                         overridePendingDelete = null
                         searchStatus = "حُذف التعديل/الإخفاء واستُعيد الاسم الأصلي: " + builtInOriginalDisplay(o)
-                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                    }) { Text("حذف", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false) }
                 },
                 dismissButton = {
                     TextButton(onClick = { overridePendingDelete = null }) { Text("إلغاء") }
@@ -8612,7 +8612,7 @@ val installed = stream.use {
                         persistSavedDirections(
                             removeExactlyOne(savedDirections, direction))
                         savedDirectionPendingDelete = null
-                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                    }) { Text("حذف", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false) }
                 },
                 dismissButton = {
                     TextButton(onClick = { savedDirectionPendingDelete = null }) {
@@ -9243,7 +9243,7 @@ val installed = stream.use {
                                             west = area.west, south = area.south,
                                             east = area.east, north = area.north
                                         )
-                                    }) { Text("توسيع الوضوح إلى 18") }
+                                    }) { Text("توسيع الوضوح إلى 18", maxLines = 1, softWrap = false) }
                                 }
                                 if (area.complete) {
                                     // Navigation only: the area already
@@ -9288,7 +9288,7 @@ val installed = stream.use {
                                                 )
                                         )
                                         showSettings = false
-                                    }) { Text("عرض المنطقة") }
+                                    }) { Text("عرض المنطقة", maxLines = 1, softWrap = false) }
                                 }
                                 if (!area.complete && !clearAreaRunning &&
                                     area.east > area.west && area.north > area.south
@@ -9303,12 +9303,12 @@ val installed = stream.use {
                                             west = area.west, south = area.south,
                                             east = area.east, north = area.north
                                         )
-                                    }) { Text("استئناف تنزيل الناقص") }
+                                    }) { Text("استئناف تنزيل الناقص", maxLines = 1, softWrap = false) }
                                 }
                                 TextButton(onClick = {
                                     clearAreaRenameDraft = area.displayName
                                     clearAreaPendingRename = area
-                                }) { Text("تسمية المنطقة") }
+                                }) { Text("تسمية المنطقة", maxLines = 1, softWrap = false) }
                                 // No delete for the area downloading
                                 // right now: its folder is being written.
                                 // Other areas ask for confirmation first.
@@ -9318,7 +9318,7 @@ val installed = stream.use {
                                     TextButton(onClick = {
                                         clearAreaPendingDelete = area
                                     }) {
-                                        Text("حذف", color = MaterialTheme.colorScheme.error)
+                                        Text("حذف", color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
                                     }
                                 }
                             }
@@ -9638,7 +9638,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.192.0")
+                        Text("الإصدار 1.193.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

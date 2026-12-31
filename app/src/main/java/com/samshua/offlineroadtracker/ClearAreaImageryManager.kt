@@ -112,6 +112,8 @@ internal class ClearAreaImageryManager(context: Context) {
         fun featherKm(sideKm: Double): Double =
             (sideKm * 0.25).coerceIn(1.0, 5.0)
         private val feathering = mutableSetOf<String>()
+        // One merge at a time: list() is polled from several places.
+        private val mergeLock = Any()
         // Per-area ids: every downloaded clear area is drawn at
         // once, with no enable toggle (Hilal's order), so each
         // area's feather stack needs its own source/layer ids.
@@ -317,6 +319,163 @@ internal class ClearAreaImageryManager(context: Context) {
         return count to bytes
     }
 
+
+    /** Geographic bounds of an area, deriving them for old records. */
+    fun boundsOf(area: ClearAreaInfo): DoubleArray =
+        if (area.east > area.west && area.north > area.south) {
+            doubleArrayOf(area.west, area.south, area.east, area.north)
+        } else bounds(area.centerLat, area.centerLon, area.radiusKm)
+
+    /**
+     * Overlap of two boxes as a share of the smaller box. The same
+     * place downloaded again at a slightly different size (Hilal:
+     * one complete area and one empty smaller copy of it) scores
+     * near 1, while neighbouring areas that merely touch score low.
+     */
+    fun overlapShare(a: DoubleArray, b: DoubleArray): Double {
+        val w = minOf(a[2], b[2]) - maxOf(a[0], b[0])
+        val h = minOf(a[3], b[3]) - maxOf(a[1], b[1])
+        if (w <= 0.0 || h <= 0.0) return 0.0
+        val smaller = minOf((a[2] - a[0]) * (a[3] - a[1]),
+            (b[2] - b[0]) * (b[3] - b[1]))
+        return if (smaller > 0.0) (w * h) / smaller else 0.0
+    }
+
+    fun sameOrOverlapping(a: DoubleArray, b: DoubleArray): Boolean =
+        overlapShare(a, b) >= 0.8
+
+    private fun unionBounds(a: DoubleArray, b: DoubleArray) = doubleArrayOf(
+        minOf(a[0], b[0]), minOf(a[1], b[1]),
+        maxOf(a[2], b[2]), maxOf(a[3], b[3])
+    )
+
+    /**
+     * Collapse same/overlapping areas into one entry (Hilal
+     * 2026-12-31: selection downloads repeat and split in two).
+     * The keeper is the complete copy with the most real tiles;
+     * every tile of the duplicate moves into it before its folder
+     * is removed, so no downloaded tile is lost. An empty
+     * incomplete copy of a complete area simply disappears.
+     * The area currently downloading is never touched.
+     */
+    private fun mergeOverlappingDuplicates(
+        areas: List<ClearAreaInfo>
+    ): Boolean {
+        var mergedAny = false
+        val remaining = areas.toMutableList()
+        var i = 0
+        while (i < remaining.size) {
+            var j = i + 1
+            while (j < remaining.size) {
+                val a = remaining[i]
+                val b = remaining[j]
+                val busy = (downloadRunning &&
+                    (a.id == downloadAreaId || b.id == downloadAreaId)) ||
+                    a.id in feathering || b.id in feathering
+                if (busy || !sameOrOverlapping(boundsOf(a), boundsOf(b))) {
+                    j++
+                    continue
+                }
+                val keeper = listOf(a, b).maxWithOrNull(
+                    compareBy<ClearAreaInfo> { it.complete }
+                        .thenBy { it.tileCount }
+                        .thenBy { (it.east - it.west) * (it.north - it.south) }
+                )!!
+                val duplicate = if (keeper === a) b else a
+                if (mergeInto(keeper, duplicate)) {
+                    mergedAny = true
+                    remaining.remove(duplicate)
+                    // Keeper bounds grew to the union; restart its
+                    // comparisons against the rest.
+                    remaining[remaining.indexOf(keeper)] = keeper.copy(
+                        west = minOf(a.west, b.west),
+                        south = minOf(a.south, b.south),
+                        east = maxOf(a.east, b.east),
+                        north = maxOf(a.north, b.north)
+                    )
+                    j = i + 1
+                } else {
+                    j++
+                }
+            }
+            i++
+        }
+        return mergedAny
+    }
+
+    private fun mergeInto(keeper: ClearAreaInfo, duplicate: ClearAreaInfo): Boolean {
+        val keeperDir = keeper.storagePath.takeIf { it.isNotBlank() }
+            ?.let { File(it) } ?: File(root, keeper.id)
+        val duplicateDirs = areaDirs(duplicate.id)
+        if (!keeperDir.isDirectory || duplicateDirs.isEmpty()) return false
+        return runCatching {
+            // Move every real tile the keeper does not already have.
+            for (dupDir in duplicateDirs) {
+                dupDir.listFiles().orEmpty()
+                    .filter { it.isDirectory &&
+                        it.name.toIntOrNull()?.let { z -> z in MIN_ZOOM..MAX_ZOOM } == true }
+                    .forEach { zoomDir ->
+                        zoomDir.listFiles().orEmpty()
+                            .filter { it.isDirectory }
+                            .forEach { xDir ->
+                                val targetDir = File(
+                                    keeperDir, "${zoomDir.name}/${xDir.name}"
+                                )
+                                xDir.listFiles().orEmpty()
+                                    .filter { it.isFile && it.name.endsWith(".jpg") }
+                                    .forEach { tile ->
+                                        val target = File(targetDir, tile.name)
+                                        if (!target.isFile) {
+                                            targetDir.mkdirs()
+                                            if (!tile.renameTo(target)) {
+                                                tile.copyTo(target)
+                                                tile.delete()
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+            val union = unionBounds(boundsOf(keeper), boundsOf(duplicate))
+            val (actualCount, actualBytes) = actualTiles(keeperDir)
+            val planned = plannedTileCountBounds(
+                union[0], union[1], union[2], union[3]
+            ).toLong()
+            val metaFile = File(keeperDir, "meta.json")
+            val meta = if (metaFile.isFile) {
+                JSONObject(metaFile.readText(Charsets.UTF_8))
+            } else JSONObject()
+            val centerLat = (union[1] + union[3]) / 2.0
+            val widthKm = (union[2] - union[0]) * 111.32 *
+                cos(Math.toRadians(centerLat)).coerceAtLeast(0.2)
+            meta.put("west", union[0]).put("south", union[1])
+                .put("east", union[2]).put("north", union[3])
+                .put("centerLat", centerLat)
+                .put("centerLon", (union[0] + union[2]) / 2.0)
+                .put("radiusKm", widthKm / 2.0)
+                .put("widthKm", widthKm)
+                .put("tileCount", actualCount)
+                .put("bytes", actualBytes)
+                .put("complete", actualCount > 0 && actualCount >= planned)
+                .put("missingTiles", (planned - actualCount).coerceAtLeast(0L))
+            if (meta.optString("customName").isBlank()) {
+                meta.put("customName", duplicate.customName)
+            }
+            if (meta.optString("placeName").isBlank()) {
+                meta.put("placeName", duplicate.placeName)
+            }
+            metaFile.writeText(meta.toString(), Charsets.UTF_8)
+            // Feathered trees were built for the old bounds; drop
+            // them so they rebuild for the merged area. Original
+            // tiles above are untouched.
+            keeperDir.listFiles().orEmpty()
+                .filter { it.isDirectory && it.name.startsWith("feathered") }
+                .forEach { it.deleteRecursively() }
+            duplicateDirs.forEach { it.deleteRecursively() }
+            true
+        }.getOrDefault(false)
+    }
+
     fun list(): List<ClearAreaInfo> {
         val found = mutableListOf<ClearAreaInfo>()
         for (base in roots) {
@@ -374,9 +533,16 @@ internal class ClearAreaImageryManager(context: Context) {
             }
         }
         // Same id in both roots: keep the copy with more real tiles.
-        return found.groupBy { it.id }.values
+        val deduped = found.groupBy { it.id }.values
             .map { copies -> copies.maxByOrNull { it.tileCount }!! }
             .sortedByDescending { it.createdAt }
+        // Same/overlapping areas split in two (a second download or
+        // a restore at a different size) collapse into one entry,
+        // tiles preserved; then rescan so counts are the truth.
+        val merged = synchronized(mergeLock) {
+            mergeOverlappingDuplicates(deduped)
+        }
+        return if (merged) list() else deduped
     }
 
     fun find(id: String?): ClearAreaInfo? =
@@ -884,14 +1050,24 @@ internal class ClearAreaImageryManager(context: Context) {
         onDone: (ClearAreaInfo) -> Unit,
         onError: (String) -> Unit
     ) {
-        val centerLat = (south + north) / 2.0
-        val centerLon = (west + east) / 2.0
-        val widthKm = (east - west) * 111.32 *
+        // Downloading the same/overlapping place again merges into
+        // the existing area instead of splitting in two: the box
+        // grows to the union and only missing tiles are fetched.
+        var union = doubleArrayOf(west, south, east, north)
+        list().forEach { area ->
+            val existing = boundsOf(area)
+            if (sameOrOverlapping(union, existing)) {
+                union = unionBounds(union, existing)
+            }
+        }
+        val centerLat = (union[1] + union[3]) / 2.0
+        val centerLon = (union[0] + union[2]) / 2.0
+        val widthKm = (union[2] - union[0]) * 111.32 *
             cos(Math.toRadians(centerLat)).coerceAtLeast(0.2)
         downloadInternal(
             centerLat, centerLon, widthKm / 2.0,
-            planBounds(west, south, east, north),
-            doubleArrayOf(west, south, east, north), widthKm,
+            planBounds(union[0], union[1], union[2], union[3]),
+            union, widthKm,
             onProgress, onDone, onError, cameraZoom
         )
     }
@@ -943,13 +1119,15 @@ internal class ClearAreaImageryManager(context: Context) {
         // A complete area from an older clarity plan is resumable
         // too: its tiles stay, only the missing wider/deeper centre
         // tiles are fetched, upgrading it in place.
-        val resumableArea = list().firstOrNull { area ->
-            (!area.complete || needsClarityUpgrade(area)) && areaBounds != null &&
-                kotlin.math.abs(area.west - areaBounds[0]) < 1e-9 &&
-                kotlin.math.abs(area.south - areaBounds[1]) < 1e-9 &&
-                kotlin.math.abs(area.east - areaBounds[2]) < 1e-9 &&
-                kotlin.math.abs(area.north - areaBounds[3]) < 1e-9
-        }
+        // Reuse the existing same/overlapping area (complete or
+        // not) so a repeat download never creates a second entry;
+        // its tiles stay and only the missing ones are fetched.
+        val resumableArea = if (areaBounds == null) null else list()
+            .filter { sameOrOverlapping(boundsOf(it), areaBounds) }
+            .maxWithOrNull(
+                compareBy<ClearAreaInfo> { it.complete }
+                    .thenBy { it.tileCount }
+            )
         val downloadId = resumableArea?.id ?: "area-${System.currentTimeMillis()}"
         downloadAreaId = downloadId
         Thread {

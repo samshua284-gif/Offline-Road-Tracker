@@ -38,9 +38,9 @@ BASE = {"name": "", "savedAt": "2026-12-30 16:17", "duration": 329,
 
 class RestoreDuplicateRouteTest(unittest.TestCase):
     def test_version_bumped(self):
-        self.assertIn('versionName = "1.192.0"', GRADLE)
-        self.assertIn("versionCode = 193", GRADLE)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 218", MANAGER)
+        self.assertIn('versionName = "1.193.0"', GRADLE)
+        self.assertIn("versionCode = 194", GRADLE)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 219", MANAGER)
 
     def test_identical_route_collapses_despite_derived_fields(self):
         restored = dict(BASE, averageSpeed=16.100001, travelMode="cycling")

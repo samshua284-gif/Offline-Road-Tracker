@@ -828,14 +828,41 @@ internal class BackupManager(context: Context) {
                 west = bounds[0]; south = bounds[1]
                 east = bounds[2]; north = bounds[3]
             }
+            // Same/overlapping place merges into the area already
+            // on the phone (tiles preserved) instead of splitting
+            // into a second, empty entry (Hilal 2026-12-31).
+            val importedBounds = doubleArrayOf(west, south, east, north)
+            var duplicateInBackup = false
             val match = existing.firstOrNull { area ->
-                kotlin.math.abs(area.west - west) < 1e-9 &&
-                    kotlin.math.abs(area.south - south) < 1e-9 &&
-                    kotlin.math.abs(area.east - east) < 1e-9 &&
-                    kotlin.math.abs(area.north - north) < 1e-9
+                manager.sameOrOverlapping(manager.boundsOf(area), importedBounds)
             } ?: existing.firstOrNull { it.id == item.getString("id") }
+                ?: writes.firstOrNull { write ->
+                    manager.sameOrOverlapping(
+                        doubleArrayOf(
+                            write.meta.optDouble("west"),
+                            write.meta.optDouble("south"),
+                            write.meta.optDouble("east"),
+                            write.meta.optDouble("north")
+                        ),
+                        importedBounds
+                    )
+                }?.let { write ->
+                    // Duplicate inside the backup itself: keep the
+                    // first write, widened to the union, no second
+                    // entry is created.
+                    val unionWest = minOf(write.meta.optDouble("west"), west)
+                    val unionSouth = minOf(write.meta.optDouble("south"), south)
+                    val unionEast = maxOf(write.meta.optDouble("east"), east)
+                    val unionNorth = maxOf(write.meta.optDouble("north"), north)
+                    write.meta.put("west", unionWest).put("south", unionSouth)
+                        .put("east", unionEast).put("north", unionNorth)
+                    duplicateInBackup = true
+                    null
+                }
 
-            if (match != null) {
+            if (duplicateInBackup) {
+                continue
+            } else if (match != null) {
                 // Tiles already on this phone stay exactly as they are;
                 // only the restored name and metadata are merged in.
                 val directory = match.storagePath.takeIf { it.isNotBlank() }
@@ -846,15 +873,26 @@ internal class BackupManager(context: Context) {
                 } else {
                     JSONObject()
                 }
+                val matchBounds = manager.boundsOf(match)
+                val unionWest = minOf(matchBounds[0], west)
+                val unionSouth = minOf(matchBounds[1], south)
+                val unionEast = maxOf(matchBounds[2], east)
+                val unionNorth = maxOf(matchBounds[3], north)
+                val unionWidthKm = (unionEast - unionWest) * 111.32 *
+                    kotlin.math.cos(
+                        Math.toRadians((unionSouth + unionNorth) / 2.0)
+                    ).coerceAtLeast(0.2)
                 meta.put("name", item.optString("name").ifBlank { match.name })
-                    .put("placeName", item.optString("placeName"))
-                    .put("customName", item.optString("customName"))
-                    .put("centerLat", item.getDouble("centerLat"))
-                    .put("centerLon", item.getDouble("centerLon"))
-                    .put("radiusKm", item.getDouble("radiusKm"))
-                    .put("west", west).put("south", south)
-                    .put("east", east).put("north", north)
-                    .put("widthKm", widthKm)
+                    .put("placeName", item.optString("placeName")
+                        .ifBlank { match.placeName })
+                    .put("customName", item.optString("customName")
+                        .ifBlank { match.customName })
+                    .put("centerLat", (unionSouth + unionNorth) / 2.0)
+                    .put("centerLon", (unionWest + unionEast) / 2.0)
+                    .put("radiusKm", unionWidthKm / 2.0)
+                    .put("west", unionWest).put("south", unionSouth)
+                    .put("east", unionEast).put("north", unionNorth)
+                    .put("widthKm", unionWidthKm)
                     .put("planVersion", item.optLong("planVersion"))
                     .put("attribution", ClearAreaImageryManager.ATTRIBUTION)
                 writes.add(ClearAreaWrite(directory, meta, existed = true))
