@@ -2410,17 +2410,18 @@ val installed = stream.use {
     // orange target ring. Dashed orange so it never reads as a
     // recorded route or a road.
     // Start/end markers attached just outside both ends of a
-    // drawn route line: a clearly visible square moderately
-    // wider than the 5-wide line (12), green «بداية», red
-    // «نهاية», below the blue dot.
+    // drawn route line: a medium triangular flag, green
+    // «بداية», red «نهاية», below the blue dot. The old square
+    // drew only about 12 device pixels while the 5-wide line is
+    // density-scaled, so on Hilal's phone it hid inside the tip.
     fun addRouteEndpointMarkers(
         style: Style, sourceId: String, points: List<LatLng>
     ) {
         // Outward bearing at each tip: from the first distinct
         // inner point toward the start, and from the last
-        // distinct inner point toward the end. The square is
-        // rotated to that bearing and offset outward, so it
-        // sits attached just outside the line tip.
+        // distinct inner point toward the end. The flag pole is
+        // rotated to that bearing and offset outward, so the
+        // flag sits attached just outside the line tip.
         val startInner = if (points.size >= 2)
             points.firstOrNull { it != points.first() } ?: points[1]
             else null
@@ -2452,39 +2453,68 @@ val installed = stream.use {
         if (existing != null) existing.setGeoJson(collection)
         else style.addSource(GeoJsonSource(sourceId, collection))
         fun addMarkerLayer(id: String, kind: String, color: String) {
-            // Square marker: 36px bitmap at iconSize 1/3 draws a
-            // 12-wide square, moderately above the 5-wide route
-            // line and clearly visible. iconOffset is multiplied
-            // by iconSize, so -19.5 moves the centre 6.5px
-            // outward along the rotated bearing: the inner edge
-            // touches the line tip and the square sits outside
-            // it by a little. White edge keeps it readable on
-            // satellite and terrain.
-            val imageId = "route-endpoint-square-" + kind
-            // Replace any smaller square cached in a saved style.
+            // Medium triangular flag: a 72px bitmap at iconSize
+            // 1 draws about 60 device pixels tall, clearly
+            // visible beside the density-scaled route line.
+            // The pole runs along the outward bearing; offset
+            // -18 puts its foot just inside the line tip and
+            // the triangular flag outside it. White outline
+            // keeps it readable on satellite and terrain.
+            val imageId = "route-endpoint-flag-" + kind
             runCatching { style.removeImage(imageId) }
+            runCatching {
+                style.removeImage("route-endpoint-square-" + kind) }
             run {
                 val bitmap = android.graphics.Bitmap.createBitmap(
-                    36, 36, android.graphics.Bitmap.Config.ARGB_8888)
+                    72, 72, android.graphics.Bitmap.Config.ARGB_8888)
                 val canvas = android.graphics.Canvas(bitmap)
-                canvas.drawColor(android.graphics.Color.WHITE)
-                val paint = android.graphics.Paint().apply {
-                    this.color = android.graphics.Color.parseColor(color)
+                val outline = android.graphics.Paint().apply {
+                    this.color = android.graphics.Color.WHITE
+                    style = android.graphics.Paint.Style.FILL
+                    isAntiAlias = true
                 }
-                canvas.drawRect(4f, 4f, 32f, 32f, paint)
+                val flagPaint = android.graphics.Paint().apply {
+                    this.color = android.graphics.Color.parseColor(color)
+                    style = android.graphics.Paint.Style.FILL
+                    isAntiAlias = true
+                }
+                // White halo triangle, then the coloured flag.
+                val halo = android.graphics.Path().apply {
+                    moveTo(33f, 3f); lineTo(70f, 22f)
+                    lineTo(33f, 41f); close()
+                }
+                canvas.drawPath(halo, outline)
+                val flag = android.graphics.Path().apply {
+                    moveTo(36f, 7f); lineTo(66f, 22f)
+                    lineTo(36f, 37f); close()
+                }
+                canvas.drawPath(flag, flagPaint)
+                // Pole: white casing with a dark core.
+                val poleCase = android.graphics.Paint().apply {
+                    this.color = android.graphics.Color.WHITE
+                    strokeWidth = 9f; isAntiAlias = true
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                }
+                val pole = android.graphics.Paint().apply {
+                    this.color = android.graphics.Color.parseColor("#37474F")
+                    strokeWidth = 4f; isAntiAlias = true
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                }
+                canvas.drawLine(36f, 5f, 36f, 68f, poleCase)
+                canvas.drawLine(36f, 5f, 36f, 68f, pole)
                 style.addImage(imageId, bitmap)
             }
-            // A saved style may carry the old circle layer under
-            // this id; replace it so the square actually draws.
+            // A saved style may carry the old marker layer under
+            // this id; replace it so the flag actually draws.
             style.getLayer(id)?.let { style.removeLayer(it) }
             val layer = SymbolLayer(id, sourceId).withProperties(
-                iconImage(imageId), iconSize(0.333f),
+                iconImage(imageId), iconSize(1f),
                 iconAllowOverlap(true), iconIgnorePlacement(true),
                 iconRotationAlignment("map"),
                 iconRotate(
                     org.maplibre.android.style.expressions.Expression
                         .get("outwardBearing")),
-                iconOffset(arrayOf(0f, -19.5f))
+                iconOffset(arrayOf(0f, -18f))
             )
             layer.setFilter(
                 org.maplibre.android.style.expressions.Expression.eq(
@@ -5898,6 +5928,41 @@ val installed = stream.use {
         }
     }
 
+    // Instant blue dot while recording (Hilal: the dot did not
+    // walk with the line). The recording service requests fixes
+    // only at the chosen accuracy profile (balanced: every
+    // 5 seconds / 10 m) and the UI polled it once a second, so
+    // the dot jumped in steps behind the line head. This live
+    // listener moves the dot and the drawn line head on every
+    // accepted fix at once; the service still owns the stored
+    // route, distance and the chosen profile.
+    DisposableEffect(tripRecording, tripPaused) {
+        if (!tripRecording || tripPaused) { onDispose { } } else {
+            val manager = context.getSystemService(LocationManager::class.java)
+            val instantFilter = StableLocationFilter()
+            val listener = android.location.LocationListener { location ->
+                val fix = stableLocationFix(location)
+                if (fix != null && instantFilter.accept(
+                        fix, System.currentTimeMillis())
+                ) currentLocationPoint = fix.point
+            }
+            val providers = mutableListOf(LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER)
+            if (android.os.Build.VERSION.SDK_INT >= 31)
+                providers.add(LocationManager.FUSED_PROVIDER)
+            val enabledProviders = providers.filter { provider ->
+                runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+            }.ifEmpty { providers }
+            enabledProviders.forEach { provider ->
+                runCatching { manager.requestLocationUpdates(provider, 500L, 0f,
+                    listener, android.os.Looper.getMainLooper()) }
+            }
+            onDispose {
+                runCatching { manager.removeUpdates(listener) }
+                instantFilter.reset()
+            }
+        }
+    }
     DisposableEffect(returnGuidanceTrip) {
         if (returnGuidanceTrip == null) { onDispose { } } else {
             val manager = context.getSystemService(LocationManager::class.java)
@@ -5925,7 +5990,7 @@ val installed = stream.use {
                 System.currentTimeMillis()
             )?.let { returnLocationPoint = it.point }
             enabledProviders.forEach { provider ->
-                runCatching { manager.requestLocationUpdates(provider, 1000L, 2f,
+                runCatching { manager.requestLocationUpdates(provider, 500L, 0f,
                     listener, android.os.Looper.getMainLooper()) }
             }
             onDispose {
@@ -5965,7 +6030,7 @@ val installed = stream.use {
                 System.currentTimeMillis()
             )?.let { goToLocationPoint = it.point }
             enabledProviders.forEach { provider ->
-                runCatching { manager.requestLocationUpdates(provider, 1000L, 2f,
+                runCatching { manager.requestLocationUpdates(provider, 500L, 0f,
                     listener, android.os.Looper.getMainLooper()) }
             }
             onDispose {
@@ -9834,7 +9899,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.201.0")
+                        Text("الإصدار 1.202.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
