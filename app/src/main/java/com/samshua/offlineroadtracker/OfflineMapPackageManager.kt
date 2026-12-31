@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 206
+internal const val MAP_LABEL_RULES_VERSION = 207
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -666,6 +666,52 @@ internal class OfflineMapPackageManager(context: Context) {
                     .also { bundledGlyphsVerifiedDir = it }
             }.getOrNull()
         }
+    /** Real Arabic+Latin font bundled in the APK, declared in
+     * the style font-faces map (MapLibre Native Android 11.13+,
+     * HarfBuzz shaping). Field evidence 2026-12-31: search and
+     * geometry drew with zero labels through every glyph-PBF
+     * repair, so labels must not depend on glyph PBF fetching
+     * alone; characters this font covers draw from the font
+     * file itself and only the rest fall back to glyphs.
+     * Extracted to a versioned no-space path, byte-verified. */
+    fun bundledLabelFontFile(): File? =
+        synchronized(glyphsExtractionLock) {
+            runCatching {
+                val appVersion = runCatching {
+                    val info = appContext.packageManager
+                        .getPackageInfo(appContext.packageName, 0)
+                    if (android.os.Build.VERSION.SDK_INT >= 28)
+                        info.longVersionCode
+                    else @Suppress("DEPRECATION") info.versionCode.toLong()
+                }.getOrDefault(0L)
+                val dir = File(appContext.filesDir,
+                    "bundled-label-font-v" + MAP_LABEL_RULES_VERSION +
+                        "-" + appVersion)
+                if (!dir.isDirectory) dir.mkdirs()
+                val target = File(dir, "label-font.ttf")
+                val encoded = appContext.assets.open("label-font.b64")
+                    .bufferedReader().use { it.readText() }
+                val bytes = android.util.Base64.decode(
+                    encoded, android.util.Base64.DEFAULT)
+                val exact = target.isFile &&
+                    target.length() == bytes.size.toLong() &&
+                    MessageDigest.isEqual(
+                        MessageDigest.getInstance("SHA-256")
+                            .digest(target.readBytes()),
+                        MessageDigest.getInstance("SHA-256")
+                            .digest(bytes))
+                if (!exact) {
+                    val tmp = File.createTempFile("font-", ".tmp", dir)
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(target)) {
+                        target.delete()
+                        if (!tmp.renameTo(target)) tmp.delete()
+                    }
+                }
+                target.takeIf { it.isFile && it.length() > 50_000 }
+            }.getOrNull()
+        }
+
     /** Bundled glyphs first, then any installed package. */
     fun clearGlyphsDirectoryCache() {
         glyphsDirectoryCache = null
@@ -1748,6 +1794,17 @@ internal class OfflineMapPackageManager(context: Context) {
                 localGlyphsDirectory()?.let { glyphsDir ->
                     style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
                 }
+            }
+            // Font faces: every label layer names the one stack
+            // below; the bundled real font draws its Arabic and
+            // Latin characters directly (HarfBuzz shaping), so a
+            // glyph-PBF fetch failure can never again leave an
+            // empty map with no names (field report 2026-12-31).
+            bundledLabelFontFile()?.let { fontFile ->
+                style.put("font-faces", JSONObject().put(
+                    "Noto Sans Regular",
+                    JSONArray().put(JSONObject().put(
+                        "url", "file://" + fontFile.absolutePath))))
             }
             // Satellite and hybrid must not look the same: satellite is
             // pure imagery carrying labels only (road/street, wadi and

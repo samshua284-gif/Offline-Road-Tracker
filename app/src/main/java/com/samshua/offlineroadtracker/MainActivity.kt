@@ -791,7 +791,8 @@ class MainActivity : ComponentActivity() {
                     when {
                         file.isDirectory &&
                             (file.name == "bundled-glyphs" ||
-                                file.name.startsWith("bundled-glyphs-v")) ->
+                                file.name.startsWith("bundled-glyphs-v") ||
+                                file.name.startsWith("bundled-label-font-v")) ->
                             file.deleteRecursively()
                         file.isFile && derived(file) -> file.delete()
                     }
@@ -806,7 +807,8 @@ class MainActivity : ComponentActivity() {
                 dir.listFiles()?.filter { file ->
                     (file.isDirectory &&
                         (file.name == "bundled-glyphs" ||
-                            file.name.startsWith("bundled-glyphs-v"))) ||
+                            file.name.startsWith("bundled-glyphs-v") ||
+                            file.name.startsWith("bundled-label-font-v"))) ||
                         (file.isFile && derived(file))
                 }.orEmpty()
             }
@@ -1306,6 +1308,8 @@ private fun RoadTrackerApp(
                 json.contains("\"offline-place-labels-" + bucket + "\"")
             } &&
             json.contains("Noto Sans Regular") &&
+            json.contains("\"font-faces\"") &&
+            json.contains("label-font.ttf") &&
             json.contains("\"mapLabelRulesVersion\":" + MAP_LABEL_RULES_VERSION)
     fun lastLayerStyleFile(): java.io.File =
         java.io.File(context.filesDir, "last-offline-layer-style.json")
