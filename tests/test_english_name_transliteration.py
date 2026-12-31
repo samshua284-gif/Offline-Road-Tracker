@@ -76,9 +76,9 @@ class EnglishNameTransliteration(unittest.TestCase):
         self.assertIn('name_ar', MANAGER)
     def test_written_names_untouched_and_version(self):
         self.assertIn('userNames.filter { it.name.isNotBlank() }', PLACES)
-        self.assertIn('MAP_LABEL_RULES_VERSION = 210', MANAGER)
-        self.assertIn('versionName = "1.184.0"', GRADLE)
-        self.assertIn('versionCode = 185', GRADLE)
+        self.assertIn('MAP_LABEL_RULES_VERSION = 211', MANAGER)
+        self.assertIn('versionName = "1.185.0"', GRADLE)
+        self.assertIn('versionCode = 186', GRADLE)
 
 if __name__ == '__main__':
     unittest.main()

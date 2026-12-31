@@ -21,7 +21,33 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 210
+internal const val MAP_LABEL_RULES_VERSION = 211
+
+// Per-launch stamp for label resource URLs. Field report
+// 2026-12-31: labels draw on the first open after an update,
+// then vanish after closing and reopening the same version.
+// An update changes every versioned glyph/font/labels URL, so
+// MapLibre fetches them fresh; a reopen repeats the exact
+// URLs, and its ambient resource cache can then serve the
+// previous session's failed/empty glyph and labels responses
+// for the whole session (the watchdog heal rebuilt the same
+// URLs, so it never recovered). A cheap symlink per launch
+// gives fresh URLs every open without copying any bytes.
+internal object LabelLaunchStamp {
+    val value: String =
+        System.currentTimeMillis().toString(36) + "-" +
+            (System.nanoTime() and 0xffff).toString(36)
+}
+
+internal fun labelLaunchSymlink(link: File, target: File): File {
+    return runCatching {
+        if (link.exists() || java.nio.file.Files.isSymbolicLink(link.toPath())) {
+            link.delete()
+        }
+        android.system.Os.symlink(target.absolutePath, link.absolutePath)
+        link
+    }.getOrDefault(target)
+}
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -566,7 +592,11 @@ internal class OfflineMapPackageManager(context: Context) {
                 // every layer switch.
                 bundledGlyphsVerifiedDir?.takeIf {
                     it == rootDir && ranges.all { range -> rangeComplete(range) }
-                }?.let { return@runCatching it }
+                }?.let {
+                    return@runCatching labelLaunchSymlink(
+                        File(appContext.filesDir,
+                            it.name + "-" + LabelLaunchStamp.value), it)
+                }
                 run {
                     if (!fontDir.isDirectory) fontDir.mkdirs()
                     // One bundled archive in the APK, decoded once,
@@ -664,6 +694,12 @@ internal class OfflineMapPackageManager(context: Context) {
                 // to MapLibre draws geometry with no names.
                 rootDir.takeIf { ranges.all { rangeComplete(it) } }
                     .also { bundledGlyphsVerifiedDir = it }
+                    ?.let { verified ->
+                        labelLaunchSymlink(
+                            File(appContext.filesDir,
+                                verified.name + "-" + LabelLaunchStamp.value),
+                            verified)
+                    }
             }.getOrNull()
         }
     /** Real Arabic+Latin font bundled in the APK, declared in
@@ -709,6 +745,13 @@ internal class OfflineMapPackageManager(context: Context) {
                     }
                 }
                 target.takeIf { it.isFile && it.length() > 50_000 }
+                    ?.let { verified ->
+                        val launchDir = File(appContext.filesDir,
+                            dir.name + "-" + LabelLaunchStamp.value)
+                        if (!launchDir.isDirectory) launchDir.mkdirs()
+                        labelLaunchSymlink(
+                            File(launchDir, "label-font.ttf"), verified)
+                    }
             }.getOrNull()
         }
 

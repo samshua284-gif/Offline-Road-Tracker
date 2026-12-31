@@ -40,10 +40,10 @@ class GlyphFontstackMatch(unittest.TestCase):
         self.assertNotIn("clearAmbientCache", MAIN)
 
     def test_rules_and_version_bumped(self):
-        self.assertIn("MAP_LABEL_RULES_VERSION = 209", MANAGER)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 211", MANAGER)
         gradle = (ROOT / "app/build.gradle.kts").read_text()
-        self.assertIn('versionName = "1.183.0"', gradle)
-        self.assertIn("versionCode = 184", gradle)
+        self.assertIn('versionName = "1.185.0"', gradle)
+        self.assertIn("versionCode = 186", gradle)
 
 if __name__ == "__main__":
     unittest.main()

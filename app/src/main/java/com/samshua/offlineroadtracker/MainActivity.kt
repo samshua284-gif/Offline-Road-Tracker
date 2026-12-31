@@ -909,8 +909,27 @@ class MainActivity : ComponentActivity() {
             // below still proceeds if extraction stalls.
             Thread {
                 runCatching {
-                    OfflineMapPackageManager(this)
-                        .bundledGlyphsDirectory()
+                    // Drop previous launches' label symlinks so a
+                    // restored style pointing at them is rejected
+                    // and rebuilt with this launch's fresh URLs.
+                    filesDir.listFiles()?.forEach { file ->
+                        if (java.nio.file.Files.isSymbolicLink(file.toPath()) &&
+                            !file.name.contains(LabelLaunchStamp.value) &&
+                            (file.name.startsWith("bundled-glyphs-v") ||
+                                file.name.startsWith("place-labels-launch-"))) {
+                            file.delete()
+                        }
+                        if (file.isDirectory &&
+                            file.name.startsWith("bundled-label-font-v") &&
+                            !file.name.contains(LabelLaunchStamp.value) &&
+                            file.name.split('-').size > 5) {
+                            file.listFiles()?.forEach { it.delete() }
+                            file.delete()
+                        }
+                    }
+                    val manager = OfflineMapPackageManager(this)
+                    manager.bundledGlyphsDirectory()
+                    manager.bundledLabelFontFile()
                 }
                 startupHandler.post {
                     glyphsReady = true
@@ -1301,7 +1320,8 @@ private fun RoadTrackerApp(
         // (field report 2026-12-31).
         (json.contains(
             "bundled-glyphs-v" + MAP_LABEL_RULES_VERSION + "-" +
-                currentAppVersionCode(context) + "/") ||
+                currentAppVersionCode(context) + "-" +
+                LabelLaunchStamp.value + "/") ||
             json.contains("/glyphs/{fontstack}/{range}.pbf")) &&
         json.contains("\"glyphs\":\"file://") &&
             json.contains("\"offline-place-labels\"") &&
@@ -4037,6 +4057,7 @@ val installed = stream.use {
             }.getOrDefault(false)
         }
         val remembered = appPreferences.getString("place_labels_file", null)
+            ?.takeIf { it.contains(LabelLaunchStamp.value) }
         if (remembered != null &&
             appPreferences.getString("place_labels_file_key", null) == key &&
             labelsFileComplete(
@@ -4083,7 +4104,11 @@ val installed = stream.use {
                 tmp.copyTo(file, overwrite = true); tmp.delete()
             }
         }
-        val url = "file://" + file.absolutePath
+        val launchFile = labelLaunchSymlink(
+            java.io.File(context.filesDir,
+                "place-labels-launch-" + LabelLaunchStamp.value + ".geojson"),
+            file)
+        val url = "file://" + launchFile.absolutePath
         placeLabelsFileCache[0] = key; placeLabelsFileCache[1] = url
         appPreferences.edit().putString("place_labels_file", url)
             .putString("place_labels_file_key", key).apply()
@@ -4405,13 +4430,16 @@ val installed = stream.use {
         if ((labelHealAttempted[selectedPackageId] ?: 0) >= 3) return
         val handler = android.os.Handler(
             android.os.Looper.getMainLooper())
-        fun checkLabels(attempt: Int) {
+        fun checkLabels(attempt: Int, waits: Int = 0) {
             handler.postDelayed({
                 if (selectedPackageId !=
                     activeOfflineMapPackageId) return@postDelayed
                 val style = map.style
                 if (style == null || map.cameraPosition.zoom < 7.0) {
-                    if (attempt < 20) checkLabels(attempt + 1)
+                    // Zoomed out over Oman is not a label failure:
+                    // reschedule without spending an attempt, or
+                    // the watchdog dies before Hilal zooms in.
+                    if (waits < 200) checkLabels(attempt, waits + 1)
                     return@postDelayed
                 }
                 val ids = style.layers.map { it.id }.filter {
@@ -4420,7 +4448,7 @@ val installed = stream.use {
                         it.startsWith("overlay-offline-label-")
                 }.toTypedArray()
                 if (ids.isEmpty()) {
-                    if (attempt < 20) checkLabels(attempt + 1)
+                    if (waits < 200) checkLabels(attempt, waits + 1)
                     return@postDelayed
                 }
                 val metrics = context.resources.displayMetrics
@@ -9544,7 +9572,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.184.0")
+                        Text("الإصدار 1.185.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
