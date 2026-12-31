@@ -1,4 +1,4 @@
-"""1.191.0: restore must not duplicate an identical saved route.
+"""1.192.0: restore must not duplicate an identical saved route.
 
 Field report 2026-12-31: after data restore the same route (same
 name/date/distance/duration) appeared twice in the saved-routes
@@ -38,9 +38,9 @@ BASE = {"name": "", "savedAt": "2026-12-30 16:17", "duration": 329,
 
 class RestoreDuplicateRouteTest(unittest.TestCase):
     def test_version_bumped(self):
-        self.assertIn('versionName = "1.191.0"', GRADLE)
-        self.assertIn("versionCode = 192", GRADLE)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 217", MANAGER)
+        self.assertIn('versionName = "1.192.0"', GRADLE)
+        self.assertIn("versionCode = 193", GRADLE)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 218", MANAGER)
 
     def test_identical_route_collapses_despite_derived_fields(self):
         restored = dict(BASE, averageSpeed=16.100001, travelMode="cycling")
@@ -64,6 +64,18 @@ class RestoreDuplicateRouteTest(unittest.TestCase):
         self.assertIn("distinctBy { savedRouteContentKey(it) }", MAIN)
         self.assertIn("distinctBy { savedDirectionContentKey(it) }", MAIN)
         self.assertIn("distinctBy { it.key }", MAIN)  # name overrides
+
+    def test_persist_saved_places_scope_and_key(self):
+        # Regression: copy-pasted direction dedupe left uniqueItems
+        # undefined and applied the direction key to SavedPlace.
+        start = MAIN.index("fun persistSavedPlaces")
+        body = MAIN[start:start + 700]
+        self.assertIn(
+            "val uniqueItems = items.distinctBy { savedPlaceContentKey(it) }",
+            body)
+        self.assertIn("distinctBy { savedPlaceContentKey(it) }", body)
+        self.assertNotIn("savedDirectionContentKey", body)
+        self.assertIn("private fun savedPlaceContentKey(item: SavedPlace)", MAIN)
 
     def test_written_names_zoom11_and_labels_preserved(self):
         self.assertIn("11", MAIN)

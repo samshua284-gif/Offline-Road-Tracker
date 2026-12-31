@@ -722,6 +722,10 @@ private fun savedDirectionContentKey(item: SavedDirection): String =
         item.routeKind + "|" + item.distanceMeters + "|" +
         item.travelMode + "|" + item.estimatedSeconds
 
+private fun savedPlaceContentKey(item: SavedPlace): String =
+    item.name.trim() + "|" + item.latitude + "|" + item.longitude +
+        "|" + item.hidden + "|" + item.textSizeSp + "|" + item.colorHex
+
 private fun savedRouteContentKey(item: TripSummary): String =
     item.name.trim() + "|" + item.savedAt.trim() + "|" +
         item.durationSeconds + "|" + item.distanceMeters + "|" +
@@ -1810,11 +1814,8 @@ private fun RoadTrackerApp(
         // Restore/merge can leave the same written name twice
         // under different ids; drawing both stacks the halo into
         // dotted blobs around Arabic letter dots (field report).
-        val unique = uniqueSavedPlaceIds(parsed).distinctBy { place ->
-            place.name.trim() + "|" + place.latitude + "|" +
-                place.longitude + "|" + place.hidden + "|" +
-                place.textSizeSp + "|" + place.colorHex
-        }
+        val unique = uniqueSavedPlaceIds(parsed)
+            .distinctBy { savedPlaceContentKey(it) }
         if (unique != parsed) {
             val migrated = JSONArray()
             unique.forEach { place -> migrated.put(JSONObject().apply {
@@ -5436,10 +5437,11 @@ val installed = stream.use {
     }
 
     fun persistSavedPlaces(items: List<SavedPlace>) {
-        val safeItems = if (userNamesLoaded) items else {
+        val uniqueItems = items.distinctBy { savedPlaceContentKey(it) }
+        val safeItems = if (userNamesLoaded) uniqueItems else {
             val loaded = loadSavedPlaces()
             (loaded.filterNot { old -> uniqueItems.any { it.id == old.id } } + uniqueItems)
-                .distinctBy { savedDirectionContentKey(it) }
+                .distinctBy { savedPlaceContentKey(it) }
         }
         if (!userNamesLoaded) {
             nameOverrides = loadNameOverrides()
@@ -9636,7 +9638,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.191.0")
+                        Text("الإصدار 1.192.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
