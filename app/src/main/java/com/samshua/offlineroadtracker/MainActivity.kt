@@ -6105,12 +6105,19 @@ val installed = stream.use {
         val metersPerPixelAtFinalZoom = map.projection
             .getMetersPerPixelAtLatitude(point.latitude) *
             Math.pow(2.0, map.cameraPosition.zoom - zoom)
+        // getMetersPerPixelAtLatitude is metres per LOGICAL
+        // pixel (512 tile), while aheadPixels is PHYSICAL screen
+        // pixels (map.height, panel heights). Multiplying them
+        // directly overshot the anchor by the display density:
+        // expanded it pushed the dot toward the panel, hidden
+        // (82% anchor, large offset) it threw the dot below the
+        // phone screen entirely (Hilal video 2026-12-31).
         fun cameraUpdateFor(aheadPixels: Double) =
             org.maplibre.android.camera.CameraUpdateFactory.newCameraPosition(
                 org.maplibre.android.camera.CameraPosition.Builder(map.cameraPosition)
                     .target(headingUpCameraTarget(
                         point, bearing,
-                        metersPerPixelAtFinalZoom * aheadPixels))
+                        metersPerPixelAtFinalZoom * aheadPixels / density))
                     .zoom(zoom)
                     .bearing(bearing)
                     .tilt(0.0)
@@ -6174,15 +6181,28 @@ val installed = stream.use {
         // Guard the 700 ms reset animation: an update during
         // it still sees the dot at the cycle top and must not
         // restart the reset every second.
+        // The guard covers out-of-sight too: restarting the
+        // same 700 ms animation on every one-second location
+        // poll kept the camera travelling and the dot below
+        // the screen for seconds instead of settling.
         val resetGuarded = !firstHeadingFrame && !largeTurn &&
-            !collapsedCycleResetPending && !dotOutOfSight &&
+            !collapsedCycleResetPending &&
             now - collapsedCycleLastResetAt < 1500L
         if (resetDue && !resetGuarded) {
+            val instantReset = firstHeadingFrame ||
+                collapsedCycleResetPending
             collapsedCycleResetPending = false
             collapsedCycleLastResetAt = now
             headingUpBearing = bearing
             val aheadPixels = cycleAnchorY - map.height / 2.0
-            map.animateCamera(cameraUpdateFor(aheadPixels), 700)
+            // Start and panel toggle place the dot at its anchor
+            // at once, inside the screen; only the walked cycle
+            // reset animates.
+            if (instantReset) {
+                map.moveCamera(cameraUpdateFor(aheadPixels))
+            } else {
+                map.animateCamera(cameraUpdateFor(aheadPixels), 700)
+            }
         }
         // Otherwise leave the camera exactly where it is:
         // the dot walks up the screen toward the cycle top.
@@ -9744,7 +9764,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.196.0")
+                        Text("الإصدار 1.197.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

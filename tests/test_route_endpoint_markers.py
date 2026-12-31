@@ -5,9 +5,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class RouteEndpointMarkers(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.196.0"', GRADLE)
-        self.assertIn("versionCode = 197", GRADLE)
-        self.assertIn("الإصدار 1.196.0", KT)
+        self.assertIn('versionName = "1.197.0"', GRADLE)
+        self.assertIn("versionCode = 198", GRADLE)
+        self.assertIn("الإصدار 1.197.0", KT)
     def test_markers_both_lines(self):
         self.assertIn("fun addRouteEndpointMarkers", KT)
         self.assertIn('"recording-route-endpoints"', KT)
