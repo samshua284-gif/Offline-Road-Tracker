@@ -3122,11 +3122,11 @@ val installed = stream.use {
         // reload or layer switch can never leave source without
         // its label layer, at any zoom, above baked labels.
         // Hilal's spec (2026-12-31): names he wrote himself stay
-        // off the zoomed-out map and appear from a medium zoom
-        // (11, town level) upward, in every layer. Edited
+        // off the zoomed-out map and appear from village zoom
+        // (13, the level in his screenshot) upward, in every layer. Edited
         // originals keep drawing at every zoom, because the
         // baked original they replace is suppressed; hiding the
-        // replacement below 11 would leave a nameless place.
+        // replacement below 13 would leave a nameless place.
         fun overlayLayer(id: String): SymbolLayer =
             (style.getLayer(id) as? SymbolLayer)
                 ?: SymbolLayer(id, "user-names-live").also { layer ->
@@ -3138,7 +3138,7 @@ val installed = stream.use {
                 }
         val writtenOverlay = overlayLayer("user-names-live-labels")
         val editedOverlay = overlayLayer("user-names-edited-labels")
-        writtenOverlay.minZoom = 11f
+        writtenOverlay.minZoom = 13f
         writtenOverlay.maxZoom = 24f
         writtenOverlay.setFilter(Expression.eq(
             Expression.get("kind"), Expression.literal("written")))
@@ -9572,7 +9572,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.186.0")
+                        Text("الإصدار 1.187.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

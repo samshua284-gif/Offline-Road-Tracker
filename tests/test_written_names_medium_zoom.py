@@ -7,8 +7,8 @@ MANAGER = (ROOT/'app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPack
 class WrittenNamesMediumZoom(unittest.TestCase):
     def test_written_names_from_medium_zoom(self):
         # Hilal 2026-12-31: written names off zoomed-out map,
-        # appearing from medium zoom (11) in every layer.
-        self.assertIn('writtenOverlay.minZoom = 11f', MAIN)
+        # appearing from village zoom (13) in every layer.
+        self.assertIn('writtenOverlay.minZoom = 13f', MAIN)
         self.assertIn('Expression.literal("written")', MAIN)
         self.assertIn('user-names-live-labels', MAIN)
     def test_edited_originals_stay_all_zooms(self):
@@ -17,9 +17,9 @@ class WrittenNamesMediumZoom(unittest.TestCase):
         self.assertIn('user-names-edited-labels', MAIN)
     def test_label_fix_preserved_and_version(self):
         self.assertIn('textFont(arrayOf("NotoSansRegular"))', MAIN)
-        self.assertIn('MAP_LABEL_RULES_VERSION = 212', MANAGER)
-        self.assertIn('versionName = "1.186.0"', GRADLE)
-        self.assertIn('versionCode = 187', GRADLE)
+        self.assertIn('MAP_LABEL_RULES_VERSION = 213', MANAGER)
+        self.assertIn('versionName = "1.187.0"', GRADLE)
+        self.assertIn('versionCode = 188', GRADLE)
 
 if __name__ == '__main__':
     unittest.main()

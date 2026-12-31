@@ -9,11 +9,11 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class LabelsCloseReopenLaunchUrls(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 187", GRADLE)
-        self.assertIn('versionName = "1.186.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.186.0")', MAIN)
+        self.assertIn("versionCode = 188", GRADLE)
+        self.assertIn('versionName = "1.187.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.187.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 212", MANAGER)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 213", MANAGER)
 
     def test_per_launch_label_urls(self):
         # Field report 2026-12-31: labels on first open after
