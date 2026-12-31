@@ -108,7 +108,7 @@ internal class ClearAreaImageryManager(context: Context) {
         // bounds. Feather width: 25% of the band width, at least
         // 1 km, at most 5 km, so no edge can read as a rectangle
         // at any zoom while the centre keeps full clarity.
-        const val FEATHER_VERSION = 5
+        const val FEATHER_VERSION = 6
         fun featherKm(sideKm: Double): Double =
             (sideKm * 0.25).coerceIn(1.0, 5.0)
         private val feathering = mutableSetOf<String>()
@@ -638,10 +638,14 @@ internal class ClearAreaImageryManager(context: Context) {
             return File(current, "band$bandZoom")
         }
         // While the cloud-masked tree builds, keep drawing the
-        // previous per-band tree instead of opaque originals.
-        val previous = File(areaDir, "feathered-v3")
-        if (File(previous, ".ready-3").isFile) {
-            return File(previous, "band$bandZoom")
+        // newest previous per-band tree instead of opaque
+        // originals (v5 ignored the v4 tree, so existing areas
+        // drew cloudy originals throughout migration).
+        for (v in FEATHER_VERSION - 1 downTo 3) {
+            val previous = File(areaDir, "feathered-v$v")
+            if (File(previous, ".ready-$v").isFile) {
+                return File(previous, "band$bandZoom")
+            }
         }
         val old = File(areaDir, "feathered")
         val oldReady = old.listFiles().orEmpty()
@@ -828,8 +832,9 @@ internal class ClearAreaImageryManager(context: Context) {
         val todo = areas.filter { area ->
             area.complete && area.east > area.west && area.north > area.south &&
                 !File(
-                    root,
-                    area.id + "/feathered-v$FEATHER_VERSION/.ready-$FEATHER_VERSION"
+                    area.storagePath.takeIf { it.isNotBlank() }
+                        ?.let { File(it) } ?: File(root, area.id),
+                    "feathered-v$FEATHER_VERSION/.ready-$FEATHER_VERSION"
                 ).isFile
         }
         if (todo.isEmpty()) return
@@ -940,7 +945,9 @@ internal class ClearAreaImageryManager(context: Context) {
         // Migration finished and verified: older trees are no
         // longer served.
         File(areaDir, "feathered").deleteRecursively()
-        File(areaDir, "feathered-v3").deleteRecursively()
+        for (v in 3 until FEATHER_VERSION) {
+            File(areaDir, "feathered-v$v").deleteRecursively()
+        }
     }
 
     /**
@@ -954,14 +961,27 @@ internal class ClearAreaImageryManager(context: Context) {
         val b = Color.blue(pixel)
         val darkest = minOf(r, g, b)
         val brightest = maxOf(r, g, b)
-        val cloud = darkest >= 120 && brightest - darkest <= 28 &&
-            b * 100 >= r * 84
-        // Cloud shadow: dark and blue-leaning (lit by blue sky);
-        // dark desert rock leans red and survives.  Without this
-        // the downloaded imagery kept black cloud shadows above
-        // the cloud-free base (Hilal 2026-12-31).
-        val shadow = brightest <= 55 && brightest - darkest <= 20 && b >= r
-        return cloud || shadow
+        // Measured on Hilal's 2026-12-31 deep-zoom screenshots:
+        // cloud grey-white, blue/red about 0.93, chroma to 22
+        // after display grading, so source thresholds widen.
+        return (darkest >= 95 && brightest - darkest <= 34 &&
+            b * 100 >= r * 88) ||
+            (darkest >= 150 && brightest - darkest <= 42 &&
+                b * 100 >= r * 84)
+    }
+
+    /**
+     * Cloud-shadow candidate: dark, low chroma. His screenshots
+     * show warm dark shadows (red above blue), so the old
+     * blue-leaning test missed them. Only masked near a cloud
+     * core (see maskTile), so dark rock far from cloud survives.
+     */
+    private fun isShadowPixel(pixel: Int): Boolean {
+        val r = Color.red(pixel); val g = Color.green(pixel)
+        val b = Color.blue(pixel)
+        val darkest = minOf(r, g, b)
+        val brightest = maxOf(r, g, b)
+        return brightest <= 85 && brightest - darkest <= 30
     }
 
     /** Cheap downscaled scan: does this tile carry cloud at all? */
@@ -973,7 +993,7 @@ internal class ClearAreaImageryManager(context: Context) {
             val pixels = IntArray(small.width * small.height)
             small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
             if (pixels.isEmpty()) return false
-            val cloudy = pixels.count { isCloudPixel(it) }
+            val cloudy = pixels.count { isCloudPixel(it) || isShadowPixel(it) }
             return cloudy * 500 >= pixels.size // at least 0.2%
         } finally {
             small.recycle()
@@ -994,15 +1014,35 @@ internal class ClearAreaImageryManager(context: Context) {
         // so no hard white edge remains and the cloud-free base
         // imagery shows through the cloud.
         val cloudCore = BooleanArray(w * h) { isCloudPixel(pixels[it]) }
-        val cloudRing = BooleanArray(w * h)
-        for (row in 0 until h) for (col in 0 until w) {
-            if (!cloudCore[row * w + col]) continue
-            for (dr in -2..2) for (dc in -2..2) {
-                val rr = row + dr; val cc = col + dc
-                if (rr in 0 until h && cc in 0 until w) {
-                    cloudRing[rr * w + cc] = true
-                }
+        // Near-cloud zone by repeated dilation: fringe and the
+        // warm dark shadow beside the cloud are masked too,
+        // while identical dark ground far from cloud survives.
+        var nearCloud = cloudCore.copyOf()
+        repeat(24) {
+            val grown = nearCloud.copyOf()
+            for (row in 0 until h) for (col in 0 until w) {
+                if (!nearCloud[row * w + col]) continue
+                if (row > 0) grown[(row - 1) * w + col] = true
+                if (row < h - 1) grown[(row + 1) * w + col] = true
+                if (col > 0) grown[row * w + col - 1] = true
+                if (col < w - 1) grown[row * w + col + 1] = true
             }
+            nearCloud = grown
+        }
+        // Shadow whose cloud sits in the neighbouring tile:
+        // a substantial dark low-chroma patch with no core in
+        // this tile is masked so the clear base shows through.
+        val shadowOnly = !cloudCore.any { it } &&
+            pixels.count { isShadowPixel(it) } * 50 >= pixels.size
+        val cloudRing = BooleanArray(w * h) { i ->
+            (shadowOnly && isShadowPixel(pixels[i])) ||
+            nearCloud[i] && (isShadowPixel(pixels[i]) ||
+                (minOf(Color.red(pixels[i]), Color.green(pixels[i]),
+                    Color.blue(pixels[i])) >= 70 &&
+                    maxOf(Color.red(pixels[i]), Color.green(pixels[i]),
+                        Color.blue(pixels[i])) -
+                    minOf(Color.red(pixels[i]), Color.green(pixels[i]),
+                        Color.blue(pixels[i])) <= 40))
         }
         for (row in 0 until h) {
             val lat = tileNorth - (row + 0.5) / h * (tileNorth - tileSouth)
@@ -1015,7 +1055,7 @@ internal class ClearAreaImageryManager(context: Context) {
                 var alpha = (t * t * (3 - 2 * t) * 255).toInt()
                 val i = row * w + col
                 if (cloudCore[i]) alpha = 0
-                else if (cloudRing[i]) alpha /= 2
+                else if (cloudRing[i]) alpha = 0
                 pixels[i] = Color.argb(
                     alpha, Color.red(pixels[i]),
                     Color.green(pixels[i]), Color.blue(pixels[i])

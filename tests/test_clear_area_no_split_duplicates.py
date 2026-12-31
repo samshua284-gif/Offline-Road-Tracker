@@ -37,10 +37,10 @@ FAR = (5.0, 5.0, 6.0, 6.0)
 
 class ClearAreaNoSplitTest(unittest.TestCase):
     def test_version_bumped(self):
-        self.assertIn('versionName = "1.193.0"', GRADLE)
-        self.assertIn("versionCode = 194", GRADLE)
+        self.assertIn('versionName = "1.194.0"', GRADLE)
+        self.assertIn("versionCode = 195", GRADLE)
         self.assertIn("MAP_LABEL_RULES_VERSION = 219", MANAGER)
-        self.assertIn("الإصدار 1.193.0", MAIN)
+        self.assertIn("الإصدار 1.194.0", MAIN)
 
     def test_overlap_simulation(self):
         # Smaller copy inside the complete area: duplicate.
