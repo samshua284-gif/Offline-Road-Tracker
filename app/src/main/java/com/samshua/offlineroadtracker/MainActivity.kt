@@ -127,6 +127,10 @@ import org.maplibre.android.style.layers.PropertyFactory.textAnchor
 import org.maplibre.android.style.layers.PropertyFactory.textOffset
 import org.maplibre.android.style.layers.PropertyFactory.textMaxWidth
 import org.maplibre.android.style.layers.PropertyFactory.symbolSortKey
+import org.maplibre.android.style.layers.PropertyFactory.iconImage
+import org.maplibre.android.style.layers.PropertyFactory.iconSize
+import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
+import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
@@ -2402,8 +2406,9 @@ val installed = stream.use {
     // target, above every layer and below the blue dot, with an
     // orange target ring. Dashed orange so it never reads as a
     // recorded route or a road.
-    // Start/end markers at both ends of a drawn route line:
-    // green «بداية», red «نهاية», white ring, below the blue dot.
+    // Start/end markers attached at both ends of a drawn route
+    // line: a square only very slightly wider than the 5-wide
+    // line (7), green «بداية», red «نهاية», below the blue dot.
     fun addRouteEndpointMarkers(
         style: Style, sourceId: String, points: List<LatLng>
     ) {
@@ -2423,10 +2428,28 @@ val installed = stream.use {
         if (existing != null) existing.setGeoJson(collection)
         else style.addSource(GeoJsonSource(sourceId, collection))
         fun addMarkerLayer(id: String, kind: String, color: String) {
-            if (style.getLayer(id) != null) return
-            val layer = CircleLayer(id, sourceId).withProperties(
-                circleRadius(8f), circleColor(color),
-                circleStrokeWidth(3f), circleStrokeColor("#FFFFFF")
+            // Square marker: 21px bitmap at iconSize 1/3 draws a
+            // 7-wide square, just above the 5-wide route line,
+            // attached at the line end. White edge keeps it
+            // readable on satellite and terrain.
+            val imageId = "route-endpoint-square-" + kind
+            if (style.getImage(imageId) == null) {
+                val bitmap = android.graphics.Bitmap.createBitmap(
+                    21, 21, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bitmap)
+                canvas.drawColor(android.graphics.Color.WHITE)
+                val paint = android.graphics.Paint().apply {
+                    this.color = android.graphics.Color.parseColor(color)
+                }
+                canvas.drawRect(3f, 3f, 18f, 18f, paint)
+                style.addImage(imageId, bitmap)
+            }
+            // A saved style may carry the old circle layer under
+            // this id; replace it so the square actually draws.
+            style.getLayer(id)?.let { style.removeLayer(it) }
+            val layer = SymbolLayer(id, sourceId).withProperties(
+                iconImage(imageId), iconSize(0.333f),
+                iconAllowOverlap(true), iconIgnorePlacement(true)
             )
             layer.setFilter(
                 org.maplibre.android.style.expressions.Expression.eq(
@@ -9776,7 +9799,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.198.0")
+                        Text("الإصدار 1.199.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -23,9 +23,9 @@ def dot_y(height, anchor_frac, density, fixed):
 
 class T(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.198.0"', GRADLE)
-        self.assertIn("versionCode = 199", GRADLE)
-        self.assertIn("الإصدار 1.198.0", MAIN)
+        self.assertIn('versionName = "1.199.0"', GRADLE)
+        self.assertIn("versionCode = 200", GRADLE)
+        self.assertIn("الإصدار 1.199.0", MAIN)
     def test_density_geometry_real_screens(self):
         # 1080x2400 video geometry and other real heights/densities
         for height, density in [(2400, 2.625), (2400, 2.0), (3120, 3.5), (1600, 1.5)]:

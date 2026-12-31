@@ -5,9 +5,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class RouteEndpointMarkers(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.198.0"', GRADLE)
-        self.assertIn("versionCode = 199", GRADLE)
-        self.assertIn("الإصدار 1.198.0", KT)
+        self.assertIn('versionName = "1.199.0"', GRADLE)
+        self.assertIn("versionCode = 200", GRADLE)
+        self.assertIn("الإصدار 1.199.0", KT)
     def test_markers_both_lines(self):
         self.assertIn("fun addRouteEndpointMarkers", KT)
         self.assertIn('"recording-route-endpoints"', KT)
@@ -20,6 +20,15 @@ class RouteEndpointMarkers(unittest.TestCase):
         self.assertIn("!tripRecording", KT)
         self.assertIn("displayedSavedTrip != null || returnGuidanceTrip != null", KT)
         self.assertIn('addRouteEndpointMarkers(style, "go-to-endpoints", emptyList())', KT)
+    def test_square_slightly_wider_than_line(self):
+        # Route line is 5 wide; square marker draws 7 wide
+        # (21px bitmap at iconSize 0.333), attached at the end.
+        self.assertIn("route-endpoint-square-", KT)
+        self.assertIn("iconSize(0.333f)", KT)
+        self.assertIn("createBitmap(\n                    21, 21", KT)
+        self.assertIn("lineWidth(5f)", KT)
+        # Old circle layer under same id is replaced.
+        self.assertIn("style.getLayer(id)?.let { style.removeLayer(it) }", KT)
     def test_notice_near_marker(self):
         self.assertIn("routeEndpointNoticeX = endpointScreenX", KT)
         self.assertIn("routeEndpointNoticeY = endpointScreenY", KT)
