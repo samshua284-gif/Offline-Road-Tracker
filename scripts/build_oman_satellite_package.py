@@ -76,6 +76,7 @@ TONE_LUT = np.clip(
     np.rint(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2)), 0, 255
 ).astype(np.uint8)
 STRIP_CACHE_VERSION = 7  # v7: cloud/shadow-core candidates need two agreeing scenes; unverified holes flat-filled, never black
+# v7 satellite build retriggered alone after competing-publish cancellation; pack .7 semantics unchanged.
 
 
 def required_clear_coverage(requested: float) -> float:

@@ -77,7 +77,7 @@ class OmanSatellitePackageTests(unittest.TestCase):
         self.assertIn("Single-pass temporal consistency", SCRIPT)
         self.assertIn("cand_agree", SCRIPT)
         self.assertIn("diff <= 30", SCRIPT)
-        self.assertIn("STRIP_CACHE_VERSION = 6", SCRIPT)
+        self.assertIn("STRIP_CACHE_VERSION = 7", SCRIPT)
         # Run #33 timed out at 240 minutes: the second pass re-read
         # every other scene for every scene (N^2 remote reads).  Each
         # scene is now read at most once per block; the witness loop
