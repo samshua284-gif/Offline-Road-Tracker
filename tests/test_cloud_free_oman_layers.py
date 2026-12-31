@@ -24,8 +24,8 @@ class CloudFreeOmanTests(unittest.TestCase):
         source = next(s for s in registry["sources"] if s["id"] == "sentinel-2-oman")
         self.assertEqual(source["lookbackDays"], 730)
         self.assertLessEqual(source["maxCloudCoverPercent"], 40)
-        self.assertGreaterEqual(source["maxSelectedScenes"], 1600)
-        self.assertIn("kept < 16", AUDIT)
+        self.assertGreaterEqual(source["maxSelectedScenes"], 2400)
+        self.assertIn("kept < 24", AUDIT)
         self.assertIn("alternate_score", AUDIT)
 
     def test_clearest_scene_composites_first_and_pack_revision_5(self):

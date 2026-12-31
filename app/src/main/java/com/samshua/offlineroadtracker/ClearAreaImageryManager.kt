@@ -108,7 +108,7 @@ internal class ClearAreaImageryManager(context: Context) {
         // bounds. Feather width: 25% of the band width, at least
         // 1 km, at most 5 km, so no edge can read as a rectangle
         // at any zoom while the centre keeps full clarity.
-        const val FEATHER_VERSION = 4
+        const val FEATHER_VERSION = 5
         fun featherKm(sideKm: Double): Double =
             (sideKm * 0.25).coerceIn(1.0, 5.0)
         private val feathering = mutableSetOf<String>()
@@ -788,8 +788,14 @@ internal class ClearAreaImageryManager(context: Context) {
         val b = Color.blue(pixel)
         val darkest = minOf(r, g, b)
         val brightest = maxOf(r, g, b)
-        return darkest >= 120 && brightest - darkest <= 28 &&
+        val cloud = darkest >= 120 && brightest - darkest <= 28 &&
             b * 100 >= r * 84
+        // Cloud shadow: dark and blue-leaning (lit by blue sky);
+        // dark desert rock leans red and survives.  Without this
+        // the downloaded imagery kept black cloud shadows above
+        // the cloud-free base (Hilal 2026-12-31).
+        val shadow = brightest <= 55 && brightest - darkest <= 20 && b >= r
+        return cloud || shadow
     }
 
     /** Cheap downscaled scan: does this tile carry cloud at all? */

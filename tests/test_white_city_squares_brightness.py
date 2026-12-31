@@ -8,8 +8,8 @@ SAT=(R/"scripts/build_oman_satellite_package.py").read_text()
 HYB=(R/"scripts/build_oman_hybrid_package.py").read_text()
 class T(unittest.TestCase):
   def test_version(self):
-    self.assertIn("versionCode = 178",GRADLE);self.assertIn('versionName = "1.177.0"',GRADLE)
-    self.assertIn('Text("الإصدار 1.177.0")',MAIN)
+    self.assertIn("versionCode = 179",GRADLE);self.assertIn('versionName = "1.178.0"',GRADLE)
+    self.assertIn('Text("الإصدار 1.178.0")',MAIN)
   def test_no_white_city_squares(self):
     self.assertIn('sourceLayer == "populated_places" && (onImagery || reliefBase) -> 0.08',KT)
     self.assertIn('onImagery && sourceLayer == "buildings" -> 0.55',KT)
@@ -20,7 +20,7 @@ class T(unittest.TestCase):
     self.assertIn('.put(14.0).put(0.06).put(18.0).put(-0.22)',KT)
   def test_satellite_pack_highlight_rolloff_merged(self):
     self.assertIn("np.rint(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2))",SAT)
-    self.assertIn('strftime("%Y.%m.%d") + ".5"',SAT)
+    self.assertIn('strftime("%Y.%m.%d") + ".7"',SAT)
     # rolloff math: highlights compressed, shadows near-untouched
     f=lambda x: x*(1-0.25*(x/255)**2)
     self.assertAlmostEqual(f(255),191.25,places=1)

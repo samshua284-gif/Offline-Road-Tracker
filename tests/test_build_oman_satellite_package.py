@@ -84,7 +84,7 @@ class OmanSatellitePackageTests(unittest.TestCase):
         # over all opened scenes must never return.
         self.assertNotIn("other_visual", SCRIPT)
         self.assertNotIn("for other,", SCRIPT)
-        self.assertIn('".6"', SCRIPT)
+        self.assertIn('".7"', SCRIPT)
         self.assertIn("radius=5", SCRIPT)
         self.assertIn("shadow_cloud(values)", SCRIPT)
 

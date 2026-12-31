@@ -9268,7 +9268,10 @@ val installed = stream.use {
                 // No map data is deleted.
                 if (installedOmanLayers == 4) {
                     Text(
-                        "عُمان كاملة مثبتة • الطبقات الأربع دون إنترنت",
+                        "عُمان كاملة مثبتة • الطبقات الأربع دون إنترنت • " +
+                            installedMapPackages.joinToString("، ") {
+                                it.layerType + " " + it.version
+                            },
                         modifier = Modifier.padding(horizontal = 24.dp),
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -9513,7 +9516,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.177.0")
+                        Text("الإصدار 1.178.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -392,7 +392,7 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
     # acquisition to fill them (Hilal's field cloud), and the clearest
     # scenes of a tile can all be partial swaths missing the same strip
     # (SCL class 0), which capped clear coverage near 71%. Keep up to
-    # sixteen alternates per MGRS tile chosen greedily for marginal
+    # twenty-four alternates per MGRS tile chosen greedily for marginal
     # footprint area weighted by clarity, so footprint diversity fills
     # the class-0 strips and clarity fills the cloud pixels.
     chosen_ids = {id(record["item"]) for record in selected_records}
@@ -410,7 +410,7 @@ def resolve_satellite_source(source: dict[str, Any], now: dt.datetime | None = N
         covered = None
         for record in kept_records:
             covered = record["footprint"] if covered is None else unary_union([covered, record["footprint"]])
-        while pool and kept < 16 and len(selected_records) < max_scenes:
+        while pool and kept < 24 and len(selected_records) < max_scenes:
             if (kept >= 8 and covered is not None and tile_area > 0
                     and covered.area >= 0.999 * tile_area):
                 break

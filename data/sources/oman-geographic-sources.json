@@ -425,7 +425,7 @@
         "The imagery is not a street/building-level basemap.",
         "Cloud-free means every published pixel passed the dilated SCL cloud/cirrus/shadow mask plus a conservative spectral cloud screen, composited from real Sentinel-2 acquisitions; the build refuses publication below 99% clear-pixel coverage of Oman."
       ],
-      "maxSelectedScenes": 1600,
+      "maxSelectedScenes": 2400,
       "minimumMarginalCoveragePercent": 0.02,
       "nativeResolutionMetres": 10
     },
