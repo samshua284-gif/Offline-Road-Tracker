@@ -6,9 +6,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class NoRubberDance(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.205.0"', GRADLE)
-        self.assertIn("versionCode = 206", GRADLE)
-        self.assertIn("الإصدار 1.205.0", MAIN)
+        self.assertIn('versionName = "1.206.0"', GRADLE)
+        self.assertIn("versionCode = 207", GRADLE)
+        self.assertIn("الإصدار 1.206.0", MAIN)
     def test_single_writer_recording_dot(self):
         # Instant listener owns the dot; service poll is fallback
         # only after 3 s of silence, never snapping it back.

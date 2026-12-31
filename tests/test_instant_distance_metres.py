@@ -6,18 +6,18 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class InstantDistanceMetres(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.205.0"', GRADLE)
-        self.assertIn("versionCode = 206", GRADLE)
-        self.assertIn("الإصدار 1.205.0", MAIN)
+        self.assertIn('versionName = "1.206.0"', GRADLE)
+        self.assertIn("versionCode = 207", GRADLE)
+        self.assertIn("الإصدار 1.206.0", MAIN)
     def test_counted_from_instant_smoothed_dot(self):
-        self.assertIn("var instantDistanceBase = tripDistanceMeters", MAIN)
+        self.assertIn("var instantDistanceBase = tripDistanceTargetMeters", MAIN)
         self.assertIn("val segment = routeDistanceMeters(", MAIN)
         self.assertIn("instantDistanceMeters += segment", MAIN)
-        self.assertIn("segment in 0.2..60.0", MAIN)
+        self.assertIn("segment in 0.05..60.0", MAIN)
         self.assertIn("location.speed >= 0.3f", MAIN)
     def test_poll_never_pulls_count_back(self):
-        self.assertIn("tripDistanceMeters = if (active) maxOf(", MAIN)
-        self.assertIn('live.getFloat("distance_meters", tripDistanceMeters))', MAIN)
+        self.assertIn("tripDistanceTargetMeters = maxOf(", MAIN)
+        self.assertIn('live.getFloat("distance_meters", tripDistanceTargetMeters))', MAIN)
     def test_saved_route_and_profile_untouched(self):
         # Service still requests at the chosen profile and owns
         # the saved distance/points exactly as before.

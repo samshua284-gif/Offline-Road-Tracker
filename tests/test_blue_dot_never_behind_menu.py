@@ -13,8 +13,8 @@ def expanded(h,panel,margin):
     return max(h*0.35,first) if above>=h*0.35 else above
 class T(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.205.0"',GRADLE);self.assertIn("versionCode = 206",GRADLE)
-        self.assertIn("الإصدار 1.205.0",MAIN)
+        self.assertIn('versionName = "1.206.0"',GRADLE);self.assertIn("versionCode = 207",GRADLE)
+        self.assertIn("الإصدار 1.206.0",MAIN)
     def test_anchors_inside(self):
         for h in (1600,2400,3120):
             for bar in (0,120,700):

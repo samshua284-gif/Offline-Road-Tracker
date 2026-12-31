@@ -1711,6 +1711,12 @@ private fun RoadTrackerApp(
     var dotCycleMode by remember { mutableStateOf<String?>(null) }
     var tripSeconds by remember { mutableIntStateOf(0) }
     var tripDistanceMeters by remember { mutableFloatStateOf(0f) }
+    // Measured instant distance; the shown counter walks to it
+    // smoothly metre by metre instead of jumping in batches.
+    var tripDistanceTargetMeters by remember { mutableFloatStateOf(0f) }
+    // After saving, the route stays drawn on the map; hiding it
+    // is from Settings only (Hilal 2026-12-31).
+    var savedRouteKeptOnMap by remember { mutableStateOf(false) }
     var tripSpeedKmh by remember { mutableFloatStateOf(0f) }
     var showAccuracySettings by remember { mutableStateOf(false) }
     var recordingAccuracy by remember {
@@ -1721,6 +1727,16 @@ private fun RoadTrackerApp(
     var liveAccuracyAt by remember { mutableLongStateOf(0L) }
     var routeVisible by remember { mutableStateOf(appPreferences.getBoolean("route_visible", true)) }
     var routePoints by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+    LaunchedEffect(tripRecording, tripPaused) {
+        while (tripRecording && !tripPaused) {
+            delay(100L)
+            val gap = tripDistanceTargetMeters - tripDistanceMeters
+            if (gap > 0f) {
+                val step = maxOf(0.12f, tripSpeedKmh / 3.6f * 0.15f)
+                tripDistanceMeters += minOf(gap, step)
+            }
+        }
+    }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var mapStyleReady by remember { mutableStateOf(false) }
     var mapStartupTimedOut by remember { mutableStateOf(false) }
@@ -2671,8 +2687,11 @@ val installed = stream.use {
         // the recording-start panel returns clean. Hide/delete
         // buttons belong only to a saved route opened from its
         // list or details, never to the panel after return stops.
-        displayedSavedTrip = null; selectedTrip = null
-        routePoints = emptyList(); routeVisible = true
+        // The route stays drawn on the map after return stops or
+        // arrives; hiding it is from Settings only.
+        selectedTrip = null
+        savedRouteKeptOnMap = routePoints.size >= 2
+        routeVisible = true
         appPreferences.edit().putBoolean("route_visible", true).apply()
         locationMessage = "أُوقف الرجوع بالمسار"
         if (speak) navigationVoice("تم إيقاف الرجوع بالمسار")
@@ -2744,7 +2763,12 @@ val installed = stream.use {
         returnProgressPoint = point
         val remaining = progress.remainingMeters
         returnRemainingMeters = remaining.toFloat()
-        if (routeDistanceMeters(point, full.last()) <= 25.0 || remaining <= 25.0) {
+        // Arrival only at the actual start: both the remaining
+        // arc and the straight distance to the start point must
+        // be tiny, so passing near the start or a 25 m remainder
+        // never ends the return and hides the route early.
+        if (remaining <= 6.0 &&
+            routeDistanceMeters(point, full.last()) <= 10.0) {
             val arrivedName = returnGuidanceTrip?.name.orEmpty()
             navigationVoice("وصلت إلى بداية المسار «" +
                 arrivedName.ifBlank { "المحفوظ" } + "»")
@@ -3185,6 +3209,7 @@ val installed = stream.use {
         context.getSharedPreferences("trip_live", android.content.Context.MODE_PRIVATE)
             .edit().putString("route_points", "[]").apply()
         routePoints = emptyList()
+        savedRouteKeptOnMap = false
         displayedSavedTrip = null
         tripPendingDelete = null
         selectedTrip = null
@@ -4101,7 +4126,8 @@ val installed = stream.use {
         addRouteEndpointMarkers(
             style, "recording-route-endpoints",
             if (visible && !tripRecording &&
-                (displayedSavedTrip != null || returnGuidanceTrip != null))
+                (displayedSavedTrip != null || returnGuidanceTrip != null ||
+                savedRouteKeptOnMap))
                 points else emptyList())
         // Every style load / layer switch that redraws the route
         // also redraws the direction line, so it survives switching
@@ -5960,7 +5986,7 @@ val installed = stream.use {
             // the same smoothed instant dot, metre by metre;
             // the service still owns the saved route, its
             // distance and the chosen profile untouched.
-            var instantDistanceBase = tripDistanceMeters
+            var instantDistanceBase = tripDistanceTargetMeters
             var instantDistanceMeters = 0.0
             var instantPreviousPoint: LatLng? = currentLocationPoint
             val listener = android.location.LocationListener { location ->
@@ -5979,10 +6005,10 @@ val installed = stream.use {
                         // walking adds its metres at once.
                         val moving = !location.hasSpeed() ||
                             location.speed >= 0.3f
-                        if (moving && segment in 0.2..60.0) {
+                        if (moving && segment in 0.05..60.0) {
                             instantDistanceMeters += segment
-                            tripDistanceMeters = maxOf(
-                                tripDistanceMeters,
+                            tripDistanceTargetMeters = maxOf(
+                                tripDistanceTargetMeters,
                                 instantDistanceBase +
                                     instantDistanceMeters.toFloat()
                             )
@@ -6142,17 +6168,26 @@ val installed = stream.use {
             tripPaused = active && live.getBoolean("paused", false)
             // Never pull the instant metre count back to the
             // service profile step (10 m) between fixes.
-            tripDistanceMeters = if (active) maxOf(
-                tripDistanceMeters,
-                live.getFloat("distance_meters", tripDistanceMeters))
-                else if (displayedSavedTrip == null) 0f else tripDistanceMeters
+            if (active) {
+                // Service distance arrives in profile batches
+                // (10 m); it only feeds the target while the
+                // instant listener is silent, and the ticker
+                // walks the shown counter to it metre by metre.
+                if (System.currentTimeMillis() - lastInstantDotAtMs > 3_000L) {
+                    tripDistanceTargetMeters = maxOf(
+                        tripDistanceTargetMeters,
+                        live.getFloat("distance_meters", tripDistanceTargetMeters))
+                }
+            } else if (displayedSavedTrip == null && !savedRouteKeptOnMap) {
+                tripDistanceMeters = 0f; tripDistanceTargetMeters = 0f
+            }
             tripSpeedKmh = live.getFloat("speed_kmh", 0f)
             if (!showAccuracySettings) {
                 liveAccuracyMeters = live.getFloat("accuracy_meters", liveAccuracyMeters)
                 liveAccuracyAt = live.getLong("accuracy_at", liveAccuracyAt)
             }
             val routeRaw = live.getString("route_points", "[]") ?: "[]"
-            if ((active || displayedSavedTrip == null) && routeRaw != lastRouteRaw) {
+            if ((active || (displayedSavedTrip == null && !savedRouteKeptOnMap)) && routeRaw != lastRouteRaw) {
                 lastRouteRaw = routeRaw
                 routePoints = withContext(Dispatchers.Default) {
                     val savedPoints = runCatching { JSONArray(routeRaw) }
@@ -7794,6 +7829,8 @@ val installed = stream.use {
                                             routePoints = emptyList()
                                             tripSeconds = 0
                                             tripDistanceMeters = 0f
+                                            tripDistanceTargetMeters = 0f
+                                            savedRouteKeptOnMap = false
                                             tripSpeedKmh = 0f
                                             val startIntent = Intent(context, TripTrackingService::class.java)
                                                 .setAction(TripTrackingService.ACTION_START)
@@ -7857,16 +7894,6 @@ val installed = stream.use {
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    OutlinedButton(
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            routeVisible = !routeVisible
-                                            appPreferences.edit()
-                                                .putBoolean("route_visible", routeVisible).apply()
-                                        }
-                                    ) {
-                                        Text(if (routeVisible) "إخفاء المسار" else "إظهار المسار", maxLines = 1)
-                                    }
                                     OutlinedButton(
                                         modifier = Modifier.weight(1f),
                                         colors = ButtonDefaults.outlinedButtonColors(
@@ -8416,10 +8443,13 @@ val installed = stream.use {
                                 .putExtra(TripTrackingService.EXTRA_ROUTE_NAME, routeNameDraft.trim())
                                 .putExtra(TripTrackingService.EXTRA_ROUTE_MODE, routeModeDraft)
                         )
-                        // Saved: the panel returns clean at once.
-                        // Hide/delete belong to an opened saved
-                        // route, not to the just-saved recording.
-                        routePoints = emptyList()
+                        // Saved: the route stays visible on the
+                        // map with its flags; hiding it is from
+                        // Settings only.
+                        savedRouteKeptOnMap = routePoints.size >= 2
+                        routeVisible = true
+                        appPreferences.edit()
+                            .putBoolean("route_visible", true).apply()
                         displayedSavedTrip = null
                         tripSpeedKmh = 0f
                         tripDistanceMeters = 0f
@@ -8459,9 +8489,11 @@ val installed = stream.use {
                         // clears the stored points so the poll does
                         // not redraw it, and nothing is saved.
                         routePoints = emptyList()
+                        savedRouteKeptOnMap = false
                         displayedSavedTrip = null
                         tripSpeedKmh = 0f
                         tripDistanceMeters = 0f
+                        tripDistanceTargetMeters = 0f
                         tripSeconds = 0
                         locationMessage = "تم حذف المسار دون حفظ"
                     }) { Text("حذف المسار", color = Color(0xFFC62828)) }
@@ -9231,7 +9263,7 @@ val installed = stream.use {
                                 appPreferences.edit().putBoolean("route_visible", routeVisible).apply()
                             },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text(if (routeVisible) "إخفاء المسار" else "إظهار المسار") }
+                        ) { Text(if (routeVisible) "إخفاء المسار من الخريطة" else "إظهار المسار على الخريطة") }
                         OutlinedButton(
                             enabled = routePoints.size >= 2 && !tripRecording,
                             onClick = {
@@ -9960,7 +9992,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.205.0")
+                        Text("الإصدار 1.206.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
