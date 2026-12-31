@@ -26,6 +26,6 @@ def test_stack_name_has_no_spaces_everywhere():
     assert '.replace(" ", "")' in MANAGER  # pack fontStack normalized
 
 def test_version_and_rules_bumped():
-    assert "MAP_LABEL_RULES_VERSION = 213" in MANAGER
-    assert 'versionName = "1.187.0"' in GRADLE
-    assert "versionCode = 188" in GRADLE
+    assert "MAP_LABEL_RULES_VERSION = 214" in MANAGER
+    assert 'versionName = "1.188.0"' in GRADLE
+    assert "versionCode = 189" in GRADLE

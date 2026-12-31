@@ -3123,22 +3123,31 @@ val installed = stream.use {
         // its label layer, at any zoom, above baked labels.
         // Hilal's spec (2026-12-31): names he wrote himself stay
         // off the zoomed-out map and appear from village zoom
-        // (13, the level in his screenshot) upward, in every layer. Edited
-        // originals keep drawing at every zoom, because the
-        // baked original they replace is suppressed; hiding the
-        // replacement below 13 would leave a nameless place.
-        fun overlayLayer(id: String): SymbolLayer =
-            (style.getLayer(id) as? SymbolLayer)
-                ?: SymbolLayer(id, "user-names-live").also { layer ->
-                    if (style.getLayer("current-location-glow") != null) {
-                        style.addLayerBelow(layer, "current-location-glow")
-                    } else {
-                        style.addLayer(layer)
-                    }
+        // upward, in every layer. Field evidence: at minzoom 11
+        // they appeared below his screenshot level; at 13 they
+        // vanished at every level he tried, so his screenshot
+        // level is below 13. Village level is 12: absent below
+        // 12, present at 12 and above. Edited originals keep
+        // drawing at every zoom, because the baked original
+        // they replace is suppressed; hiding the replacement
+        // would leave a nameless place.
+        // Recreate both overlay layers on every apply: a layer
+        // carried in a saved style can keep a stale minzoom or
+        // filter from an older version and hide every written
+        // name; a fresh layer cannot.
+        fun overlayLayer(id: String): SymbolLayer {
+            style.getLayer(id)?.let { style.removeLayer(it) }
+            return SymbolLayer(id, "user-names-live").also { layer ->
+                if (style.getLayer("current-location-glow") != null) {
+                    style.addLayerBelow(layer, "current-location-glow")
+                } else {
+                    style.addLayer(layer)
                 }
+            }
+        }
         val writtenOverlay = overlayLayer("user-names-live-labels")
         val editedOverlay = overlayLayer("user-names-edited-labels")
-        writtenOverlay.minZoom = 13f
+        writtenOverlay.minZoom = 12f
         writtenOverlay.maxZoom = 24f
         writtenOverlay.setFilter(Expression.eq(
             Expression.get("kind"), Expression.literal("written")))
@@ -9572,7 +9581,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.187.0")
+                        Text("الإصدار 1.188.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

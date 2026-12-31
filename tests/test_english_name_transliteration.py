@@ -32,6 +32,6 @@ def test_english_kept_as_written_arabic_source_first():
 
 
 def test_version_and_rules_bumped():
-    assert 'versionName = "1.187.0"' in GRADLE
-    assert "versionCode = 188" in GRADLE
-    assert "MAP_LABEL_RULES_VERSION = 213" in MANAGER
+    assert 'versionName = "1.188.0"' in GRADLE
+    assert "versionCode = 189" in GRADLE
+    assert "MAP_LABEL_RULES_VERSION = 214" in MANAGER
