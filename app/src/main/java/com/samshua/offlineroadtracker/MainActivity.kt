@@ -506,7 +506,10 @@ internal fun collapsedDotAnchorYPx(
 ): Double {
     if (mapHeightPx <= 0) return 0.0
     val aboveBar = mapHeightPx - collapsedPanelHeightPx - marginPx
+    // Never outside the phone bottom, even with a stale or
+    // unmeasured collapsed bar height at recording start.
     return minOf(mapHeightPx * 0.82, aboveBar.toDouble())
+        .coerceIn(mapHeightPx * 0.42, mapHeightPx - marginPx.toDouble())
 }
 // A cycle ends once the walking dot has moved above centre
 // (42% of the height); the camera then recentres it to the
@@ -5960,7 +5963,7 @@ val installed = stream.use {
     // expanded height so a taller expanded panel recentres the
     // dot above it; not keyed on the live panel height, whose
     // measurement updates must not restart the camera.
-    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, returnTravelPoints, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick, tripPanelExpandedHeightPx, tripPanelExpanded) {
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, returnTravelPoints, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick, tripPanelExpandedHeightPx, tripPanelHeightPx, tripPanelExpanded) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
         map.style?.let { style ->
@@ -6033,6 +6036,8 @@ val installed = stream.use {
                         metersPerPixelAtFinalZoom * aheadPixels))
                     .zoom(zoom)
                     .bearing(bearing)
+                    .tilt(0.0)
+                    .padding(0.0, 0.0, 0.0, 0.0)
                     .build()
             )
         // Toggling the panel starts that panel state's cycle at
@@ -6076,15 +6081,24 @@ val installed = stream.use {
             collapsedCycleResetDue(dotScreenY, map.height.toInt())
         }
         val belowCycleAnchor = dotScreenY != null &&
-            dotScreenY > cycleAnchorY + marginPx
+            dotScreenY > cycleAnchorY + (8f * density)
+        // Behind the open panel or outside the phone bottom is
+        // corrected at once, never left until the map moves.
+        val visibleBottomY = if (tripPanelExpanded) {
+            map.height - reservedPanelHeightPx - (8f * density)
+        } else {
+            map.height - tripPanelHeightPx - (8f * density)
+        }
+        val dotOutOfSight = dotScreenY != null &&
+            (dotScreenY > visibleBottomY || dotScreenY >= map.height)
         val resetDue = firstHeadingFrame || largeTurn ||
             collapsedCycleResetPending || walkedToCycleTop ||
-            belowCycleAnchor
+            belowCycleAnchor || dotOutOfSight
         // Guard the 700 ms reset animation: an update during
         // it still sees the dot at the cycle top and must not
         // restart the reset every second.
         val resetGuarded = !firstHeadingFrame && !largeTurn &&
-            !collapsedCycleResetPending &&
+            !collapsedCycleResetPending && !dotOutOfSight &&
             now - collapsedCycleLastResetAt < 1500L
         if (resetDue && !resetGuarded) {
             collapsedCycleResetPending = false
@@ -9638,7 +9652,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.194.0")
+                        Text("الإصدار 1.195.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
