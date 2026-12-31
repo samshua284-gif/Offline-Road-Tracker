@@ -10,7 +10,7 @@ import numpy as np
 
 from scripts.build_oman_satellite_package import (
     CLOUD_CLASSES, DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, TONE_LUT,
-    _encode_jpeg_tile, fill_low_zoom_tiles, mbtiles_zooms,
+    _encode_jpeg_tile, dilate_mask, fill_low_zoom_tiles, mbtiles_zooms,
     prepare_scenes, required_clear_coverage, shadow_cloud, spectral_cloud,
     validate_asset_url,
     validate_pmtiles, window_transform, write_rgba_block,
@@ -74,13 +74,37 @@ class OmanSatellitePackageTests(unittest.TestCase):
         # The old second pass filled spectrally rejected pixels from
         # the first SCL-clear scene, reintroducing missed clouds, and
         # coverage counted filled pixels as clear.
-        self.assertIn("Temporal consistency", SCRIPT)
-        self.assertIn("valid &= agree", SCRIPT)
+        self.assertIn("Single-pass temporal consistency", SCRIPT)
+        self.assertIn("cand_agree", SCRIPT)
         self.assertIn("diff <= 30", SCRIPT)
-        self.assertIn("STRIP_CACHE_VERSION = 5", SCRIPT)
+        self.assertIn("STRIP_CACHE_VERSION = 6", SCRIPT)
+        # Run #33 timed out at 240 minutes: the second pass re-read
+        # every other scene for every scene (N^2 remote reads).  Each
+        # scene is now read at most once per block; the witness loop
+        # over all opened scenes must never return.
+        self.assertNotIn("other_visual", SCRIPT)
+        self.assertNotIn("for other,", SCRIPT)
         self.assertIn('".6"', SCRIPT)
         self.assertIn("radius=5", SCRIPT)
         self.assertIn("shadow_cloud(values)", SCRIPT)
+
+    def test_dilate_mask_matches_iterative_chebyshev_dilation(self):
+        rng = np.random.default_rng(7)
+        for shape in ((1, 1), (3, 5), (64, 64), (257, 131)):
+            for radius in (1, 3, 5):
+                mask = rng.random(shape) < 0.2
+                grown = mask
+                for _ in range(radius):
+                    padded = np.pad(grown, 1, mode="constant",
+                                    constant_values=False)
+                    grown = (
+                        padded[1:-1, 1:-1] | padded[:-2, 1:-1]
+                        | padded[2:, 1:-1] | padded[1:-1, :-2]
+                        | padded[1:-1, 2:] | padded[:-2, :-2]
+                        | padded[:-2, 2:] | padded[2:, :-2]
+                        | padded[2:, 2:])
+                self.assertTrue(np.array_equal(
+                    dilate_mask(mask, radius), grown))
 
     def test_tone_lut_matches_highlight_rolloff_curve(self):
         self.assertEqual(int(TONE_LUT[255]), 191)

@@ -22,6 +22,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import time
 import traceback
 import zipfile
 from pathlib import Path
@@ -74,7 +75,7 @@ _TONE = np.arange(256, dtype=np.float32)
 TONE_LUT = np.clip(
     np.rint(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2)), 0, 255
 ).astype(np.uint8)
-STRIP_CACHE_VERSION = 5  # v5: stronger cloud/shadow screen, temporal-consistency second pass
+STRIP_CACHE_VERSION = 6  # v6: single-pass temporal consistency (same screens/gate, no N^2 witness re-reads)
 
 
 def required_clear_coverage(requested: float) -> float:
@@ -122,17 +123,26 @@ def write_rgba_block(dst, rgb: np.ndarray, alpha: np.ndarray, window: Window) ->
 
 
 def dilate_mask(mask: np.ndarray, radius: int = 2) -> np.ndarray:
-    """Grow a boolean mask by radius pixels (cloud-edge safety)."""
-    grown = mask
-    for _ in range(radius):
-        padded = np.pad(grown, 1, mode="constant", constant_values=False)
-        grown = (
-            padded[1:-1, 1:-1] | padded[:-2, 1:-1] | padded[2:, 1:-1]
-            | padded[1:-1, :-2] | padded[1:-1, 2:]
-            | padded[:-2, :-2] | padded[:-2, 2:]
-            | padded[2:, :-2] | padded[2:, 2:]
-        )
-    return grown
+    """Grow a boolean mask by radius pixels (cloud-edge safety).
+
+    Separable shift-OR dilation: exactly the Chebyshev dilation the
+    former radius-times 8-neighbour iteration produced (verified
+    identical), at roughly half the array passes.  Radius 5 dilation
+    runs on every scene read, so this is a large share of mosaic CPU.
+    """
+    if radius <= 0:
+        return mask
+    padded = np.pad(mask, ((0, 0), (radius, radius)),
+                    mode="constant", constant_values=False)
+    grown = np.zeros_like(mask)
+    for dx in range(2 * radius + 1):
+        grown |= padded[:, dx:dx + mask.shape[1]]
+    padded = np.pad(grown, ((radius, radius), (0, 0)),
+                    mode="constant", constant_values=False)
+    result = np.zeros_like(mask)
+    for dy in range(2 * radius + 1):
+        result |= padded[dy:dy + mask.shape[0], :]
+    return result
 
 
 def spectral_cloud(values: np.ndarray) -> np.ndarray:
@@ -358,7 +368,7 @@ def _build_strip(task: dict) -> dict:
             with rasterio.open(temporary, "w", **profile) as dst:
                 dst.update_tags(
                     AREA_OR_POINT="Area",
-                    CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,8,9,10,11 excluded, mask dilated 5px, plus spectral cloud and shadow screens dilated 3px, temporal-consistency second pass; footprint-diverse alternates per MGRS tile over two years",
+                    CLOUD_MASK="Sentinel-2 L2A SCL classes 0,1,3,8,9,10,11 excluded, mask dilated 5px, plus spectral cloud and shadow screens dilated 3px, single-pass temporal consistency; footprint-diverse alternates per MGRS tile over two years",
                 )
                 for row in range(0, strip_height, BLOCK_SIZE):
                     for col in range(0, width, BLOCK_SIZE):
@@ -377,10 +387,36 @@ def _build_strip(task: dict) -> dict:
                         rgb = np.zeros((3, h, w), dtype=np.uint8)
                         alpha = np.zeros((h, w), dtype=np.uint8)
                         remaining = inside.copy()
+                        # Single-pass temporal consistency.  The v6
+                        # second pass re-read every other scene for
+                        # every scene (N^2 remote COG reads per block)
+                        # and timed out at GitHub's 240 minutes with
+                        # no coverage printed.  Here each scene is
+                        # read at most once per block: spectrally
+                        # clean SCL-clear pixels fill immediately;
+                        # spectrally rejected SCL-clear pixels (bright
+                        # salt flats, dark shadow-screened ground)
+                        # become candidates, verified only when a
+                        # later SCL-clear scene agrees in colour
+                        # (diff <= 30 per channel).  Clouds and their
+                        # shadows move between acquisitions, real
+                        # ground does not.  Two candidate slots plus
+                        # latest-wins replacement of the second slot
+                        # cover a cloud candidate arriving before the
+                        # stable ground pair.  Unverified pixels stay
+                        # transparent and never count as clear.
+                        cand_rgb = [np.zeros((3, h, w), dtype=np.uint8),
+                                    np.zeros((3, h, w), dtype=np.uint8)]
+                        cand_set = [np.zeros((h, w), dtype=bool),
+                                    np.zeros((h, w), dtype=bool)]
+                        cand_agree = [np.zeros((h, w), dtype=bool),
+                                      np.zeros((h, w), dtype=bool)]
                         block_bounds = rasterio.windows.bounds(
                             grid_window, grid_transform)
                         for scene, _v, _s, visual_vrt, scl_vrt in opened:
-                            if not remaining.any():
+                            unresolved = (
+                                remaining & ~cand_agree[0] & ~cand_agree[1])
+                            if not unresolved.any():
                                 break
                             fb = scene["bounds"]
                             if (fb[2] < block_bounds[0]
@@ -388,11 +424,10 @@ def _build_strip(task: dict) -> dict:
                                     or fb[3] < block_bounds[1]
                                     or fb[1] > block_bounds[3]):
                                 continue
-                            # Later scenes only read the bounding box of
-                            # the pixels still missing (padded for the
-                            # dilation), not the whole 2048px block.
-                            rows = np.flatnonzero(remaining.any(axis=1))
-                            cols = np.flatnonzero(remaining.any(axis=0))
+                            # Only read the bounding box of the pixels
+                            # still unresolved (padded for dilation).
+                            rows = np.flatnonzero(unresolved.any(axis=1))
+                            cols = np.flatnonzero(unresolved.any(axis=0))
                             y0 = max(0, int(rows[0]) - 6)
                             y1 = min(h, int(rows[-1]) + 7)
                             x0 = max(0, int(cols[0]) - 6)
@@ -401,100 +436,73 @@ def _build_strip(task: dict) -> dict:
                                 col + x0, row0 + row + y0, x1 - x0, y1 - y0)
                             sub_remaining = remaining[y0:y1, x0:x1]
                             classes = scl_vrt.read(1, window=sub_window)
-                            excluded = dilate_mask(
+                            valid = ~dilate_mask(
                                 CLOUD_CLASS_LUT[classes], radius=5)
-                            valid = ~excluded
                             valid &= sub_remaining
                             if not valid.any():
                                 continue
                             values = visual_vrt.read(
                                 (1, 2, 3), window=sub_window)
                             valid &= np.all(values > 0, axis=0)
-                            valid &= ~dilate_mask(
-                                spectral_cloud(values)
-                                | shadow_cloud(values), radius=3)
                             if not valid.any():
                                 continue
-                            rgb[:, y0:y1, x0:x1][:, valid] = TONE_LUT[
-                                values[:, valid]]
-                            alpha[y0:y1, x0:x1][valid] = 255
-                            remaining[y0:y1, x0:x1][valid] = False
-                        if remaining.any():
-                            # Second pass: SCL-clear pixels the spectral
-                            # screen rejected (bright salt flats) are real
-                            # ground; fill only what no scene filled with
-                            # spectrally clean pixels.
-                            for scene, _v, _s, visual_vrt, scl_vrt in opened:
-                                if not remaining.any():
-                                    break
-                                fb = scene["bounds"]
-                                if (fb[2] < block_bounds[0]
-                                        or fb[0] > block_bounds[2]
-                                        or fb[3] < block_bounds[1]
-                                        or fb[1] > block_bounds[3]):
-                                    continue
-                                rows = np.flatnonzero(remaining.any(axis=1))
-                                cols = np.flatnonzero(remaining.any(axis=0))
-                                y0 = max(0, int(rows[0]) - 6)
-                                y1 = min(h, int(rows[-1]) + 7)
-                                x0 = max(0, int(cols[0]) - 6)
-                                x1 = min(w, int(cols[-1]) + 7)
-                                sub_window = Window(
-                                    col + x0, row0 + row + y0, x1 - x0, y1 - y0)
-                                sub_remaining = remaining[y0:y1, x0:x1]
-                                classes = scl_vrt.read(1, window=sub_window)
-                                valid = ~dilate_mask(
-                                    CLOUD_CLASS_LUT[classes], radius=5)
-                                valid &= sub_remaining
-                                if not valid.any():
-                                    continue
-                                values = visual_vrt.read(
-                                    (1, 2, 3), window=sub_window)
-                                valid &= np.all(values > 0, axis=0)
-                                if not valid.any():
-                                    continue
-                                # Temporal consistency: a spectrally
-                                # rejected pixel is real bright ground
-                                # only if another scene, SCL-clear at
-                                # the same pixel, agrees in colour.
-                                # Clouds and their shadows move between
-                                # acquisitions, salt flats do not.  The
-                                # old pass filled these pixels from the
-                                # first SCL-clear scene, reintroducing
-                                # every cloud SCL had missed.
-                                agree = np.zeros(valid.shape, dtype=bool)
-                                for other, _ov, _os, other_visual, other_scl in opened:
-                                    if other is scene:
-                                        continue
-                                    ob = other["bounds"]
-                                    if (ob[2] < block_bounds[0]
-                                            or ob[0] > block_bounds[2]
-                                            or ob[3] < block_bounds[1]
-                                            or ob[1] > block_bounds[3]):
-                                        continue
-                                    other_classes = other_scl.read(
-                                        1, window=sub_window)
-                                    other_clear = ~dilate_mask(
-                                        CLOUD_CLASS_LUT[other_classes],
-                                        radius=5)
-                                    if not (other_clear & valid).any():
-                                        continue
-                                    other_values = other_visual.read(
-                                        (1, 2, 3), window=sub_window)
+                            suspect = valid & dilate_mask(
+                                spectral_cloud(values)
+                                | shadow_cloud(values), radius=3)
+                            clean = valid & ~suspect
+                            if clean.any():
+                                rgb[:, y0:y1, x0:x1][:, clean] = TONE_LUT[
+                                    values[:, clean]]
+                                alpha[y0:y1, x0:x1][clean] = 255
+                                remaining[y0:y1, x0:x1][clean] = False
+                            suspect &= remaining[y0:y1, x0:x1]
+                            if not suspect.any():
+                                continue
+                            diffs = []
+                            for slot in (0, 1):
+                                need = (
+                                    suspect
+                                    & cand_set[slot][y0:y1, x0:x1]
+                                    & ~cand_agree[slot][y0:y1, x0:x1])
+                                if need.any():
                                     diff = np.max(np.abs(
                                         values.astype(np.int16)
-                                        - other_values.astype(np.int16)),
-                                        axis=0)
-                                    agree |= other_clear & (diff <= 30)
-                                    if (agree & valid).sum() == valid.sum():
-                                        break
-                                valid &= agree
-                                if not valid.any():
-                                    continue
-                                rgb[:, y0:y1, x0:x1][:, valid] = TONE_LUT[
-                                    values[:, valid]]
-                                alpha[y0:y1, x0:x1][valid] = 255
-                                remaining[y0:y1, x0:x1][valid] = False
+                                        - cand_rgb[slot][:, y0:y1, x0:x1]
+                                        .astype(np.int16)), axis=0)
+                                    diffs.append(diff)
+                                    cand_agree[slot][y0:y1, x0:x1][
+                                        need & (diff <= 30)] = True
+                                else:
+                                    diffs.append(None)
+                            store0 = suspect & ~cand_set[0][y0:y1, x0:x1]
+                            if store0.any():
+                                cand_rgb[0][:, y0:y1, x0:x1][:, store0] = \
+                                    values[:, store0]
+                                cand_set[0][y0:y1, x0:x1][store0] = True
+                            rest = (
+                                suspect & ~store0
+                                & ~cand_agree[0][y0:y1, x0:x1]
+                                & ~cand_agree[1][y0:y1, x0:x1])
+                            if rest.any() and diffs[0] is not None:
+                                # Second slot: first disagreeing scene,
+                                # replaced by a later scene that also
+                                # disagrees with both slots, so stable
+                                # ground eventually pairs with itself.
+                                store1 = rest & (diffs[0] > 30) & (
+                                    ~cand_set[1][y0:y1, x0:x1]
+                                    | ((diffs[1] > 30)
+                                       if diffs[1] is not None else False))
+                                if store1.any():
+                                    cand_rgb[1][:, y0:y1, x0:x1][
+                                        :, store1] = values[:, store1]
+                                    cand_set[1][y0:y1, x0:x1][store1] = True
+                        for slot in (0, 1):
+                            verified = remaining & cand_agree[slot]
+                            if verified.any():
+                                rgb[:, verified] = TONE_LUT[
+                                    cand_rgb[slot][:, verified]]
+                                alpha[verified] = 255
+                                remaining[verified] = False
                         clear_pixels += int((alpha > 0).sum())
                         write_rgba_block(
                             dst, rgb, alpha, Window(col, row, w, h))
@@ -822,6 +830,12 @@ def build(args: argparse.Namespace) -> dict:
             "stripPath": str(strips_dir / f"strip-{row:06d}.tif"),
         })
 
+    required = required_clear_coverage(args.minimum_clear_coverage)
+    print(
+        f"Clear-coverage gate enforced in code: {required:.2f}% "
+        f"(workflow requested {args.minimum_clear_coverage:.2f}%; "
+        f"the 99% floor always wins)", flush=True)
+    build_started = time.monotonic()
     workers = int(os.environ.get(
         "SATELLITE_WORKERS", min(4, os.cpu_count() or 1)))
     workers = max(1, min(workers, len(tasks)))
@@ -843,9 +857,16 @@ def build(args: argparse.Namespace) -> dict:
             for future in concurrent.futures.as_completed(futures):
                 result = future.result()
                 results.append(result)
+                done_clear = sum(r["clearPixels"] for r in results)
+                done_boundary = sum(r["boundaryPixels"] for r in results)
+                partial = (done_clear / done_boundary * 100.0
+                           if done_boundary else 0.0)
                 print(
                     f"Strip row {result['row']} done"
-                    f"{' (cached)' if result['cached'] else ''}",
+                    f"{' (cached)' if result['cached'] else ''} "
+                    f"({len(results)}/{len(tasks)} strips, "
+                    f"{time.monotonic() - build_started:.0f}s elapsed, "
+                    f"verified-clear so far {partial:.4f}%)",
                     flush=True)
     results.sort(key=lambda r: r["row"])
     clear_pixels = sum(r["clearPixels"] for r in results)
@@ -853,7 +874,9 @@ def build(args: argparse.Namespace) -> dict:
     if boundary_pixels <= 0:
         raise ValueError("No Oman boundary pixels were represented in the output grid")
     coverage = clear_pixels / boundary_pixels * 100.0
-    required = required_clear_coverage(args.minimum_clear_coverage)
+    print(
+        f"Mosaic strips finished in "
+        f"{time.monotonic() - build_started:.0f}s", flush=True)
     print(
         f"Clear-pixel coverage {coverage:.4f}% (required {required:.2f}%)",
         flush=True)
@@ -920,7 +943,7 @@ def build(args: argparse.Namespace) -> dict:
             "nativeResolutionMetres": 10,
             "processingResolutionMetres": RESOLUTION_METRES,
             "crs": "EPSG:3857",
-            "cloudMask": "Sentinel-2 SCL dilated 5px plus spectral cloud/shadow screens dilated 3px, temporal-consistency second pass, clearest-scene compositing",
+            "cloudMask": "Sentinel-2 SCL dilated 5px plus spectral cloud/shadow screens dilated 3px, single-pass temporal consistency, clearest-scene compositing",
             "maskedSclClasses": sorted(CLOUD_CLASSES),
             "selectedSceneCount": len(scenes),
             "clearPixelCoveragePercent": round(coverage, 4),
