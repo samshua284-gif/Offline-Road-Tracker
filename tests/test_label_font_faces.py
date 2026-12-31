@@ -35,6 +35,6 @@ def test_style_declares_font_faces_for_the_label_stack():
 def test_old_styles_without_font_faces_are_rejected():
     assert 'json.contains("\\"font-faces\\"")' in MAIN
     assert 'json.contains("label-font.ttf")' in MAIN
-    assert "MAP_LABEL_RULES_VERSION = 208" in MANAGER
-    assert 'versionName = "1.182.0"' in GRADLE
-    assert "versionCode = 183" in GRADLE
+    assert "MAP_LABEL_RULES_VERSION = 209" in MANAGER
+    assert 'versionName = "1.183.0"' in GRADLE
+    assert "versionCode = 184" in GRADLE

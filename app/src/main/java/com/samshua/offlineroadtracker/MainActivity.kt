@@ -271,7 +271,8 @@ private fun applyMapLabelContrast(style: org.maplibre.android.maps.Style, isNigh
     val labelColor = if (isNight) "#F5F7FA" else "#263238"
     val haloColor = if (isNight) "#18212B" else "#FFFFFF"
     style.getLayers().filterIsInstance<SymbolLayer>()
-        .filter { it.id != "user-names-live-labels" }
+        .filter { it.id != "user-names-live-labels" &&
+            it.id != "user-names-edited-labels" }
         .forEach { layer ->
         layer.setProperties(
             textColor(labelColor),
@@ -3034,6 +3035,7 @@ val installed = stream.use {
         if (!force && liveNamesStyle === style &&
             lastLiveNamesSignature == signature &&
             style.getLayer("user-names-live-labels") != null &&
+            style.getLayer("user-names-edited-labels") != null &&
             style.getSourceAs<GeoJsonSource>("user-names-live") != null
         ) return
         lastLiveNamesSignature = signature
@@ -3099,16 +3101,32 @@ val installed = stream.use {
         // and repair/recreate the layer on every apply so a style
         // reload or layer switch can never leave source without
         // its label layer, at any zoom, above baked labels.
-        val overlay = (style.getLayer("user-names-live-labels") as? SymbolLayer)
-            ?: SymbolLayer("user-names-live-labels", "user-names-live").also { layer ->
-                if (style.getLayer("current-location-glow") != null) {
-                    style.addLayerBelow(layer, "current-location-glow")
-                } else {
-                    style.addLayer(layer)
+        // Hilal's spec (2026-12-31): names he wrote himself stay
+        // off the zoomed-out map and appear from a medium zoom
+        // (11, town level) upward, in every layer. Edited
+        // originals keep drawing at every zoom, because the
+        // baked original they replace is suppressed; hiding the
+        // replacement below 11 would leave a nameless place.
+        fun overlayLayer(id: String): SymbolLayer =
+            (style.getLayer(id) as? SymbolLayer)
+                ?: SymbolLayer(id, "user-names-live").also { layer ->
+                    if (style.getLayer("current-location-glow") != null) {
+                        style.addLayerBelow(layer, "current-location-glow")
+                    } else {
+                        style.addLayer(layer)
+                    }
                 }
-            }
-        overlay.minZoom = 0f
-        overlay.maxZoom = 24f
+        val writtenOverlay = overlayLayer("user-names-live-labels")
+        val editedOverlay = overlayLayer("user-names-edited-labels")
+        writtenOverlay.minZoom = 11f
+        writtenOverlay.maxZoom = 24f
+        writtenOverlay.setFilter(Expression.eq(
+            Expression.get("kind"), Expression.literal("written")))
+        editedOverlay.minZoom = 0f
+        editedOverlay.maxZoom = 24f
+        editedOverlay.setFilter(Expression.eq(
+            Expression.get("kind"), Expression.literal("edited-original")))
+        listOf(writtenOverlay, editedOverlay).forEach { overlay ->
         overlay.setProperties(
             textField(Expression.get("name")),
             textFont(arrayOf("NotoSansRegular")),
@@ -3133,6 +3151,7 @@ val installed = stream.use {
             textIgnorePlacement(true),
             symbolSortKey(0f)
         )
+        }
         // Hidden or edited originals leave the baked place labels
         // at once; restoring removes the filter and the original
         // is back in the same frame.
@@ -4800,6 +4819,7 @@ val installed = stream.use {
                         val screen = map.projection.toScreenLocation(coordinate)
                         val ids = map.style?.layers.orEmpty().filter { layer ->
                             layer.id == "user-names-live-labels" ||
+                                layer.id == "user-names-edited-labels" ||
                                 layer.id.startsWith("offline-place-labels-")
                         }.map { it.id }
                         if (ids.isEmpty()) null else {
@@ -9524,7 +9544,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.182.0")
+                        Text("الإصدار 1.183.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
