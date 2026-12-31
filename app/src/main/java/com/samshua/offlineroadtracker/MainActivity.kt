@@ -2407,8 +2407,9 @@ val installed = stream.use {
     // orange target ring. Dashed orange so it never reads as a
     // recorded route or a road.
     // Start/end markers attached at both ends of a drawn route
-    // line: a square only very slightly wider than the 5-wide
-    // line (7), green «بداية», red «نهاية», below the blue dot.
+    // line: a clearly visible square moderately wider than
+    // the 5-wide line (12), green «بداية», red «نهاية»,
+    // below the blue dot.
     fun addRouteEndpointMarkers(
         style: Style, sourceId: String, points: List<LatLng>
     ) {
@@ -2428,20 +2429,23 @@ val installed = stream.use {
         if (existing != null) existing.setGeoJson(collection)
         else style.addSource(GeoJsonSource(sourceId, collection))
         fun addMarkerLayer(id: String, kind: String, color: String) {
-            // Square marker: 21px bitmap at iconSize 1/3 draws a
-            // 7-wide square, just above the 5-wide route line,
-            // attached at the line end. White edge keeps it
-            // readable on satellite and terrain.
+            // Square marker: 36px bitmap at iconSize 1/3 draws a
+            // 12-wide square, moderately above the 5-wide route
+            // line and clearly visible, attached at the line
+            // end. White edge keeps it readable on satellite
+            // and terrain.
             val imageId = "route-endpoint-square-" + kind
-            if (style.getImage(imageId) == null) {
+            // Replace any smaller square cached in a saved style.
+            runCatching { style.removeImage(imageId) }
+            run {
                 val bitmap = android.graphics.Bitmap.createBitmap(
-                    21, 21, android.graphics.Bitmap.Config.ARGB_8888)
+                    36, 36, android.graphics.Bitmap.Config.ARGB_8888)
                 val canvas = android.graphics.Canvas(bitmap)
                 canvas.drawColor(android.graphics.Color.WHITE)
                 val paint = android.graphics.Paint().apply {
                     this.color = android.graphics.Color.parseColor(color)
                 }
-                canvas.drawRect(3f, 3f, 18f, 18f, paint)
+                canvas.drawRect(4f, 4f, 32f, 32f, paint)
                 style.addImage(imageId, bitmap)
             }
             // A saved style may carry the old circle layer under
@@ -9799,7 +9803,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.199.0")
+                        Text("الإصدار 1.200.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
