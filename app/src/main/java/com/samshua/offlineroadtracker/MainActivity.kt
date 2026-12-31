@@ -1548,6 +1548,13 @@ private fun RoadTrackerApp(
     // with map rotation, as in the Guardian).
     val returnLocationFilter = remember { StableLocationFilter() }
     val goToLocationFilter = remember { StableLocationFilter() }
+    val returnDotSmoother = remember { DisplayLocationSmoother() }
+    val goToDotSmoother = remember { DisplayLocationSmoother() }
+    // One writer for the recording dot: the instant listener.
+    // The one-second service poll used to overwrite it with the
+    // older profile fix, snapping the dot and line head back
+    // every second - the rubber dance in Hilal's video.
+    var lastInstantDotAtMs by remember { mutableLongStateOf(0L) }
     var returnLastSpokenKey by remember { mutableStateOf("") }
     var returnLastSpokenAt by remember { mutableLongStateOf(0L) }
     // Hilal's next step: direction to a chosen point/place along
@@ -5942,11 +5949,18 @@ val installed = stream.use {
         if (!tripRecording || tripPaused) { onDispose { } } else {
             val manager = context.getSystemService(LocationManager::class.java)
             val instantFilter = StableLocationFilter()
+            val dotSmoother = DisplayLocationSmoother()
+            currentLocationPoint?.let {
+                dotSmoother.seed(it, System.currentTimeMillis())
+            }
             val listener = android.location.LocationListener { location ->
                 val fix = stableLocationFix(location)
                 if (fix != null && instantFilter.accept(
                         fix, System.currentTimeMillis())
-                ) currentLocationPoint = fix.point
+                ) {
+                    currentLocationPoint = dotSmoother.update(fix)
+                    lastInstantDotAtMs = System.currentTimeMillis()
+                }
             }
             val providers = mutableListOf(LocationManager.GPS_PROVIDER,
                 LocationManager.NETWORK_PROVIDER)
@@ -5962,6 +5976,7 @@ val installed = stream.use {
             onDispose {
                 runCatching { manager.removeUpdates(listener) }
                 instantFilter.reset()
+                dotSmoother.reset()
             }
         }
     }
@@ -5972,7 +5987,7 @@ val installed = stream.use {
                 val fix = stableLocationFix(location)
                 if (fix != null && returnLocationFilter.accept(
                         fix, System.currentTimeMillis())
-                ) returnLocationPoint = fix.point
+                ) returnLocationPoint = returnDotSmoother.update(fix)
             }
             val providers = mutableListOf(LocationManager.GPS_PROVIDER,
                 LocationManager.NETWORK_PROVIDER)
@@ -5990,7 +6005,10 @@ val installed = stream.use {
                         .getOrNull()?.let { stableLocationFix(it) }
                 },
                 System.currentTimeMillis()
-            )?.let { returnLocationPoint = it.point }
+            )?.let {
+                returnDotSmoother.seed(it.point, it.timeMs)
+                returnLocationPoint = it.point
+            }
             enabledProviders.forEach { provider ->
                 runCatching { manager.requestLocationUpdates(provider, 500L, 0f,
                     listener, android.os.Looper.getMainLooper()) }
@@ -6012,7 +6030,7 @@ val installed = stream.use {
                 val fix = stableLocationFix(location)
                 if (fix != null && goToLocationFilter.accept(
                         fix, System.currentTimeMillis())
-                ) goToLocationPoint = fix.point
+                ) goToLocationPoint = goToDotSmoother.update(fix)
             }
             val providers = mutableListOf(LocationManager.GPS_PROVIDER,
                 LocationManager.NETWORK_PROVIDER)
@@ -6030,7 +6048,10 @@ val installed = stream.use {
                         .getOrNull()?.let { stableLocationFix(it) }
                 },
                 System.currentTimeMillis()
-            )?.let { goToLocationPoint = it.point }
+            )?.let {
+                goToDotSmoother.seed(it.point, it.timeMs)
+                goToLocationPoint = it.point
+            }
             enabledProviders.forEach { provider ->
                 runCatching { manager.requestLocationUpdates(provider, 500L, 0f,
                     listener, android.os.Looper.getMainLooper()) }
@@ -6066,7 +6087,12 @@ val installed = stream.use {
             // follows the recording itself, not only a location search.
             val liveLat = live.getFloat("current_lat", Float.NaN)
             val liveLon = live.getFloat("current_lon", Float.NaN)
-            if (active && liveLat.isFinite() && liveLon.isFinite()) {
+            if (active && liveLat.isFinite() && liveLon.isFinite() &&
+                System.currentTimeMillis() - lastInstantDotAtMs > 3_000L
+            ) {
+                // Fallback only while the instant listener is
+                // silent; never pull the dot back to the older
+                // service fix between live fixes.
                 currentLocationPoint = LatLng(liveLat.toDouble(), liveLon.toDouble())
             }
             // Refresh saved routes so the count rises as soon as the
@@ -9901,7 +9927,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.203.0")
+                        Text("الإصدار 1.204.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

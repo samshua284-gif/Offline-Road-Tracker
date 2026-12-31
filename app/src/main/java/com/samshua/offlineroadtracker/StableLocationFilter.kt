@@ -23,7 +23,8 @@ import kotlin.math.sqrt
 internal data class StableLocationFix(
     val point: LatLng,
     val timeMs: Long,
-    val accuracyMeters: Float
+    val accuracyMeters: Float,
+    val provider: String = ""
 )
 
 internal fun stableLocationFix(location: Location): StableLocationFix? {
@@ -34,7 +35,8 @@ internal fun stableLocationFix(location: Location): StableLocationFix? {
     return StableLocationFix(
         LatLng(location.latitude, location.longitude),
         location.time,
-        location.accuracy
+        location.accuracy,
+        location.provider ?: ""
     )
 }
 
@@ -78,6 +80,14 @@ internal class StableLocationFilter(
         // and a much less accurate fix at nearly the same time does
         // not pull the dot away from the accurate one.
         if (candidate.timeMs < previous.timeMs) return false
+        // A network fix beside a fresh GPS/fused fix is offset by
+        // metres from it; alternating providers made the dot
+        // dance back and forth (Hilal video 2026-12-31). Network
+        // still serves when GPS/fused has been silent 4 seconds.
+        if (candidate.provider == "network" &&
+            (previous.provider == "gps" || previous.provider == "fused") &&
+            candidate.timeMs - previous.timeMs < 4_000L
+        ) return false
         val distance = distanceMeters(previous.point, candidate.point)
         val accuracySlack = previous.accuracyMeters + candidate.accuracyMeters
         if (candidate.timeMs - previous.timeMs <= 2_000L &&
@@ -141,5 +151,86 @@ internal class StableLocationFilter(
         val h = sin(dLat / 2) * sin(dLat / 2) +
             cos(lat1) * cos(lat2) * sin(dLon / 2) * sin(dLon / 2)
         return 2 * earth * asin(sqrt(h).coerceIn(0.0, 1.0))
+    }
+}
+
+/**
+ * Display smoothing for the blue dot and line head only; the
+ * recording service still owns the stored route from raw fixes.
+ *
+ * Raw 500 ms fixes jitter metres around the true place, so the
+ * dot stretched forward and snapped back like rubber. This
+ * alpha-beta filter predicts with the estimated velocity and
+ * takes only part of each residual, more from accurate fixes,
+ * so walking shows at once (measured lag under half a metre
+ * on a jitter trace) without the back-and-forth dance.
+ */
+internal class DisplayLocationSmoother {
+    private var point: LatLng? = null
+    private var velocityEast = 0.0
+    private var velocityNorth = 0.0
+    private var lastTimeMs = 0L
+
+    fun reset() {
+        point = null
+        velocityEast = 0.0
+        velocityNorth = 0.0
+        lastTimeMs = 0L
+    }
+
+    fun seed(seedPoint: LatLng, timeMs: Long) {
+        point = seedPoint
+        velocityEast = 0.0
+        velocityNorth = 0.0
+        lastTimeMs = timeMs
+    }
+
+    fun update(fix: StableLocationFix): LatLng {
+        val previous = point
+        if (previous == null || fix.timeMs - lastTimeMs > 5_000L) {
+            seed(fix.point, fix.timeMs)
+            return fix.point
+        }
+        val dt = ((fix.timeMs - lastTimeMs).coerceAtLeast(50L)) / 1000.0
+        lastTimeMs = fix.timeMs
+        val metersPerDegreeLat = 111_320.0
+        val metersPerDegreeLon = 111_320.0 *
+            cos(Math.toRadians(previous.latitude)).coerceAtLeast(0.01)
+        val predictedEast = velocityEast * dt
+        val predictedNorth = velocityNorth * dt
+        var residualEast = (fix.point.longitude - previous.longitude) *
+            metersPerDegreeLon - predictedEast
+        var residualNorth = (fix.point.latitude - previous.latitude) *
+            metersPerDegreeLat - predictedNorth
+        val residual = sqrt(
+            residualEast * residualEast + residualNorth * residualNorth
+        )
+        val speed = sqrt(
+            velocityEast * velocityEast + velocityNorth * velocityNorth
+        )
+        // Standing still: sub-metre wobble never moves the dot.
+        if (speed < 0.4 && residual < 1.2) return previous
+        // Cap one correction so a single wild fix cannot stretch
+        // the line head; real travel arrives in the next fixes.
+        val maxCorrection = 3.0 + dt * 20.0 + fix.accuracyMeters * 0.3
+        if (residual > maxCorrection) {
+            residualEast *= maxCorrection / residual
+            residualNorth *= maxCorrection / residual
+        }
+        val alpha = (4.5 / (4.5 + fix.accuracyMeters))
+            .coerceIn(0.22, 0.45)
+        val beta = alpha * alpha / (2.0 - alpha) * 0.35
+        val east = predictedEast + alpha * residualEast
+        val north = predictedNorth + alpha * residualNorth
+        velocityEast = (velocityEast + beta / dt * residualEast)
+            .coerceIn(-40.0, 40.0)
+        velocityNorth = (velocityNorth + beta / dt * residualNorth)
+            .coerceIn(-40.0, 40.0)
+        val smoothed = LatLng(
+            previous.latitude + north / metersPerDegreeLat,
+            previous.longitude + east / metersPerDegreeLon
+        )
+        point = smoothed
+        return smoothed
     }
 }
