@@ -1295,11 +1295,20 @@ internal class OfflineMapPackageManager(context: Context) {
                             // hybrid imagery is muted under its vector
                             // geometry so the two never look the same.
                             .put("paint", JSONObject()
-                                .put("raster-opacity", JSONArray().put("interpolate")
-                                    .put(JSONArray().put("linear"))
-                                    .put(JSONArray().put("zoom"))
-                                    .put(4.5).put(0.0).put(6.5)
-                                    .put(if (installed.layerType == "hybrid") 0.94 else 1.0))
+                                // Imagery at full strength at every
+                                // zoom (field video 2026-12-31: at
+                                // intermediate zoom satellite/hybrid
+                                // read as a flat brown layer, no
+                                // imagery). No opacity fade and no
+                                // brightness cap / desaturation: the
+                                // old grade (brightness-max 0.82,
+                                // saturation -0.04/-0.08) crushed the
+                                // desert imagery into brown wash.
+                                // Natural colour, detail preserved;
+                                // the outside-Oman mask above covers
+                                // the pack rectangle at world zoom.
+                                .put("raster-opacity",
+                                    if (installed.layerType == "hybrid") 0.94 else 1.0)
                                 // Linear interpolation always: nearest
                                 // neighbour is what turns deep overzoom
                                 // into hard pixel squares (Hilal).
@@ -1331,21 +1340,21 @@ internal class OfflineMapPackageManager(context: Context) {
                                     JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(0.06).put(18.0).put(-0.22))
+                                        .put(14.0).put(0.12).put(18.0).put(-0.10))
                                 .put("raster-saturation", when (installed.layerType) {
                                     "terrain" -> 0.0
                                     "hybrid" -> JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(-0.08).put(18.0).put(-0.28)
+                                        .put(14.0).put(0.10).put(18.0).put(-0.12)
                                     else -> JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(-0.04).put(18.0).put(-0.24)
+                                        .put(14.0).put(0.15).put(18.0).put(-0.08)
                                 })
                                 .put("raster-brightness-min", 0.0)
                                 .put("raster-brightness-max", when (installed.layerType) {
-                                    "terrain" -> 1.0; "hybrid" -> 0.80; else -> 0.82
+                                    "terrain" -> 1.0; "hybrid" -> 1.0; else -> 1.0
                                 }))
                     )
                     "vector" -> {

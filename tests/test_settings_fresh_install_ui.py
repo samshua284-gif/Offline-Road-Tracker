@@ -5,8 +5,8 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class SettingsFreshInstallUi(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 210', GRADLE)
-        self.assertIn('versionName = "1.209.0"', GRADLE)
+        self.assertIn('versionCode = 211', GRADLE)
+        self.assertIn('versionName = "1.210.0"', GRADLE)
     def test_clear_area_buttons_wrap_delete_visible(self):
         i = MAIN.index('FlowRow(')
         seg = MAIN[i:MAIN.index('Divider(Modifier.padding(vertical = 8.dp))', i)]
