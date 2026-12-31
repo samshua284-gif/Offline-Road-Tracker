@@ -1,4 +1,4 @@
-"""1.195.0 field: recording start dot behind menu, hidden menu
+"""1.196.0 field: recording start dot behind menu, hidden menu
 dot outside phone bottom. Anchors clamped inside screen, panel
 measurement reruns follow, out-of-sight corrected at once."""
 import pathlib, unittest
@@ -13,8 +13,8 @@ def expanded(h,panel,margin):
     return max(h*0.35,first) if above>=h*0.35 else above
 class T(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.195.0"',GRADLE);self.assertIn("versionCode = 196",GRADLE)
-        self.assertIn("الإصدار 1.195.0",MAIN)
+        self.assertIn('versionName = "1.196.0"',GRADLE);self.assertIn("versionCode = 197",GRADLE)
+        self.assertIn("الإصدار 1.196.0",MAIN)
     def test_anchors_inside(self):
         for h in (1600,2400,3120):
             for bar in (0,120,700):

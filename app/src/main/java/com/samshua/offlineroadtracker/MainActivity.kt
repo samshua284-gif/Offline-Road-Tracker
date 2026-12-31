@@ -1893,6 +1893,16 @@ private fun RoadTrackerApp(
             }).hashCode().toString()
     var showPlaceNameDialog by remember { mutableStateOf(false) }
     var searchStatus by remember { mutableStateOf("") }
+    // Hilal's order: tapping a route start/end marker shows
+    // «بداية» or «نهاية» for exactly 3 seconds, then it disappears.
+    var routeEndpointNotice by remember { mutableStateOf("") }
+    var routeEndpointNoticeGeneration by remember { mutableIntStateOf(0) }
+    LaunchedEffect(routeEndpointNotice, routeEndpointNoticeGeneration) {
+        if (routeEndpointNotice.isNotBlank()) {
+            delay(3000)
+            routeEndpointNotice = ""
+        }
+    }
     LaunchedEffect(searchStatus) {
         if (searchStatus.isNotBlank()) {
             delay(3500)
@@ -2389,6 +2399,46 @@ val installed = stream.use {
     // target, above every layer and below the blue dot, with an
     // orange target ring. Dashed orange so it never reads as a
     // recorded route or a road.
+    // Start/end markers at both ends of a drawn route line:
+    // green «بداية», red «نهاية», white ring, below the blue dot.
+    fun addRouteEndpointMarkers(
+        style: Style, sourceId: String, points: List<LatLng>
+    ) {
+        val features = if (points.size >= 2) listOf(
+            org.maplibre.geojson.Feature.fromGeometry(
+                org.maplibre.geojson.Point.fromLngLat(
+                    points.first().longitude, points.first().latitude)
+            ).apply { addStringProperty("endpoint", "start") },
+            org.maplibre.geojson.Feature.fromGeometry(
+                org.maplibre.geojson.Point.fromLngLat(
+                    points.last().longitude, points.last().latitude)
+            ).apply { addStringProperty("endpoint", "end") }
+        ) else emptyList()
+        val collection =
+            org.maplibre.geojson.FeatureCollection.fromFeatures(features)
+        val existing = style.getSourceAs<GeoJsonSource>(sourceId)
+        if (existing != null) existing.setGeoJson(collection)
+        else style.addSource(GeoJsonSource(sourceId, collection))
+        fun addMarkerLayer(id: String, kind: String, color: String) {
+            if (style.getLayer(id) != null) return
+            val layer = CircleLayer(id, sourceId).withProperties(
+                circleRadius(8f), circleColor(color),
+                circleStrokeWidth(3f), circleStrokeColor("#FFFFFF")
+            )
+            layer.setFilter(
+                org.maplibre.android.style.expressions.Expression.eq(
+                    org.maplibre.android.style.expressions.Expression.get("endpoint"),
+                    org.maplibre.android.style.expressions.Expression.literal(kind)
+                )
+            )
+            if (style.getLayer("current-location-glow") != null) {
+                style.addLayerBelow(layer, "current-location-glow")
+            } else style.addLayer(layer)
+        }
+        addMarkerLayer(sourceId + "-start", "start", "#2E7D32")
+        addMarkerLayer(sourceId + "-end", "end", "#C62828")
+    }
+
     fun addGoToDirectionLine(style: Style) {
         val to = goToTargetPoint
         // Hilal's correction: no straight line. Only the computed
@@ -2442,6 +2492,9 @@ val installed = stream.use {
                 lineDasharray(arrayOf(2.0f, 0.6f))
             )
         )
+        addRouteEndpointMarkers(
+            style, "go-to-endpoints",
+            if (to != null) goToRoutePoints else emptyList())
         addBelowDot(
             CircleLayer("go-to-target-ring", "go-to-target").withProperties(
                 circleRadius(9f),
@@ -3945,6 +3998,9 @@ val installed = stream.use {
                 lineCap("round"), lineJoin("round")
             )
         )
+        addRouteEndpointMarkers(
+            style, "recording-route-endpoints",
+            if (visible) points else emptyList())
         // Every style load / layer switch that redraws the route
         // also redraws the direction line, so it survives switching
         // all four layers and stays above them.
@@ -5187,7 +5243,28 @@ val installed = stream.use {
                     return true
                 }
                 map.addOnMapClickListener { coordinate ->
-                    handleMapPress(coordinate, onlyWadi = true)
+                    // Route start/end marker tap: notice for 3 s.
+                    val endpoint = runCatching {
+                        val screen = map.projection.toScreenLocation(coordinate)
+                        val rect = android.graphics.RectF(
+                            screen.x - 60f, screen.y - 60f,
+                            screen.x + 60f, screen.y + 60f)
+                        map.queryRenderedFeatures(rect,
+                            "recording-route-endpoints-start",
+                            "recording-route-endpoints-end",
+                            "go-to-endpoints-start",
+                            "go-to-endpoints-end")
+                            .firstOrNull()
+                            ?.getStringProperty("endpoint")
+                    }.getOrNull()
+                    if (endpoint != null) {
+                        routeEndpointNotice =
+                            if (endpoint == "start") "بداية" else "نهاية"
+                        routeEndpointNoticeGeneration++
+                        true
+                    } else {
+                        handleMapPress(coordinate, onlyWadi = true)
+                    }
                 }
                 map.addOnMapLongClickListener { coordinate ->
                     handleMapPress(coordinate, onlyWadi = false)
@@ -6976,6 +7053,21 @@ val installed = stream.use {
                     }
                     }
 
+                    if (routeEndpointNotice.isNotBlank()) {
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor =
+                                    MaterialTheme.colorScheme.primaryContainer
+                            ),
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        ) {
+                            Text(routeEndpointNotice,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.padding(
+                                    horizontal = 16.dp, vertical = 6.dp))
+                        }
+                    }
                     if (searchStatus.isNotBlank()) {
                         Text(searchStatus, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
@@ -9652,7 +9744,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.195.0")
+                        Text("الإصدار 1.196.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
