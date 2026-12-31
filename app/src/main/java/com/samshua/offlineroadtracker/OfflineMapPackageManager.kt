@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 209
+internal const val MAP_LABEL_RULES_VERSION = 210
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -868,6 +868,57 @@ internal class OfflineMapPackageManager(context: Context) {
 
 
 
+    // Hilal's order (2026-12-31): an English tile name with no
+    // documented Arabic source name (name_ar from OSM/GeoNames
+    // always wins before this) is dubbed into Arabic letters by
+    // pronunciation, offline. MapLibre expressions have no
+    // replace operator, so this is a let-chain of first-occurrence
+    // replacements: pronunciation pairs first, then letters.
+    // Arabic text and numbers carry no Latin letters and pass
+    // through untouched; no Arabic name is invented here, only
+    // the English pronunciation is written in Arabic letters.
+    private fun transliterateLabelExpression(value: JSONArray): JSONArray {
+        fun expr(vararg values: Any): JSONArray {
+            val out = JSONArray()
+            values.forEach { out.put(it) }
+            return out
+        }
+        val patterns = mutableListOf<Pair<String, String>>()
+        // c/g soften before e/i/y, as pronounced.
+        patterns += listOf(
+            "ce" to "سي", "ci" to "سي", "cy" to "سي",
+            "ge" to "جي", "gi" to "جي")
+        patterns += TRANSLITERATION_PAIRS
+        patterns += listOf("c" to "ك", "g" to "غ")
+        TRANSLITERATION_LETTERS.forEach { (letter, arabic) ->
+            patterns += letter.toString() to arabic
+        }
+        val let = JSONArray().put("let")
+        var current = "t0"
+        let.put(current).put(expr("downcase", value))
+        var step = 0
+        for ((from, to) in patterns) {
+            // A name rarely repeats one sound more than three
+            // times; three passes cover the real labels.
+            repeat(3) {
+                step++
+                val next = "t$step"
+                val index = expr("index-of", from, expr("var", current))
+                let.put(next).put(expr("case",
+                    expr(">=", index, 0),
+                    expr("concat",
+                        expr("slice", expr("var", current), 0, index),
+                        to,
+                        expr("slice", expr("var", current),
+                            expr("+", index, from.length))),
+                    expr("var", current)))
+                current = next
+            }
+        }
+        let.put(expr("var", current))
+        return let
+    }
+
     // Hilal's correction: قنات/قناة (Qanat) is a generic word, not a
     // wadi name, and must not appear anywhere on the map. Bare
     // generic labels draw nothing (no proper name is invented);
@@ -974,7 +1025,7 @@ internal class OfflineMapPackageManager(context: Context) {
                     proper(sliceFrom(prefix.length))))
         }
         cleaned.put(base)
-        if (!waterway) return cleaned
+        if (!waterway) return transliterateLabelExpression(cleaned)
         val starters = listOf(
             "وادي ", "الوادي ", "شعب ", "شعبة ", "عين ", "فلج ",
             "سد ", "خور ", "بطحاء ", "سيح ", "طوي ", "حبل ",
@@ -988,11 +1039,11 @@ internal class OfflineMapPackageManager(context: Context) {
         val wadiClass = expr("in",
             expr("coalesce", get("waterway"), ""),
             expr("literal", JSONArray().put("river").put("wadi")))
-        return expr("case",
+        return transliterateLabelExpression(expr("case",
             expr("==", cleaned, ""), "",
             expr("all", wadiClass, noStarter),
             expr("concat", "وادي ", cleaned),
-            cleaned)
+            cleaned))
     }
 
     private fun rawLabelContainsQanat(): JSONArray {
@@ -1017,8 +1068,9 @@ internal class OfflineMapPackageManager(context: Context) {
     // names). The source Arabic name always wins. When the pack
     // carries no Arabic name, common landmark terms are translated
     // offline inside the style and known Oman place names use
-    // their Arabic spelling; if no translation exists the English
-    // source name is kept exactly, never deleted.
+    // their documented Arabic spelling; if no Arabic source
+    // name exists, the English pronunciation is dubbed into
+    // Arabic letters, never deleted and never invented.
     private fun arabicLabelExpression(field: String, fallbackField: String): JSONArray {
         fun get(name: String) = JSONArray().put("get").put(name)
         fun coalesce(vararg values: Any): JSONArray {
@@ -1055,7 +1107,9 @@ internal class OfflineMapPackageManager(context: Context) {
             val out = JSONArray().put("match")
                 .put(JSONArray().put("downcase").put(value))
             properNames.forEach { (english, arabic) -> out.put(english).put(arabic) }
-            out.put(value)
+            // No documented Arabic spelling: dub the English
+            // pronunciation into Arabic letters.
+            out.put(transliterateLabelExpression(value))
             return out
         }
         // Longest terms first so "ruined fortress" wins over
@@ -1114,8 +1168,9 @@ internal class OfflineMapPackageManager(context: Context) {
             translated.put(JSONArray().put("==").put(indexOf("$english ")).put(0))
                 .put(concat("$arabic ", proper(after("$english "))))
         }
-        // No translation exists: keep the English source name.
-        translated.put(base())
+        // No documented Arabic name and no translation: dub
+        // the English pronunciation into Arabic letters.
+        translated.put(transliterateLabelExpression(base()))
         return JSONArray().put("case")
             .put(JSONArray().put("!=")
                 .put(coalesce(get(field), "")).put(""))
@@ -1135,9 +1190,10 @@ internal class OfflineMapPackageManager(context: Context) {
                     .put(JSONArray().put("==")
                         .put(JSONArray().put("get").put("minZoom")).put(bucket)))
                 .put("layout", JSONObject()
-                    .put("text-field", JSONArray().put("coalesce")
-                        .put(JSONArray().put("get").put("name_ar"))
-                        .put(JSONArray().put("get").put("name")))
+                    .put("text-field", transliterateLabelExpression(
+                        JSONArray().put("coalesce")
+                            .put(JSONArray().put("get").put("name_ar"))
+                            .put(JSONArray().put("get").put("name"))))
                     .put("text-font", JSONArray().put("NotoSansRegular"))
                     .put("text-size", JSONArray().put("interpolate")
                         .put(JSONArray().put("linear"))
@@ -1518,8 +1574,8 @@ internal class OfflineMapPackageManager(context: Context) {
                             for (label in orderedLabels) {
                                 // Populated-place names draw once from the
                                 // deduplicated offline place index above
-                                // every layer (Arabic first, English kept
-                                // where no translation exists). The vector
+                                // every layer (documented Arabic first,
+                                // English dubbed where none exists). The vector
                                 // pack labelling the same town again beside
                                 // it repeated the name (field screenshot:
                                 // the town name twice side by side), so the
@@ -1583,8 +1639,8 @@ internal class OfflineMapPackageManager(context: Context) {
                                         // Arabic first wherever a
                                         // translation exists; common
                                         // landmark terms translate offline
-                                        // and English stays when no
-                                        // translation exists.
+                                        // and English with no Arabic source
+                                        // is dubbed into Arabic letters.
                                         .put("text-field", labelTextField)
                                         .put("text-font", JSONArray().put(label.getString("fontStack").replace(" ", "")))
                                         .put("text-size", JSONArray().put("interpolate").put(JSONArray().put("linear"))
