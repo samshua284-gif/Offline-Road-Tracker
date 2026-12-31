@@ -35,3 +35,7 @@ class T(unittest.TestCase):
   self.assertIn("route-endpoint-flag-",MAIN)
   self.assertIn("savedRouteKeptOnMap = routePoints.size >= 2",MAIN)
 if __name__=="__main__":unittest.main()
+class LeftoverMetre(unittest.TestCase):
+ def test_start_panel_zero_when_not_recording(self):
+  self.assertNotIn("else if (displayedSavedTrip == null && !savedRouteKeptOnMap) {\n                tripDistanceMeters = 0f",MAIN)
+  self.assertIn("tripDistanceMeters = 0f; tripDistanceTargetMeters = 0f\n                tripSpeedKmh = 0f; tripSeconds = 0",MAIN)

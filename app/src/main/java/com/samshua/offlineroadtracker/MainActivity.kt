@@ -6274,8 +6274,15 @@ val installed = stream.use {
                         tripDistanceTargetMeters,
                         live.getFloat("distance_meters", tripDistanceTargetMeters))
                 }
-            } else if (displayedSavedTrip == null && !savedRouteKeptOnMap) {
+            } else {
+                // Start panel is clean whenever not recording:
+                // 0 metres after save, after return arrival and
+                // before recording. The old condition skipped
+                // the reset while a saved route stayed on the
+                // map, leaving a leftover metre in the panel
+                // (Hilal screenshot 2026-12-31).
                 tripDistanceMeters = 0f; tripDistanceTargetMeters = 0f
+                tripSpeedKmh = 0f; tripSeconds = 0
             }
             tripSpeedKmh = live.getFloat("speed_kmh", 0f)
             if (!showAccuracySettings) {
@@ -8544,6 +8551,7 @@ val installed = stream.use {
                         displayedSavedTrip = null
                         tripSpeedKmh = 0f
                         tripDistanceMeters = 0f
+                        tripDistanceTargetMeters = 0f
                         tripSeconds = 0
                         locationMessage = "تم إيقاف التسجيل وحفظ الطريق"
                     }) { Text("حفظ الطريق") }
