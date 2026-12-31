@@ -838,7 +838,18 @@ class MainActivity : ComponentActivity() {
         startupHandler.postDelayed(watchdog, 8000L)
         window.decorView.post {
             if (attempt != startupAttempt || startupReady) return@post
-            migrateDerivedCachesOnUpgrade()
+            // ANR fix (field report 2026-12-31): upgrade
+            // migration deletes derived glyph/style trees and
+            // commits prefs; on the main thread that froze the
+            // first frame long enough for Android's
+            // "isn't responding" dialog. Migration and glyph/
+            // font extraction now run on a background thread;
+            // only engine init returns to the main thread.
+            var engineStarted = false
+            fun startEngine() {
+            if (engineStarted || attempt != startupAttempt ||
+                startupReady) return
+            engineStarted = true
             val engineReady = runCatching {
                 MapLibre.getInstance(this)
                 val mapRequestDispatcher = Dispatcher().apply {
@@ -859,7 +870,7 @@ class MainActivity : ComponentActivity() {
             }.isSuccess
             if (!engineReady) {
                 startupWatchdogExpired = true
-                return@post
+                return
             }
             // Speech is useful, never a startup gate: its failure
             // must not stop the four offline layers opening.
@@ -885,7 +896,7 @@ class MainActivity : ComponentActivity() {
             // label for the session. A timeout proceeds anyway:
             // a slow disable must not hang startup.
             var startupFinished = false
-            var glyphsReady = false
+            var glyphsReady = true
             var ambientDone = false
             // Local functions must be declared before use in
             // Kotlin: finishStartup is defined first, then the
@@ -907,7 +918,17 @@ class MainActivity : ComponentActivity() {
             // and only a pack redownload (a different style)
             // ever reapplied it (field report). The 20 s timeout
             // below still proceeds if extraction stalls.
+            // Ambient cache left at its default: disabling it
+            // (size 0) and clearing it raced/emptied the glyph
+            // and label resources MapLibre fetches, leaving an
+            // empty map after update (field report 2026-12-31).
+            // Versioned glyph/label URLs already prevent stale
+            // entries across upgrades.
+            ambientDone = true
+            maybeFinishStartup()
+            } // startEngine
             Thread {
+                runCatching { migrateDerivedCachesOnUpgrade() }
                 runCatching {
                     // Drop previous launches' label symlinks so a
                     // restored style pointing at them is rejected
@@ -931,25 +952,11 @@ class MainActivity : ComponentActivity() {
                     manager.bundledGlyphsDirectory()
                     manager.bundledLabelFontFile()
                 }
-                startupHandler.post {
-                    glyphsReady = true
-                    maybeFinishStartup()
-                }
+                startupHandler.post { startEngine() }
             }.start()
-            // A large kept-data cache can take longer than the old
-            // 4 s to clear; proceeding early let the map fetch
-            // stale glyphs and lose every label for the session.
-            // Wait up to 20 s, and if the clear still lands late,
-            // tick the composition to rebuild the style fresh.
-            startupHandler.postDelayed({ finishStartup() }, 20000L)
-            // Ambient cache left at its default: disabling it
-            // (size 0) and clearing it raced/emptied the glyph
-            // and label resources MapLibre fetches, leaving an
-            // empty map after update (field report 2026-12-31).
-            // Versioned glyph/label URLs already prevent stale
-            // entries across upgrades.
-            ambientDone = true
-            maybeFinishStartup()
+            // A stalled extraction must not hang startup: after
+            // 20 s the engine starts anyway (guarded once).
+            startupHandler.postDelayed({ startEngine() }, 20000L)
         }
     }
 
@@ -1229,6 +1236,7 @@ private fun RoadTrackerApp(
     // pack redownload changed the style text (field report).
     var lastAppliedStyleTick by remember { mutableIntStateOf(-1) }
     val labelHealAttempted = remember { mutableMapOf<String, Int>() }
+    val labelWatchdogActive = remember { mutableSetOf<String>() }
     var lastCameraSaveAt by remember { mutableLongStateOf(0L) }
     fun persistLastMapView(map: MapLibreMap, commitNow: Boolean = false) {
         val camera = map.cameraPosition
@@ -1339,6 +1347,13 @@ private fun RoadTrackerApp(
         if (packageId.isNullOrBlank() ||
             appPreferences.getString("last_layer_style_package", null) != packageId
         ) return null
+        // Per-launch label URLs mean last launch's saved style
+        // is always rejected; reading megabytes and regex-
+        // checking every file reference on the main thread to
+        // discover that froze opening (ANR field report).
+        // The launch stamp in prefs decides without any read.
+        if (appPreferences.getString("last_layer_style_launch", null) !=
+            LabelLaunchStamp.value) return null
         return runCatching {
             val file = lastLayerStyleFile()
             if (file.length() !in 1_000..8_000_000) return@runCatching null
@@ -1365,6 +1380,8 @@ private fun RoadTrackerApp(
                 }
                 appPreferences.edit()
                     .putString("last_layer_style_package", packageId)
+                    .putString("last_layer_style_launch",
+                        LabelLaunchStamp.value)
                     .commit()
             }
         }.start()
@@ -3052,7 +3069,10 @@ val installed = stream.use {
                 it.hidden + "|" + it.latitude + "|" + it.longitude + "|" +
                 it.sourceLayer + "|" + it.scope + "|" + it.featureId
         }
-        if (!force && liveNamesStyle === style &&
+        // force means "new style arrived"; on the same style
+        // with the same signature recreating both overlay
+        // layers is main-thread churn (ANR field report).
+        if (liveNamesStyle === style &&
             lastLiveNamesSignature == signature &&
             style.getLayer("user-names-live-labels") != null &&
             style.getLayer("user-names-edited-labels") != null &&
@@ -4437,6 +4457,10 @@ val installed = stream.use {
         // and leave the session label-less until a complete
         // pack redownload changed the style (field report).
         if ((labelHealAttempted[selectedPackageId] ?: 0) >= 3) return
+        // One watchdog per layer: scheduling on every style
+        // apply stacked full-screen rendered-feature queries
+        // on the main thread every 8 s (ANR field report).
+        if (!labelWatchdogActive.add(selectedPackageId)) return
         val handler = android.os.Handler(
             android.os.Looper.getMainLooper())
         fun checkLabels(attempt: Int, waits: Int = 0) {
@@ -4448,7 +4472,8 @@ val installed = stream.use {
                     // Zoomed out over Oman is not a label failure:
                     // reschedule without spending an attempt, or
                     // the watchdog dies before Hilal zooms in.
-                    if (waits < 200) checkLabels(attempt, waits + 1)
+                    if (waits < 75) checkLabels(attempt, waits + 1)
+                    else labelWatchdogActive.remove(selectedPackageId)
                     return@postDelayed
                 }
                 val ids = style.layers.map { it.id }.filter {
@@ -4457,17 +4482,26 @@ val installed = stream.use {
                         it.startsWith("overlay-offline-label-")
                 }.toTypedArray()
                 if (ids.isEmpty()) {
-                    if (waits < 200) checkLabels(attempt, waits + 1)
+                    if (waits < 75) checkLabels(attempt, waits + 1)
+                    else labelWatchdogActive.remove(selectedPackageId)
                     return@postDelayed
                 }
                 val metrics = context.resources.displayMetrics
+                // Centre half only: a full-screen query over
+                // every label layer on the main thread is the
+                // expensive part; labels in view show there too.
                 val rect = android.graphics.RectF(
-                    0f, 0f, metrics.widthPixels.toFloat(),
-                    metrics.heightPixels.toFloat())
+                    metrics.widthPixels * 0.25f,
+                    metrics.heightPixels * 0.25f,
+                    metrics.widthPixels * 0.75f,
+                    metrics.heightPixels * 0.75f)
                 val found = runCatching {
                     map.queryRenderedFeatures(rect, *ids).size
                 }.getOrDefault(-1)
-                if (found > 0) return@postDelayed
+                if (found > 0) {
+                    labelWatchdogActive.remove(selectedPackageId)
+                    return@postDelayed
+                }
                 if (found == 0 && attempt % 2 == 1) {
                     val heals =
                         (labelHealAttempted[selectedPackageId] ?: 0) + 1
@@ -4493,11 +4527,14 @@ val installed = stream.use {
                         .clearGlyphsDirectoryCache()
                     lastAppliedStyleJson = null
                     lastAppliedStyleTick = -1
+                    labelWatchdogActive.remove(selectedPackageId)
                     clearAreaStyleTick++
                 }
-                if (attempt < 20 &&
+                if (attempt < 12 &&
                     (labelHealAttempted[selectedPackageId] ?: 0) < 3) {
                     checkLabels(attempt + 1)
+                } else {
+                    labelWatchdogActive.remove(selectedPackageId)
                 }
             }, 8000L)
         }
@@ -4523,7 +4560,7 @@ val installed = stream.use {
         // A short beat for the first frame's tiles, not two
         // seconds: Hilal may switch at once, and a layer whose
         // style is not ready yet is the switch that hangs.
-        delay(1200L)
+        delay(4000L)
         val packs = installedMapPackages.filter { it.region == "OM" }
             .sortedBy {
                 when {
@@ -9581,7 +9618,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.188.0")
+                        Text("الإصدار 1.189.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

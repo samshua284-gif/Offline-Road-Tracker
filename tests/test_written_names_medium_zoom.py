@@ -18,9 +18,9 @@ class WrittenNamesMediumZoom(unittest.TestCase):
         self.assertIn('user-names-edited-labels', MAIN)
     def test_label_fix_preserved_and_version(self):
         self.assertIn('textFont(arrayOf("NotoSansRegular"))', MAIN)
-        self.assertIn('MAP_LABEL_RULES_VERSION = 214', MANAGER)
-        self.assertIn('versionName = "1.188.0"', GRADLE)
-        self.assertIn('versionCode = 189', GRADLE)
+        self.assertIn('MAP_LABEL_RULES_VERSION = 215', MANAGER)
+        self.assertIn('versionName = "1.189.0"', GRADLE)
+        self.assertIn('versionCode = 190', GRADLE)
 
 if __name__ == '__main__':
     unittest.main()

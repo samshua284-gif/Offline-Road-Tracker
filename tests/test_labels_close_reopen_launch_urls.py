@@ -9,11 +9,11 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class LabelsCloseReopenLaunchUrls(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 189", GRADLE)
-        self.assertIn('versionName = "1.188.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.188.0")', MAIN)
+        self.assertIn("versionCode = 190", GRADLE)
+        self.assertIn('versionName = "1.189.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.189.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 214", MANAGER)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 215", MANAGER)
 
     def test_per_launch_label_urls(self):
         # Field report 2026-12-31: labels on first open after
@@ -34,7 +34,7 @@ class LabelsCloseReopenLaunchUrls(unittest.TestCase):
 
     def test_watchdog_waits_do_not_burn_attempts(self):
         self.assertIn("fun checkLabels(attempt: Int, waits: Int = 0)", MAIN)
-        self.assertIn("waits < 200", MAIN)
+        self.assertIn("waits < 75", MAIN)
 
     def test_preserved_features(self):
         # Transliteration reverted by Hilal 2026-12-31; written-name
