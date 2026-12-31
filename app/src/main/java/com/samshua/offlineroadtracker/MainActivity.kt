@@ -77,6 +77,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.CircleShape
@@ -1896,6 +1897,8 @@ private fun RoadTrackerApp(
     // Hilal's order: tapping a route start/end marker shows
     // «بداية» or «نهاية» for exactly 3 seconds, then it disappears.
     var routeEndpointNotice by remember { mutableStateOf("") }
+    var routeEndpointNoticeX by remember { mutableStateOf(0f) }
+    var routeEndpointNoticeY by remember { mutableStateOf(0f) }
     var routeEndpointNoticeGeneration by remember { mutableIntStateOf(0) }
     LaunchedEffect(routeEndpointNotice, routeEndpointNoticeGeneration) {
         if (routeEndpointNotice.isNotBlank()) {
@@ -2492,9 +2495,9 @@ val installed = stream.use {
                 lineDasharray(arrayOf(2.0f, 0.6f))
             )
         )
-        addRouteEndpointMarkers(
-            style, "go-to-endpoints",
-            if (to != null) goToRoutePoints else emptyList())
+        // Hilal refinement: start/end markers only for a saved
+        // route and return, never direction or recording start.
+        addRouteEndpointMarkers(style, "go-to-endpoints", emptyList())
         addBelowDot(
             CircleLayer("go-to-target-ring", "go-to-target").withProperties(
                 circleRadius(9f),
@@ -4000,7 +4003,9 @@ val installed = stream.use {
         )
         addRouteEndpointMarkers(
             style, "recording-route-endpoints",
-            if (visible) points else emptyList())
+            if (visible && !tripRecording &&
+                (displayedSavedTrip != null || returnGuidanceTrip != null))
+                points else emptyList())
         // Every style load / layer switch that redraws the route
         // also redraws the direction line, so it survives switching
         // all four layers and stays above them.
@@ -5244,22 +5249,24 @@ val installed = stream.use {
                 }
                 map.addOnMapClickListener { coordinate ->
                     // Route start/end marker tap: notice for 3 s.
+                    var endpointScreenX = 0f; var endpointScreenY = 0f
                     val endpoint = runCatching {
                         val screen = map.projection.toScreenLocation(coordinate)
+                        endpointScreenX = screen.x; endpointScreenY = screen.y
                         val rect = android.graphics.RectF(
                             screen.x - 60f, screen.y - 60f,
                             screen.x + 60f, screen.y + 60f)
                         map.queryRenderedFeatures(rect,
                             "recording-route-endpoints-start",
-                            "recording-route-endpoints-end",
-                            "go-to-endpoints-start",
-                            "go-to-endpoints-end")
+                            "recording-route-endpoints-end")
                             .firstOrNull()
                             ?.getStringProperty("endpoint")
                     }.getOrNull()
                     if (endpoint != null) {
                         routeEndpointNotice =
                             if (endpoint == "start") "بداية" else "نهاية"
+                        routeEndpointNoticeX = endpointScreenX
+                        routeEndpointNoticeY = endpointScreenY
                         routeEndpointNoticeGeneration++
                         true
                     } else {
@@ -6340,6 +6347,26 @@ val installed = stream.use {
                     .background(Color(0xFFE9E6DF))
             ) {
                 AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
+                if (routeEndpointNotice.isNotBlank()) {
+                    // Notice beside the tapped start/end marker itself.
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor =
+                                MaterialTheme.colorScheme.primaryContainer
+                        ),
+                        modifier = Modifier.offset {
+                            IntOffset(
+                                (routeEndpointNoticeX - 48f).toInt().coerceAtLeast(8),
+                                (routeEndpointNoticeY - 120f).toInt().coerceAtLeast(8))
+                        }
+                    ) {
+                        Text(routeEndpointNotice,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 6.dp))
+                    }
+                }
                 if (mapStartupTimedOut) {
                     Card(
                         modifier = Modifier.align(Alignment.Center)
@@ -7073,21 +7100,6 @@ val installed = stream.use {
                     }
                     }
 
-                    if (routeEndpointNotice.isNotBlank()) {
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor =
-                                    MaterialTheme.colorScheme.primaryContainer
-                            ),
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        ) {
-                            Text(routeEndpointNotice,
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(
-                                    horizontal = 16.dp, vertical = 6.dp))
-                        }
-                    }
                     if (searchStatus.isNotBlank()) {
                         Text(searchStatus, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
@@ -9764,7 +9776,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.197.0")
+                        Text("الإصدار 1.198.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
