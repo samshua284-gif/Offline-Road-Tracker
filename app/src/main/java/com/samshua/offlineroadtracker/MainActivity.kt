@@ -5953,13 +5953,42 @@ val installed = stream.use {
             currentLocationPoint?.let {
                 dotSmoother.seed(it, System.currentTimeMillis())
             }
+            // Hilal: distance counted every 10 m, not instantly.
+            // The service fix arrives only at the chosen accuracy
+            // profile (balanced 10 m), so the panel jumped in
+            // 10 m steps. Count the displayed metres here from
+            // the same smoothed instant dot, metre by metre;
+            // the service still owns the saved route, its
+            // distance and the chosen profile untouched.
+            var instantDistanceBase = tripDistanceMeters
+            var instantDistanceMeters = 0.0
+            var instantPreviousPoint: LatLng? = currentLocationPoint
             val listener = android.location.LocationListener { location ->
                 val fix = stableLocationFix(location)
                 if (fix != null && instantFilter.accept(
                         fix, System.currentTimeMillis())
                 ) {
-                    currentLocationPoint = dotSmoother.update(fix)
+                    val smoothed = dotSmoother.update(fix)
+                    currentLocationPoint = smoothed
                     lastInstantDotAtMs = System.currentTimeMillis()
+                    val previousPoint = instantPreviousPoint
+                    if (previousPoint != null) {
+                        val segment = routeDistanceMeters(
+                            previousPoint, smoothed)
+                        // Standing wobble never counts; real
+                        // walking adds its metres at once.
+                        val moving = !location.hasSpeed() ||
+                            location.speed >= 0.3f
+                        if (moving && segment in 0.2..60.0) {
+                            instantDistanceMeters += segment
+                            tripDistanceMeters = maxOf(
+                                tripDistanceMeters,
+                                instantDistanceBase +
+                                    instantDistanceMeters.toFloat()
+                            )
+                        }
+                    }
+                    instantPreviousPoint = smoothed
                 }
             }
             val providers = mutableListOf(LocationManager.GPS_PROVIDER,
@@ -6111,7 +6140,11 @@ val installed = stream.use {
                 }
             }
             tripPaused = active && live.getBoolean("paused", false)
-            tripDistanceMeters = if (active) live.getFloat("distance_meters", tripDistanceMeters)
+            // Never pull the instant metre count back to the
+            // service profile step (10 m) between fixes.
+            tripDistanceMeters = if (active) maxOf(
+                tripDistanceMeters,
+                live.getFloat("distance_meters", tripDistanceMeters))
                 else if (displayedSavedTrip == null) 0f else tripDistanceMeters
             tripSpeedKmh = live.getFloat("speed_kmh", 0f)
             if (!showAccuracySettings) {
@@ -9927,7 +9960,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.204.0")
+                        Text("الإصدار 1.205.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

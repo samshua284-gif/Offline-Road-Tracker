@@ -5,9 +5,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class RouteEndpointMarkers(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.204.0"', GRADLE)
-        self.assertIn("versionCode = 205", GRADLE)
-        self.assertIn("الإصدار 1.204.0", KT)
+        self.assertIn('versionName = "1.205.0"', GRADLE)
+        self.assertIn("versionCode = 206", GRADLE)
+        self.assertIn("الإصدار 1.205.0", KT)
     def test_markers_both_lines(self):
         self.assertIn("fun addRouteEndpointMarkers", KT)
         self.assertIn('"recording-route-endpoints"', KT)
@@ -49,7 +49,7 @@ class RouteEndpointMarkers(unittest.TestCase):
         # line head at once; return/direction likewise instant.
         self.assertIn("DisposableEffect(tripRecording, tripPaused)", KT)
         self.assertIn("requestLocationUpdates(provider, 500L, 0f,", KT)
-        self.assertIn("currentLocationPoint = dotSmoother.update(fix)", KT)
+        self.assertIn("val smoothed = dotSmoother.update(fix)", KT)
         self.assertNotIn("requestLocationUpdates(provider, 1000L, 2f,", KT)
     def test_notice_near_marker(self):
         self.assertIn("routeEndpointNoticeX = endpointScreenX", KT)

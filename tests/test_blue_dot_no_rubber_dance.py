@@ -6,9 +6,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class NoRubberDance(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.204.0"', GRADLE)
-        self.assertIn("versionCode = 205", GRADLE)
-        self.assertIn("الإصدار 1.204.0", MAIN)
+        self.assertIn('versionName = "1.205.0"', GRADLE)
+        self.assertIn("versionCode = 206", GRADLE)
+        self.assertIn("الإصدار 1.205.0", MAIN)
     def test_single_writer_recording_dot(self):
         # Instant listener owns the dot; service poll is fallback
         # only after 3 s of silence, never snapping it back.
@@ -17,7 +17,7 @@ class NoRubberDance(unittest.TestCase):
         self.assertEqual(MAIN.count("currentLocationPoint = LatLng(liveLat"), 1)
     def test_smoother_all_modes(self):
         self.assertIn("class DisplayLocationSmoother", FILT)
-        self.assertIn("currentLocationPoint = dotSmoother.update(fix)", MAIN)
+        self.assertIn("val smoothed = dotSmoother.update(fix)", MAIN)
         self.assertIn("returnLocationPoint = returnDotSmoother.update(fix)", MAIN)
         self.assertIn("goToLocationPoint = goToDotSmoother.update(fix)", MAIN)
         # Alpha by accuracy, capped correction, standing deadband.
