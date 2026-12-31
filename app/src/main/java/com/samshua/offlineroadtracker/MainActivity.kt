@@ -3142,12 +3142,12 @@ val installed = stream.use {
         // reload or layer switch can never leave source without
         // its label layer, at any zoom, above baked labels.
         // Hilal's spec (2026-12-31): names he wrote himself stay
-        // off the zoomed-out map and appear from village zoom
-        // upward, in every layer. Field evidence: at minzoom 11
-        // they appeared below his screenshot level; at 13 they
-        // vanished at every level he tried, so his screenshot
-        // level is below 13. Village level is 12: absent below
-        // 12, present at 12 and above. Edited originals keep
+        // off the zoomed-out map and appear from the first level
+        // of his video (village view) upward, in every layer.
+        // Field evidence: at minzoom 12 they appeared only after
+        // zooming well past that first frame, so the first frame
+        // is below 12; 11 puts them on that first frame while
+        // staying absent on the whole-Oman view. Edited originals keep
         // drawing at every zoom, because the baked original
         // they replace is suppressed; hiding the replacement
         // would leave a nameless place.
@@ -3167,7 +3167,7 @@ val installed = stream.use {
         }
         val writtenOverlay = overlayLayer("user-names-live-labels")
         val editedOverlay = overlayLayer("user-names-edited-labels")
-        writtenOverlay.minZoom = 12f
+        writtenOverlay.minZoom = 11f
         writtenOverlay.maxZoom = 24f
         writtenOverlay.setFilter(Expression.eq(
             Expression.get("kind"), Expression.literal("written")))
@@ -9618,7 +9618,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.189.0")
+                        Text("الإصدار 1.190.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -16,9 +16,9 @@ class AnrFix(unittest.TestCase):
         self.assertIn('if (!labelWatchdogActive.add(selectedPackageId)) return', MAIN)
         self.assertIn('metrics.widthPixels * 0.25f', MAIN)
         self.assertIn('attempt < 12', MAIN)
-    def test_live_names_unchanged_skip_and_zoom12(self):
+    def test_live_names_unchanged_skip_and_zoom11(self):
         self.assertIn('if (liveNamesStyle === style &&', MAIN)
-        self.assertIn('writtenOverlay.minZoom = 12f', MAIN)
+        self.assertIn('writtenOverlay.minZoom = 11f', MAIN)
     def test_no_transliteration(self):
         self.assertNotIn('NameTransliteration', MAIN)
 if __name__ == '__main__': unittest.main()

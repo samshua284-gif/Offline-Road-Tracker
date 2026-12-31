@@ -7,9 +7,9 @@ MANAGER = (ROOT/'app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPack
 class WrittenNamesMediumZoom(unittest.TestCase):
     def test_written_names_from_medium_zoom(self):
         # Hilal 2026-12-31: written names off zoomed-out map,
-        # appearing from village zoom (12) in every layer;
-        # 13 hid them at every level he tried (field report).
-        self.assertIn('writtenOverlay.minZoom = 12f', MAIN)
+        # appearing from first video level (11) in every layer;
+        # 12 hid them until deep zoom past that frame (video).
+        self.assertIn('writtenOverlay.minZoom = 11f', MAIN)
         self.assertIn('Expression.literal("written")', MAIN)
         self.assertIn('user-names-live-labels', MAIN)
     def test_edited_originals_stay_all_zooms(self):
@@ -18,9 +18,9 @@ class WrittenNamesMediumZoom(unittest.TestCase):
         self.assertIn('user-names-edited-labels', MAIN)
     def test_label_fix_preserved_and_version(self):
         self.assertIn('textFont(arrayOf("NotoSansRegular"))', MAIN)
-        self.assertIn('MAP_LABEL_RULES_VERSION = 215', MANAGER)
-        self.assertIn('versionName = "1.189.0"', GRADLE)
-        self.assertIn('versionCode = 190', GRADLE)
+        self.assertIn('MAP_LABEL_RULES_VERSION = 216', MANAGER)
+        self.assertIn('versionName = "1.190.0"', GRADLE)
+        self.assertIn('versionCode = 191', GRADLE)
 
 if __name__ == '__main__':
     unittest.main()
@@ -33,8 +33,8 @@ class WrittenNamesZoomSimulation(unittest.TestCase):
         self.assertIsNotNone(m)
         min_zoom = float(m.group(1))
         # absent zoomed out, present at village level and above
-        for zoom, visible in [(5, False), (11, False), (11.9, False),
-                              (12, True), (13, True), (15, True), (18, True)]:
+        for zoom, visible in [(5, False), (6, False), (10.9, False),
+                              (11, True), (12, True), (15, True), (18, True)]:
             self.assertEqual(zoom >= min_zoom, visible, zoom)
     def test_overlay_layers_recreated_fresh(self):
         # stale saved-style layer cannot hide written names
