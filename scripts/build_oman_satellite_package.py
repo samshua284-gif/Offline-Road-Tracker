@@ -75,7 +75,7 @@ _TONE = np.arange(256, dtype=np.float32)
 TONE_LUT = np.clip(
     np.rint(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2)), 0, 255
 ).astype(np.uint8)
-STRIP_CACHE_VERSION = 6  # v6: single-pass temporal consistency (same screens/gate, no N^2 witness re-reads)
+STRIP_CACHE_VERSION = 7  # v7: cloud/shadow-core candidates need two agreeing scenes; unverified holes flat-filled, never black
 
 
 def required_clear_coverage(requested: float) -> float:
@@ -409,13 +409,19 @@ def _build_strip(task: dict) -> dict:
                                     np.zeros((3, h, w), dtype=np.uint8)]
                         cand_set = [np.zeros((h, w), dtype=bool),
                                     np.zeros((h, w), dtype=bool)]
-                        cand_agree = [np.zeros((h, w), dtype=bool),
-                                      np.zeros((h, w), dtype=bool)]
+                        cand_agree = [np.zeros((h, w), dtype=np.uint8),
+                                      np.zeros((h, w), dtype=np.uint8)]
+                        cand_core = [np.zeros((h, w), dtype=bool),
+                                     np.zeros((h, w), dtype=bool)]
                         block_bounds = rasterio.windows.bounds(
                             grid_window, grid_transform)
                         for scene, _v, _s, visual_vrt, scl_vrt in opened:
-                            unresolved = (
-                                remaining & ~cand_agree[0] & ~cand_agree[1])
+                            unresolved = remaining & ~(
+                                ((cand_agree[0] >= 2)
+                                 | ((cand_agree[0] >= 1) & ~cand_core[0]))
+                                | ((cand_agree[1] >= 2)
+                                   | ((cand_agree[1] >= 1)
+                                      & ~cand_core[1])))
                             if not unresolved.any():
                                 break
                             fb = scene["bounds"]
@@ -446,9 +452,8 @@ def _build_strip(task: dict) -> dict:
                             valid &= np.all(values > 0, axis=0)
                             if not valid.any():
                                 continue
-                            suspect = valid & dilate_mask(
-                                spectral_cloud(values)
-                                | shadow_cloud(values), radius=3)
+                            core = spectral_cloud(values) | shadow_cloud(values)
+                            suspect = valid & dilate_mask(core, radius=3)
                             clean = valid & ~suspect
                             if clean.any():
                                 rgb[:, y0:y1, x0:x1][:, clean] = TONE_LUT[
@@ -463,15 +468,16 @@ def _build_strip(task: dict) -> dict:
                                 need = (
                                     suspect
                                     & cand_set[slot][y0:y1, x0:x1]
-                                    & ~cand_agree[slot][y0:y1, x0:x1])
+                                    & (cand_agree[slot][y0:y1, x0:x1] < 2))
                                 if need.any():
                                     diff = np.max(np.abs(
                                         values.astype(np.int16)
                                         - cand_rgb[slot][:, y0:y1, x0:x1]
                                         .astype(np.int16)), axis=0)
                                     diffs.append(diff)
+                                    agree_now = need & (diff <= 30)
                                     cand_agree[slot][y0:y1, x0:x1][
-                                        need & (diff <= 30)] = True
+                                        agree_now] += 1
                                 else:
                                     diffs.append(None)
                             store0 = suspect & ~cand_set[0][y0:y1, x0:x1]
@@ -479,10 +485,12 @@ def _build_strip(task: dict) -> dict:
                                 cand_rgb[0][:, y0:y1, x0:x1][:, store0] = \
                                     values[:, store0]
                                 cand_set[0][y0:y1, x0:x1][store0] = True
+                                cand_core[0][y0:y1, x0:x1][store0] = \
+                                    core[store0]
                             rest = (
                                 suspect & ~store0
-                                & ~cand_agree[0][y0:y1, x0:x1]
-                                & ~cand_agree[1][y0:y1, x0:x1])
+                                & (cand_agree[0][y0:y1, x0:x1] == 0)
+                                & (cand_agree[1][y0:y1, x0:x1] == 0))
                             if rest.any() and diffs[0] is not None:
                                 # Second slot: first disagreeing scene,
                                 # replaced by a later scene that also
@@ -496,13 +504,43 @@ def _build_strip(task: dict) -> dict:
                                     cand_rgb[1][:, y0:y1, x0:x1][
                                         :, store1] = values[:, store1]
                                     cand_set[1][y0:y1, x0:x1][store1] = True
+                                    cand_core[1][y0:y1, x0:x1][store1] = \
+                                        core[store1]
+                                    cand_agree[1][y0:y1, x0:x1][store1] = 0
                         for slot in (0, 1):
-                            verified = remaining & cand_agree[slot]
+                            # Cloud/shadow-core candidates (Hilal
+                            # 2026-12-31: white cumulus and black
+                            # shadows still in the .6 pack) need TWO
+                            # agreeing later scenes: two cloudy
+                            # acquisitions can agree in white, three
+                            # rarely do; stable salt/rock ground
+                            # agrees every time.  Dilation-ring-only
+                            # suspects keep one agreement.
+                            verified = remaining & (
+                                (cand_agree[slot] >= 2)
+                                | ((cand_agree[slot] >= 1)
+                                   & ~cand_core[slot]))
                             if verified.any():
                                 rgb[:, verified] = TONE_LUT[
                                     cand_rgb[slot][:, verified]]
                                 alpha[verified] = 255
                                 remaining[verified] = False
+                        if remaining.any():
+                            # JPEG tiles carry no alpha: unverified
+                            # holes left at rgb=0 rendered as black
+                            # patches indistinguishable from cloud
+                            # shadow (Hilal 2026-12-31).  Flat-fill
+                            # them with the block's verified-clear
+                            # mean colour - no invented detail, and
+                            # they still do not count as clear.
+                            verified_mask = alpha > 0
+                            if verified_mask.any():
+                                mean = rgb[:, verified_mask].mean(axis=1)
+                            else:
+                                mean = np.array([150.0, 130.0, 105.0])
+                            for channel in range(3):
+                                rgb[channel][remaining] = int(
+                                    round(float(mean[channel])))
                         clear_pixels += int((alpha > 0).sum())
                         write_rgba_block(
                             dst, rgb, alpha, Window(col, row, w, h))
@@ -917,7 +955,7 @@ def build(args: argparse.Namespace) -> dict:
     manifest = {
         "packageSchemaVersion": 1,
         "packageId": "oman-satellite-sentinel2",
-        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".6",
+        "version": dt.datetime.now(dt.timezone.utc).strftime("%Y.%m.%d") + ".7",
         "dataUpdatedAt": latest or dt.datetime.now(dt.timezone.utc).isoformat(),
         "region": "OM", "layerType": "satellite",
         "sources": [{
