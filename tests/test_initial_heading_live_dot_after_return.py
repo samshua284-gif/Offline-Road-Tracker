@@ -4,7 +4,7 @@ MAIN=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt").r
 GRADLE=(ROOT/"app/build.gradle.kts").read_text()
 class T(unittest.TestCase):
  def test_version(self):
-  self.assertIn('versionName = "1.208.0"',GRADLE);self.assertIn("versionCode = 209",GRADLE);self.assertIn("الإصدار 1.208.0",MAIN)
+  self.assertIn('versionName = "1.209.0"',GRADLE);self.assertIn("versionCode = 210",GRADLE);self.assertIn("الإصدار 1.209.0",MAIN)
  def test_initial_heading_true_direction(self):
   self.assertIn("internal fun recordingHeadingBearing(",MAIN)
   self.assertIn("courseBearing ?: travelBearing(travelPoints, point, 6.0)",MAIN)

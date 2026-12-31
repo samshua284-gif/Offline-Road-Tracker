@@ -1162,7 +1162,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun RoadTrackerApp(
     onSpeak: (String) -> Unit,
@@ -7230,7 +7230,20 @@ val installed = stream.use {
                                                 progress = { clearAreaProgress },
                                                 modifier = Modifier.fillMaxWidth()
                                             )
-                                            Text(clearAreaStatus, style = MaterialTheme.typography.bodySmall)
+                                            // Fresh install with kept clear-area data: never claim
+                    // none exist while an incomplete area is listed below;
+                    // its actual tile count and resume button stay honest.
+                    val clearAreaDisplayStatus =
+                        if (!clearAreaRunning && clearAreas.isNotEmpty() &&
+                            clearAreaStatus == "لا توجد مناطق واضحة منزّلة بعد"
+                        ) {
+                            val incompleteAreas = clearAreas.count { !it.complete }
+                            if (incompleteAreas > 0)
+                                "عدد المناطق الواضحة المحفوظة: ${clearAreas.size} • " +
+                                    "$incompleteAreas غير مكتملة، استأنف تنزيل الناقص منها"
+                            else "عدد المناطق الواضحة المحفوظة: ${clearAreas.size}"
+                        } else clearAreaStatus
+                    Text(clearAreaDisplayStatus, style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
@@ -9181,8 +9194,9 @@ val installed = stream.use {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .navigationBarsPadding()
                             .verticalScroll(settingsScrollState)
-                            .padding(20.dp),
+                            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 56.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
                         Row(
@@ -9666,9 +9680,10 @@ val installed = stream.use {
                                     else "غير مكتملة • ${area.tileCount} من ${area.plannedTiles} بلاطة موجودة فعليًا",
                                 style = MaterialTheme.typography.bodySmall
                             )
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
+                                horizontalArrangement = Arrangement.End,
+                                verticalArrangement = Arrangement.Center
                             ) {
                                 // Upgrade a complete older-plan area:
                                 // existing tiles stay, only the
@@ -9697,7 +9712,7 @@ val installed = stream.use {
                                                 upgradeEstimate.last / (1024.0 * 1024.0)
                                             ) + " (تقدير فقط؛ يُنزَّل الناقص فقط)",
                                         style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                     TextButton(onClick = {
                                         clearAreaRunning = true
@@ -9861,7 +9876,9 @@ val installed = stream.use {
                             installedMapPackages.joinToString("، ") {
                                 it.layerType + " " + it.version
                             },
-                        modifier = Modifier.padding(horizontal = 24.dp),
+                        modifier = Modifier.padding(
+                            horizontal = 24.dp, vertical = 4.dp
+                        ),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     val shortAttribution = installedMapPackages
@@ -10105,7 +10122,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.208.0")
+                        Text("الإصدار 1.209.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
