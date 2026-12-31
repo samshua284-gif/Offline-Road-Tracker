@@ -817,10 +817,9 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
                 // Arabic first: name_ar, then any real Arabic-script
                 // alternate from the source. Where no Arabic name
-                // exists in any source, Hilal's order: the English
-                // is dubbed into Arabic letters by pronunciation,
-                // offline, with no translation needed. His own
-                // written names are added below, never dubbed.
+                // exists, the English name stays exactly as
+                // written (Hilal reverted the dubbed rendering
+                // 2026-12-31: mismatched and distorted).
                 val category = cursor.getString(4) ?: ""
                 val arabicAlternate = (cursor.getString(6) ?: "").split('|')
                     .map { it.trim() }.firstOrNull { alt ->
@@ -830,7 +829,6 @@ internal class OfflinePlaceSearchDatabase(context: Context) :
                 val chosen = cursor.getString(1)?.takeIf { it.isNotBlank() }
                     ?: arabicAlternate
                     ?: cursor.getString(0)?.takeIf { it.isNotBlank() }
-                        ?.let { transliterateEnglishNameToArabic(it) }
                     ?: continue
                 val display = cleanBuiltInMapName(chosen, category)
                 if (display.isBlank()) continue

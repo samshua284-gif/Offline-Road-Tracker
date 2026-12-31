@@ -9,11 +9,11 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class LabelsCloseReopenLaunchUrls(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 186", GRADLE)
-        self.assertIn('versionName = "1.185.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.185.0")', MAIN)
+        self.assertIn("versionCode = 187", GRADLE)
+        self.assertIn('versionName = "1.186.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.186.0")', MAIN)
         self.assertIn("minSdk = 23", GRADLE)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 211", MANAGER)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 212", MANAGER)
 
     def test_per_launch_label_urls(self):
         # Field report 2026-12-31: labels on first open after
@@ -37,8 +37,9 @@ class LabelsCloseReopenLaunchUrls(unittest.TestCase):
         self.assertIn("waits < 200", MAIN)
 
     def test_preserved_features(self):
-        # Transliteration, written-name medium zoom, Arabic shaping.
-        self.assertTrue((ROOT / "app/src/main/java/com/samshua/offlineroadtracker/NameTransliteration.kt").exists())
+        # Transliteration reverted by Hilal 2026-12-31; written-name
+        # medium zoom and Arabic shaping preserved.
+        self.assertFalse((ROOT / "app/src/main/java/com/samshua/offlineroadtracker/NameTransliteration.kt").exists())
         self.assertIn("U+0000-024F", MANAGER)
 
 
