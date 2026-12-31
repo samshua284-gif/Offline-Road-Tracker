@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 import traceback
+import urllib.request
 import zipfile
 from pathlib import Path
 from urllib.parse import urlparse
@@ -75,8 +76,22 @@ _TONE = np.arange(256, dtype=np.float32)
 TONE_LUT = np.clip(
     np.rint(_TONE * (1.0 - 0.25 * (_TONE / 255.0) ** 2)), 0, 255
 ).astype(np.uint8)
-STRIP_CACHE_VERSION = 7  # v7: cloud/shadow-core candidates need two agreeing scenes; unverified holes flat-filled, never black
-# v7 satellite build retriggered alone after competing-publish cancellation; pack .7 semantics unchanged.
+STRIP_CACHE_VERSION = 8  # v8: supplemental alternates + third candidate slot; two-scene core verification unchanged
+# Run #37 (.7) verified-clear was 98.9804%, 0.0196 points under the
+# 99% gate.  The audit selection stops at eight alternates per MGRS
+# tile once footprints cover the tile, so cloudy strips ran out of
+# real acquisitions.  Supplemental scenes below add footprint-diverse
+# alternates the audit did not select (three-year window, cloud up to
+# 70%), appended after the primary scenes and opened lazily only for
+# blocks still unresolved, so they cost reads only where needed.
+SUPPLEMENTAL_STAC_URL = "https://earth-search.aws.element84.com/v1/search"
+SUPPLEMENTAL_LOOKBACK_DAYS = 1095
+SUPPLEMENTAL_MAX_CLOUD_PERCENT = 70.0
+SUPPLEMENTAL_PER_TILE = 16
+SUPPLEMENTAL_POOL_PER_TILE = 40
+SUPPLEMENTAL_TOTAL_CAP = 900
+SUPPLEMENTAL_MAX_PAGES = 80
+CANDIDATE_SLOTS = 3
 
 
 def required_clear_coverage(requested: float) -> float:
@@ -242,12 +257,134 @@ def prepare_scenes(audit: dict):
             "visualUrl": validate_asset_url(str(assets["visual"]["href"])),
             "sclUrl": validate_asset_url(str(assets["scl"]["href"])),
             "cloudCoverPercent": float(item.get("cloudCoverPercent", 100)),
+            "mgrsTile": str(item.get("mgrsTile") or ""),
         })
     if not scenes:
         raise ValueError("No selected scenes have valid visual and SCL assets")
     scenes.sort(key=lambda s: s["datetime"], reverse=True)
     scenes.sort(key=lambda s: s["cloudCoverPercent"])
     return scenes
+
+
+def _stac_post(body: dict) -> dict:
+    request = urllib.request.Request(
+        SUPPLEMENTAL_STAC_URL,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=120) as response:
+        return json.load(response)
+
+
+def fetch_supplemental_scenes(primary: list, now=None, post=None) -> list:
+    """Extra real alternates the audit selection did not keep.
+
+    Sorted clearest-first over a three-year window with cloud up to
+    70%, pooled per MGRS tile, then chosen greedily for marginal
+    footprint area weighted by clarity.  Primary scenes are excluded
+    by item id.  These scenes are appended after the primary set and
+    opened lazily, so they are read only for blocks the primary set
+    left unresolved.  A fetch failure warns and returns nothing; the
+    99% gate still decides publication on whatever was built.
+    """
+    post = post or _stac_post
+    current = now or dt.datetime.now(dt.timezone.utc)
+    start = current - dt.timedelta(days=SUPPLEMENTAL_LOOKBACK_DAYS)
+    known_ids = {scene["itemId"] for scene in primary if scene["itemId"]}
+    tiles = {scene.get("mgrsTile") for scene in primary if scene.get("mgrsTile")}
+    body = {
+        "collections": ["sentinel-2-c1-l2a"],
+        "bbox": [51.8, 16.6, 60.0, 26.5],
+        "datetime": (f"{start.strftime('%Y-%m-%dT%H:%M:%SZ')}/"
+                     f"{current.strftime('%Y-%m-%dT%H:%M:%SZ')}"),
+        "limit": 100,
+        "query": {"eo:cloud_cover": {"lte": SUPPLEMENTAL_MAX_CLOUD_PERCENT}},
+        "sortby": [{"field": "properties.eo:cloud_cover",
+                    "direction": "asc"}],
+    }
+    pool: dict[str, list] = {}
+    try:
+        for _page in range(SUPPLEMENTAL_MAX_PAGES):
+            document = post(body)
+            for feature in document.get("features") or []:
+                item_id = str(feature.get("id") or "")
+                if not item_id or item_id in known_ids:
+                    continue
+                props = feature.get("properties") or {}
+                tile = str(props.get("grid:code") or "").removeprefix("MGRS-")
+                if tiles and tile not in tiles:
+                    continue
+                if len(pool.get(tile, [])) >= SUPPLEMENTAL_POOL_PER_TILE:
+                    continue
+                assets = feature.get("assets") or {}
+                if not all(k in assets for k in ("visual", "scl")):
+                    continue
+                geometry = feature.get("geometry")
+                if not isinstance(geometry, dict):
+                    continue
+                try:
+                    footprint = shape(geometry)
+                    if not footprint.is_valid:
+                        footprint = footprint.buffer(0)
+                    if footprint.is_empty:
+                        continue
+                    visual_url = validate_asset_url(
+                        str(assets["visual"]["href"]))
+                    scl_url = validate_asset_url(str(assets["scl"]["href"]))
+                    cloud = float(props.get("eo:cloud_cover", 100.0))
+                except Exception:
+                    continue
+                if cloud > SUPPLEMENTAL_MAX_CLOUD_PERCENT:
+                    continue
+                known_ids.add(item_id)
+                pool.setdefault(tile, []).append({
+                    "itemId": item_id,
+                    "datetime": str(props.get("datetime") or ""),
+                    "footprint": footprint,
+                    "visualUrl": visual_url,
+                    "sclUrl": scl_url,
+                    "cloudCoverPercent": cloud,
+                    "mgrsTile": tile,
+                })
+            if tiles and all(
+                    len(pool.get(tile, [])) >= SUPPLEMENTAL_POOL_PER_TILE
+                    for tile in tiles):
+                break
+            next_links = [link for link in document.get("links") or []
+                          if link.get("rel") == "next" and link.get("body")]
+            if not next_links:
+                break
+            body = next_links[0]["body"]
+    except Exception as error:  # supplemental only; gate still decides
+        print(f"Supplemental scene fetch failed ({error}); "
+              "continuing with primary scenes only", flush=True)
+        return []
+    from shapely.ops import unary_union
+    chosen = []
+    for tile in sorted(pool):
+        candidates = list(pool[tile])
+        covered = None
+        kept = 0
+        while candidates and kept < SUPPLEMENTAL_PER_TILE:
+            def score(candidate):
+                gain = (candidate["footprint"].area if covered is None
+                        else candidate["footprint"].difference(covered).area)
+                return (gain * (1.0 - candidate["cloudCoverPercent"] / 100.0)
+                        + candidate["footprint"].area * 0.01
+                        * (1.0 - candidate["cloudCoverPercent"] / 100.0))
+            best = max(candidates, key=lambda c: (
+                score(c), -c["cloudCoverPercent"], c["datetime"]))
+            candidates.remove(best)
+            chosen.append(best)
+            kept += 1
+            covered = (best["footprint"] if covered is None
+                       else unary_union([covered, best["footprint"]]))
+    chosen.sort(key=lambda scene: scene["cloudCoverPercent"])
+    chosen = chosen[:SUPPLEMENTAL_TOTAL_CAP]
+    print(f"Supplemental alternates: {len(chosen)} scenes across "
+          f"{len(pool)} MGRS tiles (three-year window, cloud "
+          f"<={SUPPLEMENTAL_MAX_CLOUD_PERCENT:.0f}%)", flush=True)
+    return chosen
 
 
 def _strip_cache_key(task: dict) -> str:
@@ -344,7 +481,17 @@ def _build_strip(task: dict) -> dict:
             CPL_VSIL_CURL_CACHE_SIZE=67108864,
             GDAL_CACHEMAX=128,
         ):
-            for scene in candidates:
+            # Lazy opening: supplemental alternates sit after the
+            # primary scenes and must cost nothing for blocks the
+            # primary set already resolved.  A scene's remote COGs
+            # open only when a block still has unresolved pixels
+            # inside its footprint.
+            opened_by_id = {}
+
+            def open_scene(scene):
+                entry = opened_by_id.get(scene["itemId"])
+                if entry is not None:
+                    return entry
                 visual = rasterio.open(scene["visualUrl"])
                 scl = rasterio.open(scene["sclUrl"])
                 if visual.count < 3 or scl.count != 1:
@@ -364,7 +511,10 @@ def _build_strip(task: dict) -> dict:
                     resampling=Resampling.nearest,
                     src_nodata=0, nodata=0, num_threads=1,
                 )
-                opened.append((scene, visual, scl, visual_vrt, scl_vrt))
+                entry = (scene, visual, scl, visual_vrt, scl_vrt)
+                opened_by_id[scene["itemId"]] = entry
+                opened.append(entry)
+                return entry
 
             with rasterio.open(temporary, "w", **profile) as dst:
                 dst.update_tags(
@@ -401,28 +551,31 @@ def _build_strip(task: dict) -> dict:
                         # later SCL-clear scene agrees in colour
                         # (diff <= 30 per channel).  Clouds and their
                         # shadows move between acquisitions, real
-                        # ground does not.  Two candidate slots plus
-                        # latest-wins replacement of the second slot
-                        # cover a cloud candidate arriving before the
+                        # ground does not.  Three candidate slots
+                        # (cloud, shadow and stable ground can all
+                        # be present at once; two slots let cloud
+                        # and shadow evict the ground pair) plus
+                        # latest-wins replacement of the last slot
+                        # cover candidates arriving before the
                         # stable ground pair.  Unverified pixels stay
                         # transparent and never count as clear.
-                        cand_rgb = [np.zeros((3, h, w), dtype=np.uint8),
-                                    np.zeros((3, h, w), dtype=np.uint8)]
-                        cand_set = [np.zeros((h, w), dtype=bool),
-                                    np.zeros((h, w), dtype=bool)]
-                        cand_agree = [np.zeros((h, w), dtype=np.uint8),
-                                      np.zeros((h, w), dtype=np.uint8)]
-                        cand_core = [np.zeros((h, w), dtype=bool),
-                                     np.zeros((h, w), dtype=bool)]
+                        cand_rgb = [np.zeros((3, h, w), dtype=np.uint8)
+                                    for _ in range(CANDIDATE_SLOTS)]
+                        cand_set = [np.zeros((h, w), dtype=bool)
+                                    for _ in range(CANDIDATE_SLOTS)]
+                        cand_agree = [np.zeros((h, w), dtype=np.uint8)
+                                      for _ in range(CANDIDATE_SLOTS)]
+                        cand_core = [np.zeros((h, w), dtype=bool)
+                                     for _ in range(CANDIDATE_SLOTS)]
                         block_bounds = rasterio.windows.bounds(
                             grid_window, grid_transform)
-                        for scene, _v, _s, visual_vrt, scl_vrt in opened:
-                            unresolved = remaining & ~(
-                                ((cand_agree[0] >= 2)
-                                 | ((cand_agree[0] >= 1) & ~cand_core[0]))
-                                | ((cand_agree[1] >= 2)
-                                   | ((cand_agree[1] >= 1)
-                                      & ~cand_core[1])))
+                        for scene in candidates:
+                            unresolved = remaining.copy()
+                            for slot in range(CANDIDATE_SLOTS):
+                                unresolved &= ~(
+                                    (cand_agree[slot] >= 2)
+                                    | ((cand_agree[slot] >= 1)
+                                       & ~cand_core[slot]))
                             if not unresolved.any():
                                 break
                             fb = scene["bounds"]
@@ -431,6 +584,8 @@ def _build_strip(task: dict) -> dict:
                                     or fb[3] < block_bounds[1]
                                     or fb[1] > block_bounds[3]):
                                 continue
+                            _sc, _v, _s, visual_vrt, scl_vrt = \
+                                open_scene(scene)
                             # Only read the bounding box of the pixels
                             # still unresolved (padded for dilation).
                             rows = np.flatnonzero(unresolved.any(axis=1))
@@ -465,7 +620,7 @@ def _build_strip(task: dict) -> dict:
                             if not suspect.any():
                                 continue
                             diffs = []
-                            for slot in (0, 1):
+                            for slot in range(CANDIDATE_SLOTS):
                                 need = (
                                     suspect
                                     & cand_set[slot][y0:y1, x0:x1]
@@ -481,34 +636,48 @@ def _build_strip(task: dict) -> dict:
                                         agree_now] += 1
                                 else:
                                     diffs.append(None)
-                            store0 = suspect & ~cand_set[0][y0:y1, x0:x1]
-                            if store0.any():
-                                cand_rgb[0][:, y0:y1, x0:x1][:, store0] = \
-                                    values[:, store0]
-                                cand_set[0][y0:y1, x0:x1][store0] = True
-                                cand_core[0][y0:y1, x0:x1][store0] = \
-                                    core[store0]
-                            rest = (
-                                suspect & ~store0
-                                & (cand_agree[0][y0:y1, x0:x1] == 0)
-                                & (cand_agree[1][y0:y1, x0:x1] == 0))
-                            if rest.any() and diffs[0] is not None:
-                                # Second slot: first disagreeing scene,
-                                # replaced by a later scene that also
-                                # disagrees with both slots, so stable
-                                # ground eventually pairs with itself.
-                                store1 = rest & (diffs[0] > 30) & (
-                                    ~cand_set[1][y0:y1, x0:x1]
-                                    | ((diffs[1] > 30)
-                                       if diffs[1] is not None else False))
-                                if store1.any():
-                                    cand_rgb[1][:, y0:y1, x0:x1][
-                                        :, store1] = values[:, store1]
-                                    cand_set[1][y0:y1, x0:x1][store1] = True
-                                    cand_core[1][y0:y1, x0:x1][store1] = \
-                                        core[store1]
-                                    cand_agree[1][y0:y1, x0:x1][store1] = 0
-                        for slot in (0, 1):
+                            # Store into the first empty slot, but
+                            # only where this scene disagrees with
+                            # every occupied slot (agreement was
+                            # already counted above).  When all slots
+                            # are occupied and none has any agreement
+                            # yet, the last slot is replaced so stable
+                            # ground eventually pairs with itself.
+                            disagrees_all = suspect.copy()
+                            for slot in range(CANDIDATE_SLOTS):
+                                if diffs[slot] is not None:
+                                    disagrees_all &= (
+                                        ~cand_set[slot][y0:y1, x0:x1]
+                                        | (diffs[slot] > 30))
+                            stored = np.zeros_like(suspect)
+                            for slot in range(CANDIDATE_SLOTS):
+                                take = (disagrees_all & ~stored
+                                        & ~cand_set[slot][y0:y1, x0:x1])
+                                if take.any():
+                                    cand_rgb[slot][:, y0:y1, x0:x1][
+                                        :, take] = values[:, take]
+                                    cand_set[slot][y0:y1, x0:x1][
+                                        take] = True
+                                    cand_core[slot][y0:y1, x0:x1][
+                                        take] = core[take]
+                                    cand_agree[slot][y0:y1, x0:x1][
+                                        take] = 0
+                                    stored |= take
+                            last = CANDIDATE_SLOTS - 1
+                            replace = disagrees_all & ~stored
+                            for slot in range(CANDIDATE_SLOTS):
+                                replace &= (
+                                    cand_agree[slot][y0:y1, x0:x1] == 0)
+                            if replace.any():
+                                cand_rgb[last][:, y0:y1, x0:x1][
+                                    :, replace] = values[:, replace]
+                                cand_set[last][y0:y1, x0:x1][
+                                    replace] = True
+                                cand_core[last][y0:y1, x0:x1][
+                                    replace] = core[replace]
+                                cand_agree[last][y0:y1, x0:x1][
+                                    replace] = 0
+                        for slot in range(CANDIDATE_SLOTS):
                             # Cloud/shadow-core candidates (Hilal
                             # 2026-12-31: white cumulus and black
                             # shadows still in the .6 pack) need TWO
@@ -814,6 +983,7 @@ def build(args: argparse.Namespace) -> dict:
     audit_path = Path(args.audit)
     audit = json.loads(audit_path.read_text(encoding="utf-8"))
     scenes = prepare_scenes(audit)
+    scenes = scenes + fetch_supplemental_scenes(scenes)
 
     from audit_oman_sources import load_oman_satellite_boundary
     boundary, boundary_release = load_oman_satellite_boundary()

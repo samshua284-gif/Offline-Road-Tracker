@@ -11,7 +11,8 @@ import numpy as np
 from scripts.build_oman_satellite_package import (
     CLOUD_CLASSES, DEFAULT_MINIMUM_CLEAR_COVERAGE_PERCENT, TONE_LUT,
     _encode_jpeg_tile, dilate_mask, fill_low_zoom_tiles, mbtiles_zooms,
-    prepare_scenes, required_clear_coverage, shadow_cloud, spectral_cloud,
+    fetch_supplemental_scenes, prepare_scenes, required_clear_coverage,
+    shadow_cloud, spectral_cloud,
     validate_asset_url,
     validate_pmtiles, window_transform, write_rgba_block,
 )
@@ -77,7 +78,13 @@ class OmanSatellitePackageTests(unittest.TestCase):
         self.assertIn("Single-pass temporal consistency", SCRIPT)
         self.assertIn("cand_agree", SCRIPT)
         self.assertIn("diff <= 30", SCRIPT)
-        self.assertIn("STRIP_CACHE_VERSION = 7", SCRIPT)
+        self.assertIn("STRIP_CACHE_VERSION = 8", SCRIPT)
+        # Run #37 verified-clear 98.9804% missed the 99% gate by
+        # 0.0196 points: supplemental alternates and a third
+        # candidate slot, gate and screens unchanged.
+        self.assertIn("fetch_supplemental_scenes", SCRIPT)
+        self.assertIn("CANDIDATE_SLOTS = 3", SCRIPT)
+        self.assertIn("open_scene(scene)", SCRIPT)
         # Run #33 timed out at 240 minutes: the second pass re-read
         # every other scene for every scene (N^2 remote reads).  Each
         # scene is now read at most once per block; the witness loop
@@ -87,6 +94,30 @@ class OmanSatellitePackageTests(unittest.TestCase):
         self.assertIn('".7"', SCRIPT)
         self.assertIn("radius=5", SCRIPT)
         self.assertIn("shadow_cloud(values)", SCRIPT)
+
+    def test_supplemental_scenes_exclude_primary_and_cap_per_tile(self):
+        import datetime as dt
+        host = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/"
+        def feature(index, cloud):
+            return {
+                "id": f"extra-{index}",
+                "geometry": {"type": "Polygon", "coordinates": [[
+                    [55, 20], [56, 20], [56, 21], [55, 21], [55, 20]]]},
+                "properties": {"eo:cloud_cover": cloud,
+                               "grid:code": "MGRS-40QAA",
+                               "datetime": "2025-01-01T00:00:00Z"},
+                "assets": {"visual": {"href": host + "v.tif"},
+                           "scl": {"href": host + "s.tif"}},
+            }
+        pages = [{"features": [feature(0, 5), feature(1, 10),
+                               feature(2, 80)], "links": []}]
+        primary = [{"itemId": "extra-0", "mgrsTile": "40QAA"}]
+        chosen = fetch_supplemental_scenes(
+            primary, now=dt.datetime(2026, 12, 31,
+                                     tzinfo=dt.timezone.utc),
+            post=lambda body: pages.pop(0))
+        self.assertEqual([c["itemId"] for c in chosen], ["extra-1"])
+
 
     def test_dilate_mask_matches_iterative_chebyshev_dilation(self):
         rng = np.random.default_rng(7)
