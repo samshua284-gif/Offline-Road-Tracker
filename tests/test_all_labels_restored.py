@@ -6,10 +6,10 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text()
 
 class AllLabelsRestored(unittest.TestCase):
     def test_version(self):
-        self.assertIn("versionCode = 181", GRADLE)
-        self.assertIn('versionName = "1.180.0"', GRADLE)
-        self.assertIn('Text("الإصدار 1.180.0")', MAIN)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 206", MANAGER)
+        self.assertIn("versionCode = 183", GRADLE)
+        self.assertIn('versionName = "1.182.0"', GRADLE)
+        self.assertIn('Text("الإصدار 1.182.0")', MAIN)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 208", MANAGER)
 
     def test_label_less_style_never_served_or_cached(self):
         self.assertIn("fun styleHasAllLabels", MAIN)
@@ -29,8 +29,8 @@ class AllLabelsRestored(unittest.TestCase):
         self.assertNotIn("context.cacheDir,\n            \"place-labels-\"", MAIN)
 
     def test_glyphs_complete_and_borrowed(self):
-        self.assertIn("Noto Sans Regular/1536-1791.pbf", MANAGER)
-        self.assertIn("Noto Sans Regular/0-255.pbf", MANAGER)
+        self.assertIn("NotoSansRegular/1536-1791.pbf", MANAGER)
+        self.assertIn("NotoSansRegular/0-255.pbf", MANAGER)
         self.assertIn("!it.name.startsWith(\".\")", MANAGER)
         self.assertIn("localGlyphsDirectory()?.let { glyphsDir ->", MANAGER)
         self.assertIn("glyphsComplete", MAIN)

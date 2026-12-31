@@ -5,9 +5,9 @@ MAIN=(ROOT/'app/src/main/java/com/samshua/offlineroadtracker/MainActivity.kt').r
 GRADLE=(ROOT/'app/build.gradle.kts').read_text()
 class WrittenNameHideShowTest(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionCode = 179',GRADLE)
-        self.assertIn('versionName = "1.178.0"',GRADLE)
-        self.assertIn('Text("الإصدار 1.178.0")',MAIN)
+        self.assertIn('versionCode = 183',GRADLE)
+        self.assertIn('versionName = "1.182.0"',GRADLE)
+        self.assertIn('Text("الإصدار 1.182.0")',MAIN)
     def test_default_visible_persisted_choice(self):
         for text in ('val hidden: Boolean = false','optBoolean("hidden", false)',
                      'put("hidden", place.hidden)','fun setSavedPlaceHidden',
@@ -17,7 +17,7 @@ class WrittenNameHideShowTest(unittest.TestCase):
     def test_hidden_off_map_and_search_shown_back(self):
         self.assertIn('savedPlaces.filter { it.name.isNotBlank() && !it.hidden }',MAIN)
         self.assertIn('.filter { !it.hidden && nameMatches(it.name) }',MAIN)
-        self.assertIn('textFont(arrayOf("Noto Sans Regular"))',MAIN)
+        self.assertIn('textFont(arrayOf("NotoSansRegular"))',MAIN)
     def test_preserved(self):
         for text in ('delay(5000)','heightIn(max = 248.dp)','حذف اسمي','تعديل اسمي'):
             self.assertIn(text,MAIN)

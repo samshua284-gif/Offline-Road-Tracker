@@ -28,22 +28,22 @@ class GlyphFontstackMatch(unittest.TestCase):
             # Proven evidence: internal name is not the requested stack.
             self.assertEqual(stack_name(z.read(name)), "Sans Regular", name)
         self.assertIn("patchGlyphStackName", MANAGER)
-        self.assertIn('val newName = "Noto Sans Regular"', MANAGER)
+        self.assertIn('val newName = "NotoSansRegular"', MANAGER)
 
     def test_every_text_font_is_the_patched_stack(self):
         fonts = set(re.findall(r'text-font"\)\.put\(JSONArray\(\)\.put\("([^"]+)"\)', MANAGER + MAIN))
         fonts |= set(re.findall(r'textFont\(arrayOf\("([^"]+)"\)\)', MAIN))
-        self.assertEqual(fonts, {"Noto Sans Regular"})
+        self.assertEqual(fonts, {"NotoSansRegular"})
 
     def test_ambient_cache_not_disabled_or_cleared(self):
         self.assertNotIn("setMaximumAmbientCacheSize", MAIN)
         self.assertNotIn("clearAmbientCache", MAIN)
 
     def test_rules_and_version_bumped(self):
-        self.assertIn("MAP_LABEL_RULES_VERSION = 206", MANAGER)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 208", MANAGER)
         gradle = (ROOT / "app/build.gradle.kts").read_text()
-        self.assertIn('versionName = "1.180.0"', gradle)
-        self.assertIn("versionCode = 181", gradle)
+        self.assertIn('versionName = "1.182.0"', gradle)
+        self.assertIn("versionCode = 183", gradle)
 
 if __name__ == "__main__":
     unittest.main()

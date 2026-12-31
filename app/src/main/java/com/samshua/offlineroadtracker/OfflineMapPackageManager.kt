@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 207
+internal const val MAP_LABEL_RULES_VERSION = 208
 
 internal class OfflineMapPackageManager(context: Context) {
     private val appContext = context.applicationContext
@@ -559,7 +559,7 @@ internal class OfflineMapPackageManager(context: Context) {
                 val rootDir = File(appContext.filesDir,
                     "bundled-glyphs-v" + MAP_LABEL_RULES_VERSION +
                         "-" + appVersion)
-                val fontDir = File(rootDir, "Noto Sans Regular")
+                val fontDir = File(rootDir, "NotoSansRegular")
                 fun rangeComplete(range: String) =
                     File(fontDir, "$range.pbf").length() > 10_000
                 // Exact verification once per process, never on
@@ -581,7 +581,7 @@ internal class OfflineMapPackageManager(context: Context) {
                     // Proven root cause (2026-12-31 audit): every
                     // bundled glyph PBF carries the internal stack
                     // name "Sans Regular", while every label layer
-                    // requests text-font "Noto Sans Regular".
+                    // requests text-font "NotoSansRegular".
                     // MapLibre keys parsed glyphs by that internal
                     // name, so the requested stack never matches
                     // and geometry draws with zero names. Rewrite
@@ -615,7 +615,7 @@ internal class OfflineMapPackageManager(context: Context) {
                             readVarint(raw, afterTotal + 1)
                         val oldName = String(raw, nameStart, nameLength,
                             Charsets.UTF_8)
-                        val newName = "Noto Sans Regular"
+                        val newName = "NotoSansRegular"
                         if (oldName == newName) return raw
                         val delta = newName.length - nameLength
                         val out = ByteArrayOutputStream()
@@ -725,8 +725,8 @@ internal class OfflineMapPackageManager(context: Context) {
         // an incomplete/staging glyphs folder must never be
         // chosen, or every symbol label silently disappears.
         fun complete(dir: File): Boolean =
-            File(dir, "Noto Sans Regular/1536-1791.pbf").isFile &&
-                File(dir, "Noto Sans Regular/0-255.pbf").isFile
+            File(dir, "NotoSansRegular/1536-1791.pbf").isFile &&
+                File(dir, "NotoSansRegular/0-255.pbf").isFile
         glyphsDirectoryCache?.takeIf { complete(it) }?.let { return it }
         return runCatching {
             synchronized(packageLock) {
@@ -1138,7 +1138,7 @@ internal class OfflineMapPackageManager(context: Context) {
                     .put("text-field", JSONArray().put("coalesce")
                         .put(JSONArray().put("get").put("name_ar"))
                         .put(JSONArray().put("get").put("name")))
-                    .put("text-font", JSONArray().put("Noto Sans Regular"))
+                    .put("text-font", JSONArray().put("NotoSansRegular"))
                     .put("text-size", JSONArray().put("interpolate")
                         .put(JSONArray().put("linear"))
                         .put(JSONArray().put("zoom"))
@@ -1586,7 +1586,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                         // and English stays when no
                                         // translation exists.
                                         .put("text-field", labelTextField)
-                                        .put("text-font", JSONArray().put(label.getString("fontStack")))
+                                        .put("text-font", JSONArray().put(label.getString("fontStack").replace(" ", "")))
                                         .put("text-size", JSONArray().put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
                                         .put(labelMinZoom).put(label.getDouble("textSize"))
@@ -1644,7 +1644,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                             .put("top-right").put("top-left")
                                             .put("bottom-right").put("bottom-left"))
                                         .put("text-radial-offset", 0.85)
-                                        .put("text-max-width", 9.0)
+                                        .put("text-max-width", 14.0)
                                         .put("text-justify", "auto")
                                         .remove("text-anchor")
                                 }
@@ -1784,7 +1784,7 @@ internal class OfflineMapPackageManager(context: Context) {
             if (bundledGlyphs != null) {
                 style.put("glyphs", "file://" + bundledGlyphs.absolutePath + "/{fontstack}/{range}.pbf")
             } else if (manifest.optJSONObject("glyphs") != null &&
-                File(directory, "glyphs/Noto Sans Regular/1536-1791.pbf").isFile) {
+                File(directory, "glyphs/NotoSansRegular/1536-1791.pbf").isFile) {
                 style.put("glyphs", "file://" + directory.absolutePath + "/glyphs/{fontstack}/{range}.pbf")
             } else {
                 // Borrow complete glyphs from any installed pack
@@ -1795,16 +1795,20 @@ internal class OfflineMapPackageManager(context: Context) {
                     style.put("glyphs", "file://" + glyphsDir.absolutePath + "/{fontstack}/{range}.pbf")
                 }
             }
-            // Font faces: every label layer names the one stack
-            // below; the bundled real font draws its Arabic and
-            // Latin characters directly (HarfBuzz shaping), so a
-            // glyph-PBF fetch failure can never again leave an
-            // empty map with no names (field report 2026-12-31).
+            // Font faces: Latin only. MapLibre Native BiDi
+            // already converts Arabic to reversed presentation
+            // forms for the glyph PBFs; letting HarfBuzz shape
+            // that again garbled/reversed every Arabic label
+            // (field screenshot 2026-12-31 11:50). Arabic and
+            // presentation forms therefore fall back to the
+            // bundled glyph PBFs, whose stack name now has no
+            // spaces so the file URL fetches cleanly.
             bundledLabelFontFile()?.let { fontFile ->
                 style.put("font-faces", JSONObject().put(
-                    "Noto Sans Regular",
+                    "NotoSansRegular",
                     JSONArray().put(JSONObject().put(
-                        "url", "file://" + fontFile.absolutePath))))
+                        "url", "file://" + fontFile.absolutePath)
+                        .put("unicode-range", "U+0000-024F"))))
             }
             // Satellite and hybrid must not look the same: satellite is
             // pure imagery carrying labels only (road/street, wadi and

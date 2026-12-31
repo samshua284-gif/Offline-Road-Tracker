@@ -1307,9 +1307,10 @@ private fun RoadTrackerApp(
             (4..12).all { bucket ->
                 json.contains("\"offline-place-labels-" + bucket + "\"")
             } &&
-            json.contains("Noto Sans Regular") &&
+            json.contains("NotoSansRegular") &&
             json.contains("\"font-faces\"") &&
             json.contains("label-font.ttf") &&
+            json.contains("U+0000-024F") &&
             json.contains("\"mapLabelRulesVersion\":" + MAP_LABEL_RULES_VERSION)
     fun lastLayerStyleFile(): java.io.File =
         java.io.File(context.filesDir, "last-offline-layer-style.json")
@@ -3094,7 +3095,7 @@ val installed = stream.use {
         // left only the red pin. This layer named no font, so
         // MapLibre asked the offline glyphs for its default font
         // stack, which the packs do not carry; every other label
-        // layer names the local Noto Sans Regular. Name it here,
+        // layer names the local NotoSansRegular. Name it here,
         // and repair/recreate the layer on every apply so a style
         // reload or layer switch can never leave source without
         // its label layer, at any zoom, above baked labels.
@@ -3110,7 +3111,7 @@ val installed = stream.use {
         overlay.maxZoom = 24f
         overlay.setProperties(
             textField(Expression.get("name")),
-            textFont(arrayOf("Noto Sans Regular")),
+            textFont(arrayOf("NotoSansRegular")),
             textSize(Expression.get("textSize")),
             textColor(Expression.get("color")),
             // Hilal's later order: a light white shadow/halo
@@ -4164,9 +4165,9 @@ val installed = stream.use {
                             .substringBefore("/{fontstack}")
                         val glyphsComplete = glyphsUrl.isNotBlank() &&
                             java.io.File(glyphsDirPath,
-                                "Noto Sans Regular/1536-1791.pbf").isFile &&
+                                "NotoSansRegular/1536-1791.pbf").isFile &&
                             java.io.File(glyphsDirPath,
-                                "Noto Sans Regular/0-255.pbf").isFile
+                                "NotoSansRegular/0-255.pbf").isFile
                         if (!glyphsComplete) {
                             // A missing glyphs directory must not
                             // make the whole layer disappear. Repair
@@ -4199,7 +4200,7 @@ val installed = stream.use {
                                                 .put(JSONArray().put("get").put("minZoom")).put(bucket))
                                             .put("layout", JSONObject()
                                                 .put("text-field", JSONArray().put("get").put("name"))
-                                                .put("text-font", JSONArray().put("Noto Sans Regular"))
+                                                .put("text-font", JSONArray().put("NotoSansRegular"))
                                                 // Zoom interpolate must be the top-level
                                                 // text-size expression; nesting it inside
                                                 // "+" invalidates the whole symbol layer
@@ -9523,7 +9524,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.180.0")
+                        Text("الإصدار 1.182.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

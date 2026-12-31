@@ -25,7 +25,7 @@ def test_bundled_font_is_real_ttf_with_arabic_and_latin():
 
 def test_style_declares_font_faces_for_the_label_stack():
     assert 'style.put("font-faces"' in MANAGER
-    assert '"Noto Sans Regular"' in MANAGER
+    assert '"NotoSansRegular"' in MANAGER
     assert "bundledLabelFontFile()" in MANAGER
     assert '"label-font.ttf"' in MANAGER
     # Versioned no-space extraction path, byte-verified.
@@ -35,6 +35,6 @@ def test_style_declares_font_faces_for_the_label_stack():
 def test_old_styles_without_font_faces_are_rejected():
     assert 'json.contains("\\"font-faces\\"")' in MAIN
     assert 'json.contains("label-font.ttf")' in MAIN
-    assert "MAP_LABEL_RULES_VERSION = 207" in MANAGER
-    assert 'versionName = "1.181.0"' in GRADLE
-    assert "versionCode = 182" in GRADLE
+    assert "MAP_LABEL_RULES_VERSION = 208" in MANAGER
+    assert 'versionName = "1.182.0"' in GRADLE
+    assert "versionCode = 183" in GRADLE
