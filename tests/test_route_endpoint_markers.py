@@ -5,9 +5,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class RouteEndpointMarkers(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.200.0"', GRADLE)
-        self.assertIn("versionCode = 201", GRADLE)
-        self.assertIn("الإصدار 1.200.0", KT)
+        self.assertIn('versionName = "1.201.0"', GRADLE)
+        self.assertIn("versionCode = 202", GRADLE)
+        self.assertIn("الإصدار 1.201.0", KT)
     def test_markers_both_lines(self):
         self.assertIn("fun addRouteEndpointMarkers", KT)
         self.assertIn('"recording-route-endpoints"', KT)
@@ -31,6 +31,16 @@ class RouteEndpointMarkers(unittest.TestCase):
         self.assertIn("style.getLayer(id)?.let { style.removeLayer(it) }", KT)
         self.assertIn("style.removeImage(imageId)", KT)
         self.assertIn("canvas.drawRect(4f, 4f, 32f, 32f, paint)", KT)
+    def test_square_outside_tip(self):
+        # Centre offset 6.5px outward (19.5 * iconSize 0.333),
+        # rotated to the outward bearing at each tip, so the
+        # square is attached just outside the line end.
+        self.assertIn('addNumberProperty("outwardBearing"', KT)
+        self.assertIn("routeBearingDegrees(startInner!!, points.first())", KT)
+        self.assertIn("routeBearingDegrees(endInner!!, points.last())", KT)
+        self.assertIn('iconRotationAlignment("map")', KT)
+        self.assertIn("iconOffset(arrayOf(0f, -19.5f))", KT)
+        self.assertAlmostEqual(19.5 * 0.333, 6.5, places=1)
     def test_notice_near_marker(self):
         self.assertIn("routeEndpointNoticeX = endpointScreenX", KT)
         self.assertIn("routeEndpointNoticeY = endpointScreenY", KT)

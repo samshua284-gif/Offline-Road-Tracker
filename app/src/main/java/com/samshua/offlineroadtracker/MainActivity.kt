@@ -131,6 +131,9 @@ import org.maplibre.android.style.layers.PropertyFactory.iconImage
 import org.maplibre.android.style.layers.PropertyFactory.iconSize
 import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
+import org.maplibre.android.style.layers.PropertyFactory.iconOffset
+import org.maplibre.android.style.layers.PropertyFactory.iconRotate
+import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
@@ -2406,22 +2409,42 @@ val installed = stream.use {
     // target, above every layer and below the blue dot, with an
     // orange target ring. Dashed orange so it never reads as a
     // recorded route or a road.
-    // Start/end markers attached at both ends of a drawn route
-    // line: a clearly visible square moderately wider than
-    // the 5-wide line (12), green «بداية», red «نهاية»,
-    // below the blue dot.
+    // Start/end markers attached just outside both ends of a
+    // drawn route line: a clearly visible square moderately
+    // wider than the 5-wide line (12), green «بداية», red
+    // «نهاية», below the blue dot.
     fun addRouteEndpointMarkers(
         style: Style, sourceId: String, points: List<LatLng>
     ) {
+        // Outward bearing at each tip: from the first distinct
+        // inner point toward the start, and from the last
+        // distinct inner point toward the end. The square is
+        // rotated to that bearing and offset outward, so it
+        // sits attached just outside the line tip.
+        val startInner = if (points.size >= 2)
+            points.firstOrNull { it != points.first() } ?: points[1]
+            else null
+        val endInner = if (points.size >= 2)
+            points.lastOrNull { it != points.last() }
+                ?: points[points.size - 2]
+            else null
         val features = if (points.size >= 2) listOf(
             org.maplibre.geojson.Feature.fromGeometry(
                 org.maplibre.geojson.Point.fromLngLat(
                     points.first().longitude, points.first().latitude)
-            ).apply { addStringProperty("endpoint", "start") },
+            ).apply {
+                addStringProperty("endpoint", "start")
+                addNumberProperty("outwardBearing",
+                    routeBearingDegrees(startInner!!, points.first()))
+            },
             org.maplibre.geojson.Feature.fromGeometry(
                 org.maplibre.geojson.Point.fromLngLat(
                     points.last().longitude, points.last().latitude)
-            ).apply { addStringProperty("endpoint", "end") }
+            ).apply {
+                addStringProperty("endpoint", "end")
+                addNumberProperty("outwardBearing",
+                    routeBearingDegrees(endInner!!, points.last()))
+            }
         ) else emptyList()
         val collection =
             org.maplibre.geojson.FeatureCollection.fromFeatures(features)
@@ -2431,9 +2454,12 @@ val installed = stream.use {
         fun addMarkerLayer(id: String, kind: String, color: String) {
             // Square marker: 36px bitmap at iconSize 1/3 draws a
             // 12-wide square, moderately above the 5-wide route
-            // line and clearly visible, attached at the line
-            // end. White edge keeps it readable on satellite
-            // and terrain.
+            // line and clearly visible. iconOffset is multiplied
+            // by iconSize, so -19.5 moves the centre 6.5px
+            // outward along the rotated bearing: the inner edge
+            // touches the line tip and the square sits outside
+            // it by a little. White edge keeps it readable on
+            // satellite and terrain.
             val imageId = "route-endpoint-square-" + kind
             // Replace any smaller square cached in a saved style.
             runCatching { style.removeImage(imageId) }
@@ -2453,7 +2479,12 @@ val installed = stream.use {
             style.getLayer(id)?.let { style.removeLayer(it) }
             val layer = SymbolLayer(id, sourceId).withProperties(
                 iconImage(imageId), iconSize(0.333f),
-                iconAllowOverlap(true), iconIgnorePlacement(true)
+                iconAllowOverlap(true), iconIgnorePlacement(true),
+                iconRotationAlignment("map"),
+                iconRotate(
+                    org.maplibre.android.style.expressions.Expression
+                        .get("outwardBearing")),
+                iconOffset(arrayOf(0f, -19.5f))
             )
             layer.setFilter(
                 org.maplibre.android.style.expressions.Expression.eq(
@@ -9803,7 +9834,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.200.0")
+                        Text("الإصدار 1.201.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
