@@ -6,9 +6,9 @@ GRADLE = (ROOT/"app/build.gradle.kts").read_text()
 
 class InstantDistanceMetres(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.206.0"', GRADLE)
-        self.assertIn("versionCode = 207", GRADLE)
-        self.assertIn("الإصدار 1.206.0", MAIN)
+        self.assertIn('versionName = "1.207.0"', GRADLE)
+        self.assertIn("versionCode = 208", GRADLE)
+        self.assertIn("الإصدار 1.207.0", MAIN)
     def test_counted_from_instant_smoothed_dot(self):
         self.assertIn("var instantDistanceBase = tripDistanceTargetMeters", MAIN)
         self.assertIn("val segment = routeDistanceMeters(", MAIN)

@@ -598,6 +598,18 @@ internal fun travelBearing(
     }
     return null
 }
+// Recording heading from the first seconds (Hilal: the first
+// 10 seconds the route was reversed, then flipped correct).
+// The old heading measured from routePoints, which at a new
+// recording start can still hold the previous saved route, so
+// the bearing from a stale point to him faced the map backward
+// until the service points replaced it. True direction only:
+// the GPS course while actually moving, else travel measured
+// over the instant smoothed points of THIS recording from 6 m
+// behind him. Never a stale route point.
+internal fun recordingHeadingBearing(
+    courseBearing: Double?, travelPoints: List<LatLng>, point: LatLng
+): Double? = courseBearing ?: travelBearing(travelPoints, point, 6.0)
 // Heading while returning along a saved route. Normally face the
 // return route ahead (backward along the recorded route). But when
 // Hilal actually walks against that return direction, face his
@@ -1555,6 +1567,16 @@ private fun RoadTrackerApp(
     // older profile fix, snapping the dot and line head back
     // every second - the rubber dance in Hilal's video.
     var lastInstantDotAtMs by remember { mutableLongStateOf(0L) }
+    // True GPS course while moving and this recording's instant
+    // travel points: the heading source for the first seconds.
+    var liveCourseBearing by remember { mutableStateOf<Double?>(null) }
+    var recordingTravelPoints by remember {
+        mutableStateOf<List<LatLng>>(emptyList())
+    }
+    // After arriving at the start on return, the dot keeps
+    // moving live beyond the start instead of freezing there
+    // when the return listener stops (Hilal 2026-12-31).
+    var liveDotAfterReturn by remember { mutableStateOf(false) }
     var returnLastSpokenKey by remember { mutableStateOf("") }
     var returnLastSpokenAt by remember { mutableLongStateOf(0L) }
     // Hilal's next step: direction to a chosen point/place along
@@ -2722,6 +2744,7 @@ val installed = stream.use {
         returnNearestIndex = 0; returnLastSpokenKey = ""; returnLastSpokenAt = 0L
         returnProgressArcMeters = null; returnProgressPoint = null
         recordingFollowZoomDone = false; tripPanelExpanded = false; selectedTrip = null
+        liveDotAfterReturn = false
         returnStatus = if (voiceAvailable)
             "الرجوع بالمسار يعمل دون إنترنت، بانتظار إشارة الموقع"
         else "الرجوع بالمسار يعمل دون إنترنت، والصوت العربي غير جاهز على الجهاز"
@@ -2773,6 +2796,9 @@ val installed = stream.use {
             navigationVoice("وصلت إلى بداية المسار «" +
                 arrivedName.ifBlank { "المحفوظ" } + "»")
             stopReturnGuidance(speak = false)
+            // Arrival ends guidance, not the dot: it keeps
+            // moving live beyond the start point.
+            liveDotAfterReturn = true
             locationMessage = "وصلت إلى بداية المسار «" +
                 arrivedName.ifBlank { "المحفوظ" } + "»"; return
         }
@@ -2909,6 +2935,7 @@ val installed = stream.use {
         goToPaused = false; goToVoiceArmed = false; goToDrawPoint = null
         goToLastSpokenKey = ""; goToLastSpokenAt = 0L
         recordingFollowZoomDone = false; tripPanelExpanded = false
+        liveDotAfterReturn = false
         selectedMapCoordinate = null; offlineSearchResults = emptyList()
         showSavedPlaces = false; showSettings = false
         goToStatus = "اتجاه " + goToTravelMode.arabicLabel + " إلى " +
@@ -5997,6 +6024,14 @@ val installed = stream.use {
                     val smoothed = dotSmoother.update(fix)
                     currentLocationPoint = smoothed
                     lastInstantDotAtMs = System.currentTimeMillis()
+                    if (location.hasBearing() && location.hasSpeed() &&
+                        location.speed >= 0.5f
+                    ) liveCourseBearing = location.bearing.toDouble()
+                    val travelHistory = recordingTravelPoints
+                    if (travelHistory.isEmpty() ||
+                        routeDistanceMeters(travelHistory.last(), smoothed) >= 2.0
+                    ) recordingTravelPoints =
+                        (travelHistory + smoothed).takeLast(40)
                     val previousPoint = instantPreviousPoint
                     if (previousPoint != null) {
                         val segment = routeDistanceMeters(
@@ -6078,6 +6113,63 @@ val installed = stream.use {
         val point = returnLocationPoint ?: return@LaunchedEffect
         if (returnGuidanceTrip != null) updateReturnGuidance(point)
     }
+    // Live dot after return arrival: guidance has stopped, but
+    // Hilal keeps walking beyond the start and the dot must
+    // keep moving with him, never freeze at the start point.
+    DisposableEffect(liveDotAfterReturn) {
+        if (!liveDotAfterReturn) { onDispose { } } else {
+            val manager = context.getSystemService(LocationManager::class.java)
+            val filter = StableLocationFilter()
+            val smoother = DisplayLocationSmoother()
+            currentLocationPoint?.let {
+                smoother.seed(it, System.currentTimeMillis())
+            }
+            val listener = android.location.LocationListener { location ->
+                val fix = stableLocationFix(location)
+                if (fix != null && filter.accept(
+                        fix, System.currentTimeMillis())
+                ) currentLocationPoint = smoother.update(fix)
+            }
+            val providers = mutableListOf(LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER)
+            if (android.os.Build.VERSION.SDK_INT >= 31)
+                providers.add(LocationManager.FUSED_PROVIDER)
+            val enabledProviders = providers.filter { provider ->
+                runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+            }.ifEmpty { providers }
+            enabledProviders.forEach { provider ->
+                runCatching { manager.requestLocationUpdates(provider, 500L, 0f,
+                    listener, android.os.Looper.getMainLooper()) }
+            }
+            onDispose {
+                runCatching { manager.removeUpdates(listener) }
+                filter.reset(); smoother.reset()
+            }
+        }
+    }
+    // Keep the live dot in view after arrival: recentre only
+    // when he walks toward a screen edge, bearing/zoom kept.
+    LaunchedEffect(currentLocationPoint, liveDotAfterReturn) {
+        if (!liveDotAfterReturn) return@LaunchedEffect
+        val map = mapInstance ?: return@LaunchedEffect
+        val point = currentLocationPoint ?: return@LaunchedEffect
+        if (map.width <= 0 || map.height <= 0) return@LaunchedEffect
+        val screen = runCatching {
+            map.projection.toScreenLocation(point)
+        }.getOrNull() ?: return@LaunchedEffect
+        if (screen.x < map.width * 0.15f || screen.x > map.width * 0.85f ||
+            screen.y < map.height * 0.15f || screen.y > map.height * 0.85f
+        ) {
+            map.animateCamera(
+                org.maplibre.android.camera.CameraUpdateFactory
+                    .newCameraPosition(
+                        org.maplibre.android.camera.CameraPosition
+                            .Builder(map.cameraPosition)
+                            .target(point).build()
+                    ), 700
+            )
+        }
+    }
     DisposableEffect(goToTargetPoint) {
         if (goToTargetPoint == null) { onDispose { } } else {
             val manager = context.getSystemService(LocationManager::class.java)
@@ -6136,7 +6228,11 @@ val installed = stream.use {
                 routeVisible = true
                 appPreferences.edit().putBoolean("route_visible", true).apply()
             }
-            if (active && !tripRecording) { recordingFollowZoomDone = false; tripPanelExpanded = false }
+            if (active && !tripRecording) {
+                recordingFollowZoomDone = false; tripPanelExpanded = false
+                liveCourseBearing = null; recordingTravelPoints = emptyList()
+                liveDotAfterReturn = false
+            }
             tripRecording = active
             // The recording service publishes every fix: the blue dot
             // follows the recording itself, not only a location search.
@@ -6266,7 +6362,7 @@ val installed = stream.use {
     // expanded height so a taller expanded panel recentres the
     // dot above it; not keyed on the live panel height, whose
     // measurement updates must not restart the camera.
-    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, returnTravelPoints, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, mapStyleTick, tripPanelExpandedHeightPx, tripPanelHeightPx, tripPanelExpanded) {
+    LaunchedEffect(mapInstance, currentLocationPoint, tripRecording, tripPaused, routePoints, returnGuidanceTrip, returnNearestIndex, returnTravelPoints, goToTargetPoint, goToPaused, goToRoutePoints, goToNearestIndex, liveCourseBearing, recordingTravelPoints, mapStyleTick, tripPanelExpandedHeightPx, tripPanelHeightPx, tripPanelExpanded) {
         val map = mapInstance ?: return@LaunchedEffect
         val point = currentLocationPoint ?: return@LaunchedEffect
         map.style?.let { style ->
@@ -6305,7 +6401,8 @@ val installed = stream.use {
             ) ?: goToTargetPoint?.takeIf {
                 routeDistanceMeters(point, it) >= 10.0
             }?.let { routeBearingDegrees(point, it) }
-            else -> travelBearing(routePoints, point)
+            else -> recordingHeadingBearing(
+                liveCourseBearing, recordingTravelPoints, point)
         }
         // First heading-up frame of a trip turns straight to the
         // route direction (smoothly animated below), never easing
@@ -6322,8 +6419,14 @@ val installed = stream.use {
             else previousBearing?.let { smoothHeadingBearing(it, desired) }
                 ?: desired
         } ?: (previousBearing ?: map.cameraPosition.bearing)
-        val zoom = if (firstHeadingFrame) {
+        // The first heading frame is consumed only once a true
+        // desired bearing exists; consuming it blind anchored
+        // the map on a stale/reversed bearing for the first
+        // seconds until travel finally flipped it correct.
+        val zoom = if (firstHeadingFrame && desiredBearing != null) {
             recordingFollowZoomDone = true
+            maxOf(map.cameraPosition.zoom, 15.0)
+        } else if (firstHeadingFrame) {
             maxOf(map.cameraPosition.zoom, 15.0)
         } else map.cameraPosition.zoom
         val density = context.resources.displayMetrics.density
@@ -7889,23 +7992,11 @@ val installed = stream.use {
                                 }
                             }
                             }
-                            if (!tripRecording && returnGuidanceTrip == null && goToTargetPoint == null && displayedSavedTrip != null && routePoints.size >= 2) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    OutlinedButton(
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = Color(0xFFC62828)
-                                        ),
-                                        onClick = {
-                                            tripPendingDelete = displayedSavedTrip
-                                            showDeleteRouteDialog = true
-                                        }
-                                    ) { Text("حذف المسار", maxLines = 1) }
-                                }
-                            }
+                            // No delete button in this panel
+                            // (Hilal: it appeared after return
+                            // arrival beside the start button).
+                            // Deleting a saved route stays in
+                            // its details, list and Settings.
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -9992,7 +10083,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.206.0")
+                        Text("الإصدار 1.207.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
