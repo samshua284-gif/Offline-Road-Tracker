@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 227
+internal const val MAP_LABEL_RULES_VERSION = 228
 
 // Per-launch stamp for label resource URLs. Field report
 // 2026-12-31: labels draw on the first open after an update,
@@ -938,9 +938,12 @@ internal class OfflineMapPackageManager(context: Context) {
             // alpha: outside Oman inside the pack rectangle is opaque
             // black (or pale on terrain). This sea-coloured mask with
             // an Oman-shaped hole covers that rectangle outside Oman;
-            // neighbouring land is drawn over it. The mask fades out
-            // by zoom 12 so the simplified 1:110m border never cuts
-            // real coastal imagery when zoomed in.
+            // neighbouring land is drawn over it. The mask stays fully
+            // opaque to zoom 12.5 (fading from zoom 9 let the pack
+            // black sea show through as a black wedge/strip on
+            // Hilal phone 2027-01-01) and is gone by zoom 14, so
+            // the simplified 1:110m border never cuts real coastal
+            // imagery at deep zoom.
             layers += JSONObject().put("id", "outside-oman-mask")
                 .put("type", "fill").put("source", "world-base")
                 .put("filter", filter("==", filter("get", "kind"),
@@ -949,7 +952,7 @@ internal class OfflineMapPackageManager(context: Context) {
                     .put("fill-opacity", JSONArray().put("interpolate")
                         .put(JSONArray().put("linear"))
                         .put(JSONArray().put("zoom"))
-                        .put(9.0).put(1.0).put(12.0).put(0.0)))
+                        .put(12.5).put(1.0).put(14.0).put(0.0)))
         }
         // Land fill comes from its own low-zoom source (maxzoom 6,
         // declared where the source is added): its tiles are already
@@ -986,10 +989,12 @@ internal class OfflineMapPackageManager(context: Context) {
             // The simplified mask hole sits inland of the real
             // coast in places, leaving the pack's opaque black
             // sea as a black strip along the shore (field
-            // screenshot 2027-01-01). A sea-coloured cover line
-            // on the Oman boundary, widest at country zoom and
-            // gone by zoom 12, paints over that strip while the
-            // real coastal imagery takes over when zoomed in.
+            // screenshot 2027-01-01, still there in 1.218.0: the
+            // cover was only 5px and already fading at that zoom).
+            // A sea-coloured cover line on the Oman boundary, wide
+            // and fully opaque to zoom 12.5 and gone by zoom 14,
+            // paints over that strip while the real coastal
+            // imagery takes over when zoomed in.
             layers += JSONObject().put("id", "oman-coast-cover")
                 .put("type", "line").put("source", "world-base")
                 .put("filter", filter("all",
@@ -999,12 +1004,13 @@ internal class OfflineMapPackageManager(context: Context) {
                     .put("line-width", JSONArray().put("interpolate")
                         .put(JSONArray().put("linear"))
                         .put(JSONArray().put("zoom"))
-                        .put(5.0).put(5.0).put(8.0).put(9.0)
-                        .put(10.0).put(5.0).put(12.0).put(0.0))
+                        .put(5.0).put(6.0).put(8.0).put(12.0)
+                        .put(10.0).put(16.0).put(12.0).put(12.0)
+                        .put(14.0).put(0.0))
                     .put("line-opacity", JSONArray().put("interpolate")
                         .put(JSONArray().put("linear"))
                         .put(JSONArray().put("zoom"))
-                        .put(9.0).put(1.0).put(12.0).put(0.0)))
+                        .put(12.5).put(1.0).put(14.0).put(0.0)))
         }
         layers += JSONObject().put("id", "world-boundaries$suffix")
             .put("type", "line").put("source", "world-base")

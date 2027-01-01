@@ -801,27 +801,43 @@ internal class ClearAreaImageryManager(context: Context) {
                 .put(14.0).put(from).put(18.0).put(to)
         val contrast: Any = 0.0
         val saturation: Any = 0.0
-        // Field screenshot 2027-01-01: the widest clear band
-        // drew from zoom 0, so its z10 tiles were scaled down
-        // over the whole-country view as a hard-edged vertical
-        // strip of different colour/detail (and dark sea at the
-        // coast) beside the base imagery. The feather is only
-        // kilometres wide, invisible at country zoom. Fade the
-        // widest band in only as the camera reaches the zoom
-        // its tiles were downloaded for; below that the base
-        // imagery alone draws, continuous at every low zoom.
-        val effectiveOpacity: Any = if (bandZoom <= 12) {
-            JSONArray().put("interpolate")
-                .put(JSONArray().put("linear"))
-                .put(JSONArray().put("zoom"))
-                .put(9.5).put(0.0).put(11.0).put(opacity)
-        } else opacity
+        // Field screenshots 2027-01-01, still in 1.218.0: the
+        // downloaded rectangle printed as a hard-edged vertical
+        // strip of different colour/detail beside the base
+        // imagery at country/medium zoom. The 9.5-to-11 fade of
+        // 1.217.0 was not enough: the screenshot sits inside that
+        // fade, and the next band up drew at full opacity from
+        // zoom 12, so its own rectangle edge printed too. The
+        // feather is at most 1.5 km, a few pixels at those zooms,
+        // so no fade window there can hide the colour step.
+        // Gate EVERY clear band, light and sharp alike: nothing
+        // draws below zoom 12.5, where the base 10 m imagery
+        // alone is continuous, then the downloaded imagery
+        // fades in to full strength by zoom 14, where the
+        // feather spans tens of pixels and deep detail is what
+        // the download is for. No strip at any zoom, in
+        // satellite and hybrid alike (same layersJson).
+        val effectiveOpacity: Any = JSONArray().put("interpolate")
+            .put(JSONArray().put("linear"))
+            .put(JSONArray().put("zoom"))
+            .put(12.5).put(0.0).put(14.0).put(opacity)
+        val gatedMinZoom = maxOf(
+            minZoom ?: (bandZoom - 1).toDouble(), 12.5
+        )
         return JSONObject()
             .put("id", id)
             .put("type", "raster")
             .put("source", source)
-            .put("minzoom", minZoom ?: if (bandZoom <= 12) 9.5 else (bandZoom - 1).toDouble())
-            .also { layer -> maxZoom?.let { layer.put("maxzoom", it) } }
+            .put("minzoom", gatedMinZoom)
+            .also { layer ->
+                // Sharp windows below the gate would invert
+                // (minzoom above maxzoom); extend their top to
+                // the gate so the style stays valid and they
+                // simply join the fade-in.
+                maxZoom?.let {
+                    layer.put("maxzoom", maxOf(it, gatedMinZoom + 0.5))
+                }
+            }
             .put(
                 "paint", JSONObject()
                     .put("raster-opacity", effectiveOpacity)

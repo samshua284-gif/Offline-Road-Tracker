@@ -8,14 +8,14 @@ class T(unittest.TestCase):
     def test_partial_real_tiles_drawn_and_migrated(self):
         self.assertIn('it.tileCount > 0 && it.east > it.west',M)
         self.assertIn('clearAreas.filter { it.tileCount > 0 }',A)
-        self.assertIn('FEATHER_VERSION = 7',M)
+        self.assertIn('FEATHER_VERSION = 8',M)
         self.assertIn('area.tileCount > 0 && area.east > area.west',M)
     def test_pale_ground_not_erased(self):
         self.assertFalse(cloud(187,183,174))
         self.assertFalse(cloud(149,134,113))
         self.assertTrue(cloud(220,222,225))
         self.assertIn('substantialCloud',M)
-        self.assertIn('val shadowOnly = false',M)
+        self.assertIn('substantialCloud && nearCloud[i] && isShadowPixel(pixels[i])',M)
     def test_seam_and_colour(self):
         self.assertIn('(sideKm * 0.08).coerceIn(0.25, 1.5)',M)
         self.assertIn('(d + featherKm) / (2.0 * featherKm)',M)
@@ -24,6 +24,6 @@ class T(unittest.TestCase):
         self.assertIn('val saturation: Any = 0.0',M)
         self.assertIn('"raster-opacity", effectiveOpacity',M)
     def test_version(self):
-        self.assertIn('versionName = "1.217.0"',G)
-        self.assertIn('versionCode = 218',G)
+        self.assertIn('versionName = "1.219.0"',G)
+        self.assertIn('versionCode = 220',G)
 if __name__=='__main__': unittest.main()
