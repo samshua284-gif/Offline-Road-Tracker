@@ -5,9 +5,9 @@ GRADLE = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
 
 class RoadNameFonts(unittest.TestCase):
     def test_version_and_style_cache_invalidated(self):
-        self.assertIn("versionCode = 215", GRADLE)
-        self.assertIn('versionName = "1.214.0"', GRADLE)
-        self.assertIn("MAP_LABEL_RULES_VERSION = 223", BASE)
+        self.assertIn("versionCode = 216", GRADLE)
+        self.assertIn('versionName = "1.215.0"', GRADLE)
+        self.assertIn("MAP_LABEL_RULES_VERSION = 224", BASE)
 
     def test_road_labels_only_larger_dark_haloed(self):
         self.assertIn('label.getString("sourceLayer") == "roads"', BASE)

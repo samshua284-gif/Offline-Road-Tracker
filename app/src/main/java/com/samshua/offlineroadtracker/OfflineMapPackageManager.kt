@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 223
+internal const val MAP_LABEL_RULES_VERSION = 224
 
 // Per-launch stamp for label resource URLs. Field report
 // 2026-12-31: labels draw on the first open after an update,
@@ -82,6 +82,7 @@ internal class OfflineMapPackageManager(context: Context) {
     private val glyphsExtractionLock: Any
         get() = GLYPHS_LOCKS.computeIfAbsent(root.canonicalPath) { Any() }
     @Volatile private var worldBaseFile: File? = null
+    @Volatile private var missingRoadsFile: File? = null
 
     // The world base is referenced as a local file, never inlined
     // into every layer style: inlining put ~223 KB of GeoJSON into
@@ -110,6 +111,90 @@ internal class OfflineMapPackageManager(context: Context) {
         }
         "file://" + file.absolutePath
     }.getOrNull()
+
+    // Missing main/secondary Oman roads supplement: real OpenStreetMap
+    // geometry/names from the Geofabrik GCC extract retrieved
+    // 2027-01-01, clipped to the geoBoundaries Oman ADM0 polygon and
+    // deduplicated by OSM way ID against the installed HOT Oman roads
+    // source (2026-11-04). 734 segments absent from that source:
+    // motorway/trunk/primary/secondary/tertiary and their links.
+    // Bundled in the app so they appear offline in all four layers
+    // with no pack re-download; no road is invented.
+    private fun missingRoadsData(): Any? = runCatching {
+        val file = missingRoadsFile ?: run {
+            val target = File(appContext.filesDir, "oman-missing-roads.geojson")
+            val assetLength = runCatching {
+                appContext.assets.openFd("oman-missing-roads.geojson").use { it.length }
+            }.getOrDefault(-1L)
+            if (!target.isFile || target.length() != assetLength) {
+                val tmp = File(appContext.filesDir, "oman-missing-roads.geojson.tmp")
+                appContext.assets.open("oman-missing-roads.geojson").use { input ->
+                    tmp.outputStream().buffered().use { input.copyTo(it) }
+                }
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true); tmp.delete()
+                }
+            }
+            target.also { missingRoadsFile = it }
+        }
+        "file://" + file.absolutePath
+    }.getOrNull()
+
+    private fun missingRoadLayers(): List<JSONObject> {
+        fun expr(vararg values: Any): JSONArray {
+            val out = JSONArray(); values.forEach { out.put(it) }; return out
+        }
+        val width = expr("match", expr("get", "highway"),
+            "motorway", 4.6, "motorway_link", 3.5,
+            "trunk", 4.0, "trunk_link", 3.2,
+            "primary", 3.5, "primary_link", 2.8,
+            "secondary", 2.8, "secondary_link", 2.4,
+            "tertiary", 2.2, "tertiary_link", 1.9, 2.2)
+        val color = expr("match", expr("get", "highway"),
+            "motorway", "#D66A45", "motorway_link", "#D98A68",
+            "trunk", "#E39A52", "trunk_link", "#E5B078",
+            "primary", "#E7B85C", "primary_link", "#EBCB82",
+            "secondary", "#F0D99A", "secondary_link", "#F2E2B8",
+            "tertiary", "#F5E8C8", "tertiary_link", "#F5E8C8", "#F5E8C8")
+        val name = expr("coalesce",
+            expr("get", "name_ar"), expr("get", "name"),
+            expr("get", "name_en"), expr("get", "ref"), "")
+        return listOf(
+            JSONObject().put("id", "oman-missing-road-casing")
+                .put("type", "line").put("source", "oman-missing-roads")
+                .put("minzoom", 6.0)
+                .put("layout", JSONObject().put("line-cap", "round")
+                    .put("line-join", "round"))
+                .put("paint", JSONObject().put("line-color", "#B8B2A6")
+                    .put("line-width", expr("+", width, 1.65))
+                    .put("line-opacity", 0.82)),
+            JSONObject().put("id", "oman-missing-road-lines")
+                .put("type", "line").put("source", "oman-missing-roads")
+                .put("minzoom", 6.0)
+                .put("layout", JSONObject().put("line-cap", "round")
+                    .put("line-join", "round"))
+                .put("paint", JSONObject().put("line-color", color)
+                    .put("line-width", width).put("line-opacity", 1.0)),
+            JSONObject().put("id", "oman-missing-road-names")
+                .put("type", "symbol").put("source", "oman-missing-roads")
+                .put("minzoom", 7.0)
+                .put("filter", expr("!=", name, ""))
+                .put("layout", JSONObject()
+                    .put("symbol-placement", "line")
+                    .put("text-field", name)
+                    .put("text-font", JSONArray().put("NotoSansRegular"))
+                    .put("text-size", expr("interpolate",
+                        expr("linear"), expr("zoom"),
+                        7.0, 13.5, 11.0, 15.0, 14.0, 17.0))
+                    .put("text-keep-upright", true)
+                    .put("text-max-angle", 35)
+                    .put("symbol-spacing", 300)
+                    .put("text-padding", 4))
+                .put("paint", JSONObject()
+                    .put("text-color", "#1F1A14")
+                    .put("text-halo-color", "#FFFFFF")
+                    .put("text-halo-width", 2.6)))
+    }
     private val packageLock: Any
         get() = INSTALL_LOCKS.computeIfAbsent(root.canonicalPath) { Any() }
 
@@ -1812,6 +1897,16 @@ internal class OfflineMapPackageManager(context: Context) {
             // clear area; the mask fades out by zoom 12.
             if (installed.layerType in setOf("satellite", "hybrid", "terrain")) {
                 worldBaseLayers(aboveImagery = true).forEach { layers.put(it) }
+            }
+            // Missing main/secondary roads above imagery/relief and
+            // below the collected labels; the road-style overlay copy
+            // carries them to hybrid/terrain geometry and satellite
+            // names, so all four layers gain them offline.
+            missingRoadsData()?.let { data ->
+                sources.put("oman-missing-roads", JSONObject()
+                    .put("type", "geojson").put("data", data)
+                    .put("attribution", "© OpenStreetMap contributors"))
+                missingRoadLayers().forEach { layers.put(it) }
             }
             // All labels render above all geometry, most important first,
             // so place names win collisions over minor labels.

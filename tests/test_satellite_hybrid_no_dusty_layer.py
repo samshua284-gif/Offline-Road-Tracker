@@ -5,8 +5,8 @@ CLEAR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/ClearAreaImageryMa
 GRADLE=(ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 class T(unittest.TestCase):
  def test_version_and_style_cache_invalidated(self):
-  self.assertIn("versionCode = 215",GRADLE);self.assertIn('versionName = "1.214.0"',GRADLE)
-  self.assertIn("MAP_LABEL_RULES_VERSION = 223",BASE)
+  self.assertIn("versionCode = 216",GRADLE);self.assertIn('versionName = "1.215.0"',GRADLE)
+  self.assertIn("MAP_LABEL_RULES_VERSION = 224",BASE)
  def test_base_natural_clear_colours(self):
   self.assertIn('.put("raster-opacity",\n                                    1.0)',BASE)
   self.assertIn(".put(14.0).put(0.38).put(18.0).put(0.22)",BASE)
