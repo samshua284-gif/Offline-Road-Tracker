@@ -22,8 +22,8 @@ class T(unittest.TestCase):
         self.assertIn('rawBounds[0] - tileDegrees',M)
         self.assertIn('val contrast: Any = 0.0',M)
         self.assertIn('val saturation: Any = 0.0',M)
-        self.assertIn('"raster-opacity", opacity',M)
+        self.assertIn('"raster-opacity", effectiveOpacity',M)
     def test_version(self):
-        self.assertIn('versionName = "1.216.0"',G)
-        self.assertIn('versionCode = 217',G)
+        self.assertIn('versionName = "1.217.0"',G)
+        self.assertIn('versionCode = 218',G)
 if __name__=='__main__': unittest.main()

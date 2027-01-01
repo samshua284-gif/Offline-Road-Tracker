@@ -4570,8 +4570,12 @@ val installed = stream.use {
                             var insertAt = allLayers.length()
                             for (i in 0 until allLayers.length()) {
                                 val id = allLayers.getJSONObject(i).optString("id")
-                                if (id == "world-boundaries-above") {
-                                    insertAt = i + 1; break
+                                // Below the outside-Oman mask and
+                                // coast cover, so downloaded sea
+                                // tiles never paint a dark strip
+                                // over the sea mask at the shore.
+                                if (id == "outside-oman-mask") {
+                                    insertAt = i; break
                                 }
                                 if (id == "offline-raster-layer") insertAt = i + 1
                             }

@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 225
+internal const val MAP_LABEL_RULES_VERSION = 226
 
 // Per-launch stamp for label resource URLs. Field report
 // 2026-12-31: labels draw on the first open after an update,
@@ -981,6 +981,30 @@ internal class OfflineMapPackageManager(context: Context) {
                         .put(JSONArray().put("linear"))
                         .put(JSONArray().put("zoom"))
                         .put(4.5).put(0.95).put(6.5).put(0.0)))
+        }
+        if (aboveImagery) {
+            // The simplified mask hole sits inland of the real
+            // coast in places, leaving the pack's opaque black
+            // sea as a black strip along the shore (field
+            // screenshot 2027-01-01). A sea-coloured cover line
+            // on the Oman boundary, widest at country zoom and
+            // gone by zoom 12, paints over that strip while the
+            // real coastal imagery takes over when zoomed in.
+            layers += JSONObject().put("id", "oman-coast-cover")
+                .put("type", "line").put("source", "world-base")
+                .put("filter", filter("all",
+                    filter("==", filter("get", "kind"), "country"),
+                    filter("==", filter("get", "name"), "Oman")))
+                .put("paint", JSONObject().put("line-color", "#A9C9DA")
+                    .put("line-width", JSONArray().put("interpolate")
+                        .put(JSONArray().put("linear"))
+                        .put(JSONArray().put("zoom"))
+                        .put(5.0).put(5.0).put(8.0).put(9.0)
+                        .put(10.0).put(5.0).put(12.0).put(0.0))
+                    .put("line-opacity", JSONArray().put("interpolate")
+                        .put(JSONArray().put("linear"))
+                        .put(JSONArray().put("zoom"))
+                        .put(9.0).put(1.0).put(12.0).put(0.0)))
         }
         layers += JSONObject().put("id", "world-boundaries$suffix")
             .put("type", "line").put("source", "world-base")

@@ -800,16 +800,31 @@ internal class ClearAreaImageryManager(context: Context) {
                 .put(JSONArray().put("zoom"))
                 .put(14.0).put(from).put(18.0).put(to)
         val contrast: Any = 0.0
-val saturation: Any = 0.0
+        val saturation: Any = 0.0
+        // Field screenshot 2027-01-01: the widest clear band
+        // drew from zoom 0, so its z10 tiles were scaled down
+        // over the whole-country view as a hard-edged vertical
+        // strip of different colour/detail (and dark sea at the
+        // coast) beside the base imagery. The feather is only
+        // kilometres wide, invisible at country zoom. Fade the
+        // widest band in only as the camera reaches the zoom
+        // its tiles were downloaded for; below that the base
+        // imagery alone draws, continuous at every low zoom.
+        val effectiveOpacity: Any = if (bandZoom <= 12) {
+            JSONArray().put("interpolate")
+                .put(JSONArray().put("linear"))
+                .put(JSONArray().put("zoom"))
+                .put(9.5).put(0.0).put(11.0).put(opacity)
+        } else opacity
         return JSONObject()
             .put("id", id)
             .put("type", "raster")
             .put("source", source)
-            .put("minzoom", minZoom ?: if (bandZoom <= 12) 0.0 else (bandZoom - 1).toDouble())
+            .put("minzoom", minZoom ?: if (bandZoom <= 12) 9.5 else (bandZoom - 1).toDouble())
             .also { layer -> maxZoom?.let { layer.put("maxzoom", it) } }
             .put(
                 "paint", JSONObject()
-                    .put("raster-opacity", opacity)
+                    .put("raster-opacity", effectiveOpacity)
                     .put("raster-resampling", "linear")
                     .put("raster-fade-duration", 100)
                     .put("raster-contrast", contrast)
