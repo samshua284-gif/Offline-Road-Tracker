@@ -4,7 +4,7 @@ MGR=(ROOT/"app/src/main/java/com/samshua/offlineroadtracker/OfflineMapPackageMan
 GRADLE=(ROOT/"app/build.gradle.kts").read_text(encoding="utf-8")
 class T(unittest.TestCase):
  def test_version(self):
-  self.assertIn("versionCode = 214",GRADLE);self.assertIn('versionName = "1.213.0"',GRADLE)
+  self.assertIn("versionCode = 215",GRADLE);self.assertIn('versionName = "1.214.0"',GRADLE)
  def test_full_opacity_no_fade(self):
   self.assertIn('.put("raster-opacity",\n                                    1.0)',MGR)
   self.assertNotIn('.put(4.5).put(0.0).put(6.5)\n                                    .put(if (installed.layerType == "hybrid")',MGR)

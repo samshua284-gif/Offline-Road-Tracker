@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 222
+internal const val MAP_LABEL_RULES_VERSION = 223
 
 // Per-launch stamp for label resource URLs. Field report
 // 2026-12-31: labels draw on the first open after an update,
@@ -1637,6 +1637,14 @@ internal class OfflineMapPackageManager(context: Context) {
                                         rawLabelBase,
                                         label.getString("sourceLayer")))
                                     .put(normalLabelBase)
+                                // Road names only (Hilal's order): larger,
+                                // dark, strongly haloed Arabic in every
+                                // layer. No letter-spacing: it would break
+                                // Arabic joining. Other labels unchanged.
+                                val isRoadLabel =
+                                    label.getString("sourceLayer") == "roads"
+                                val roadTextSize =
+                                    label.getDouble("textSize") + 2.5
                                 val labelLayer = JSONObject()
                                     .put("id", "offline-label-$assetIndex-" + label.getString("id"))
                                     .put("type", "symbol")
@@ -1654,15 +1662,21 @@ internal class OfflineMapPackageManager(context: Context) {
                                         .put("text-font", JSONArray().put(label.getString("fontStack").replace(" ", "")))
                                         .put("text-size", JSONArray().put("interpolate").put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(labelMinZoom).put(label.getDouble("textSize"))
-                                        .put(16.0).put(label.getDouble("textSize") + 3.0)
-                                        .put(20.0).put(label.getDouble("textSize") + 5.0))
+                                        .put(labelMinZoom).put(
+                                            if (isRoadLabel) roadTextSize
+                                            else label.getDouble("textSize"))
+                                        .put(16.0).put(
+                                            if (isRoadLabel) roadTextSize + 3.5
+                                            else label.getDouble("textSize") + 3.0)
+                                        .put(20.0).put(
+                                            if (isRoadLabel) roadTextSize + 5.5
+                                            else label.getDouble("textSize") + 5.0))
                                         .put("symbol-sort-key", label.getInt("priority"))
                                         .put("symbol-placement", label.optString("placement", "point"))
                                         .put("text-rotation-alignment", label.optString("rotationAlignment",
                                             if (label.optString("placement", "point") == "point") "viewport" else "map"))
                                         .put("text-max-angle", label.optDouble("maxAngle", 45.0))
-                                        .put("symbol-spacing", label.optInt("symbolSpacing", 250))
+                                        .put("symbol-spacing", if (isRoadLabel) maxOf(label.optInt("symbolSpacing", 250), 320) else label.optInt("symbolSpacing", 250))
                                         .put("text-keep-upright", true)
                                         .put("text-anchor", "center")
                                         .put("text-allow-overlap", false)
@@ -1684,12 +1698,14 @@ internal class OfflineMapPackageManager(context: Context) {
                                             // place names placed above them.
                                             label.optString("geometryType") == "Point" &&
                                                 label.getString("sourceLayer") in namedPointLayers -> 30
+                                            isRoadLabel -> 4
                                             else -> minOf(maxOf(label.optInt("textPadding", 1), 2), 4)
                                         }))
                                     .put("paint", JSONObject()
-                                        .put("text-color", label.optString("textColor", "#34312B"))
-                                        .put("text-halo-color", label.optString("haloColor", "#FFF8EC"))
-                                        .put("text-halo-width", if (onImagery) maxOf(label.optDouble("haloWidth", 1.25), 2.0) else label.optDouble("haloWidth", 1.25)))
+                                        .put("text-color", if (isRoadLabel) "#1F1A14" else label.optString("textColor", "#34312B"))
+                                        .put("text-halo-color", if (isRoadLabel) "#FFFFFF" else label.optString("haloColor", "#FFF8EC"))
+                                        .put("text-halo-width", if (isRoadLabel) 2.6 else if (onImagery) maxOf(label.optDouble("haloWidth", 1.25), 2.0) else label.optDouble("haloWidth", 1.25))
+                                        .put("text-halo-blur", if (isRoadLabel) 0.4 else 0.0))
                                 if (label.optString("placement", "point") == "point") {
                                     // Point names sit beside their dot, never
                                     // on it: eight variable anchors let the
