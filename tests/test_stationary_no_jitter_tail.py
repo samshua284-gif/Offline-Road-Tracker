@@ -45,9 +45,9 @@ class Gate:
 
 class StationaryNoJitterTail(unittest.TestCase):
     def test_version(self):
-        self.assertIn('versionName = "1.210.0"', GRADLE)
-        self.assertIn("versionCode = 211", GRADLE)
-        self.assertIn("الإصدار 1.210.0", MAIN)
+        self.assertIn('versionName = "1.211.0"', GRADLE)
+        self.assertIn("versionCode = 212", GRADLE)
+        self.assertIn("الإصدار 1.211.0", MAIN)
     def test_gate_in_both_writers(self):
         self.assertIn("class StationaryMovementGate", FILT)
         self.assertIn("val movementGate = StationaryMovementGate()", MAIN)

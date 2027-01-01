@@ -5937,7 +5937,7 @@ val installed = stream.use {
                 showLocation(lastKnown)
                 locationMessage = "جارٍ تحديث موقعك…"
             } else {
-                notifyLocation("جارٍ تحديد موقعك من أول محاولة…")
+                notifyLocation("جارٍ تحديد موقعك...")
             }
             val handler = android.os.Handler(android.os.Looper.getMainLooper())
             var bestAccuracy = Float.MAX_VALUE
@@ -10122,7 +10122,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.210.0")
+                        Text("الإصدار 1.211.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }
