@@ -10235,7 +10235,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.222.0")
+                        Text("الإصدار 1.223.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

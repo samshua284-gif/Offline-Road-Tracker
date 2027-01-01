@@ -8,7 +8,7 @@ class T(unittest.TestCase):
         # Every band gated, not only the widest: nothing below
         # 12.5, full strength by 14 (1.218.0 strip regression).
         self.assertIn('.put(12.5).put(0.0).put(14.0).put(opacity)',C)
-        self.assertIn('val gatedMinZoom = maxOf(',C)
+        self.assertIn('} else maxOf(',C)
         self.assertIn('minZoom ?: (bandZoom - 1).toDouble(), 12.5',C)
         self.assertIn('.put("minzoom", gatedMinZoom)',C)
         self.assertNotIn('.put(9.5)',C)
@@ -27,8 +27,8 @@ class T(unittest.TestCase):
         self.assertIn('.put(10.0).put(16.0).put(12.0).put(12.0)',O)
     def test_both_layers_and_version(self):
         self.assertIn('layerType in setOf("satellite", "hybrid")',A)
-        self.assertIn('MAP_LABEL_RULES_VERSION = 230',O)
-        self.assertIn('versionName = "1.222.0"',G)
-        self.assertIn('versionCode = 223',G)
-        self.assertIn('Text("الإصدار 1.222.0")',A)
+        self.assertIn('MAP_LABEL_RULES_VERSION = 231',O)
+        self.assertIn('versionName = "1.223.0"',G)
+        self.assertIn('versionCode = 224',G)
+        self.assertIn('Text("الإصدار 1.223.0")',A)
 if __name__=='__main__': unittest.main()

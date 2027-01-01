@@ -553,11 +553,19 @@ internal class ClearAreaImageryManager(context: Context) {
                             ).toLong()
                         }
                     }.getOrDefault(0L)
-                    // Truth from disk, not metadata: a restored area
-                    // whose tiles were deleted lists its real count
-                    // (0) and is never shown complete.
-                    val (actualCount, actualBytes) = actualTiles(dir)
+                    // Whole-Oman backup is indexed by its download
+                    // metadata: scanning its ~968k tiles on every
+                    // satellite/hybrid open froze the app (ANR,
+                    // blank satellite, Hilal 2027-01-01). Small
+                    // areas keep truth-from-disk counts.
+                    val wholeOman = dir.name == WHOLE_OMAN_ID ||
+                        meta.optInt("planVersion", 0) ==
+                        WHOLE_OMAN_PLAN_VERSION ||
+                        isWholeOmanBounds(west, south, east, north)
                     val metaTiles = meta.optLong("tileCount")
+                    val (actualCount, actualBytes) = if (wholeOman) {
+                        metaTiles to meta.optLong("bytes")
+                    } else actualTiles(dir)
                     val verifiedComplete = meta.optBoolean("complete") &&
                         actualCount > 0 && metaTiles > 0 && actualCount >= metaTiles
                     found.add(
@@ -776,6 +784,16 @@ internal class ClearAreaImageryManager(context: Context) {
      */
     fun sourcesJson(area: ClearAreaInfo): JSONObject {
         val sources = JSONObject()
+        if (isWholeOman(area)) {
+            // One lazy indexed raster: MapLibre requests only
+            // viewport tiles. Seven stacked bands over ~968k
+            // files thrashed cache and satellite never opened.
+            sources.put(
+                featherSourceId(area.id, WHOLE_OMAN_MAX_ZOOM),
+                sourceJson(area, WHOLE_OMAN_MAX_ZOOM, sharp = true)
+            )
+            return sources
+        }
         bandZooms(area).forEach { band ->
             sources.put(featherSourceId(area.id, band), sourceJson(area, band))
             if (band < area.maxZoom) {
@@ -802,6 +820,19 @@ internal class ClearAreaImageryManager(context: Context) {
 
     fun layersJson(layerType: String?, area: ClearAreaInfo): List<JSONObject> {
         val opacity = 1.0
+        if (isWholeOman(area)) {
+            return listOf(
+                layerJson(
+                    opacity = opacity,
+                    layerType = layerType,
+                    id = featherLayerId(area.id, WHOLE_OMAN_MAX_ZOOM),
+                    source = featherSourceId(area.id, WHOLE_OMAN_MAX_ZOOM),
+                    bandZoom = WHOLE_OMAN_MAX_ZOOM,
+                    minZoom = MIN_ZOOM.toDouble(),
+                    wholeOman = true
+                )
+            )
+        }
         val light = bandZooms(area).map { band ->
             layerJson(
                 opacity = opacity,
@@ -849,7 +880,8 @@ internal class ClearAreaImageryManager(context: Context) {
         source: String = "clear-area-imagery",
         bandZoom: Int = MAX_ZOOM,
         minZoom: Double? = null,
-        maxZoom: Double? = null
+        maxZoom: Double? = null,
+        wholeOman: Boolean = false
     ): JSONObject {
         // Colour graded to sit on the base imagery, not beside
         // it, with the proven pre-1.137.0 deep-zoom taper
@@ -885,11 +917,17 @@ internal class ClearAreaImageryManager(context: Context) {
         // feather spans tens of pixels and deep detail is what
         // the download is for. No strip at any zoom, in
         // satellite and hybrid alike (same layersJson).
-        val effectiveOpacity: Any = JSONArray().put("interpolate")
-            .put(JSONArray().put("linear"))
-            .put(JSONArray().put("zoom"))
-            .put(12.5).put(0.0).put(14.0).put(opacity)
-        val gatedMinZoom = maxOf(
+        // Whole-Oman backup is the country imagery itself, not
+        // a rectangle over the base: draw it from its first
+        // downloaded zoom so satellite opens with imagery.
+        val effectiveOpacity: Any = if (wholeOman) opacity else
+            JSONArray().put("interpolate")
+                .put(JSONArray().put("linear"))
+                .put(JSONArray().put("zoom"))
+                .put(12.5).put(0.0).put(14.0).put(opacity)
+        val gatedMinZoom = if (wholeOman) {
+            minZoom ?: MIN_ZOOM.toDouble()
+        } else maxOf(
             minZoom ?: (bandZoom - 1).toDouble(), 12.5
         )
         return JSONObject()
