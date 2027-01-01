@@ -727,7 +727,7 @@ internal class ClearAreaImageryManager(context: Context) {
     }
 
     fun layersJson(layerType: String?, area: ClearAreaInfo): List<JSONObject> {
-        val opacity = if (layerType == "hybrid") 0.94 else 1.0
+        val opacity = 1.0
         val light = bandZooms(area).map { band ->
             layerJson(
                 opacity = opacity,
@@ -788,9 +788,9 @@ internal class ClearAreaImageryManager(context: Context) {
                 .put(JSONArray().put("linear"))
                 .put(JSONArray().put("zoom"))
                 .put(14.0).put(from).put(18.0).put(to)
-        val contrast: Any = taper(0.04, -0.22)
+        val contrast: Any = taper(0.18, 0.02)
         val saturation: Any =
-            taper(if (layerType == "hybrid") -0.10 else -0.06, -0.24)
+            taper(if (layerType == "hybrid") 0.18 else 0.22, if (layerType == "hybrid") 0.02 else 0.04)
         return JSONObject()
             .put("id", id)
             .put("type", "raster")
@@ -807,9 +807,9 @@ internal class ClearAreaImageryManager(context: Context) {
                     .put("raster-brightness-min", 0.0)
                     .put(
                         "raster-brightness-max",
-                        if (layerType == "hybrid") 0.79 else 0.81
+                        1.0
                     )
-                    .put("raster-hue-rotate", -2.0)
+                    .put("raster-hue-rotate", 0.0)
             )
     }
 

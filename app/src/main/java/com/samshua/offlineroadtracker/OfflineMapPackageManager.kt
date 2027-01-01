@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 220
+internal const val MAP_LABEL_RULES_VERSION = 221
 
 // Per-launch stamp for label resource URLs. Field report
 // 2026-12-31: labels draw on the first open after an update,
@@ -1308,7 +1308,7 @@ internal class OfflineMapPackageManager(context: Context) {
                                 // the outside-Oman mask above covers
                                 // the pack rectangle at world zoom.
                                 .put("raster-opacity",
-                                    if (installed.layerType == "hybrid") 0.94 else 1.0)
+                                    1.0)
                                 // Linear interpolation always: nearest
                                 // neighbour is what turns deep overzoom
                                 // into hard pixel squares (Hilal).
@@ -1340,17 +1340,17 @@ internal class OfflineMapPackageManager(context: Context) {
                                     JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(0.12).put(18.0).put(-0.10))
+                                        .put(14.0).put(0.18).put(18.0).put(0.02))
                                 .put("raster-saturation", when (installed.layerType) {
                                     "terrain" -> 0.0
                                     "hybrid" -> JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(0.10).put(18.0).put(-0.12)
+                                        .put(14.0).put(0.18).put(18.0).put(0.02)
                                     else -> JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(0.15).put(18.0).put(-0.08)
+                                        .put(14.0).put(0.22).put(18.0).put(0.04)
                                 })
                                 .put("raster-brightness-min", 0.0)
                                 .put("raster-brightness-max", when (installed.layerType) {
