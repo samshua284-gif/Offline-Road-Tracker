@@ -9733,6 +9733,9 @@ val installed = stream.use {
                                     ClearAreaDownloadService.cancel(context)
                                     clearAreaStatus = "جارٍ إلغاء التنزيل؛ الجزء المنزّل محفوظ للاستئناف"
                                 }) { Text("إلغاء التنزيل") }
+                            } else if (wholeArea?.complete == true) {
+                                // Downloaded: state shown above, no
+                                // download button again.
                             } else if (!wholeOmanConfirm) {
                                 Button(onClick = { wholeOmanConfirm = true }) {
                                     Text(
@@ -10235,7 +10238,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.223.0")
+                        Text("الإصدار 1.224.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

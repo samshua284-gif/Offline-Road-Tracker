@@ -39,9 +39,9 @@ class T(unittest.TestCase):
 
     def test_version(self):
         self.assertIn('MAP_LABEL_RULES_VERSION = 231', O)
-        self.assertIn('versionName = "1.223.0"', G)
-        self.assertIn('versionCode = 224', G)
-        self.assertIn('Text("الإصدار 1.223.0")', A)
+        self.assertIn('versionName = "1.224.0"', G)
+        self.assertIn('versionCode = 225', G)
+        self.assertIn('Text("الإصدار 1.224.0")', A)
 
 if __name__ == '__main__':
     unittest.main()

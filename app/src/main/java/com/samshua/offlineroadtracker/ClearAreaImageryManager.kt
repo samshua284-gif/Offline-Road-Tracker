@@ -84,6 +84,57 @@ internal class ClearAreaImageryManager(context: Context) {
 
     fun storageRoot(): File = root
 
+    // Meta is the index for ~968k whole-Oman tiles. A plain
+    // writeText truncates first: process death or a concurrent
+    // list() read then saw empty/corrupt JSON and the downloaded
+    // map vanished from Settings (Hilal 2027-01-01). Write to a
+    // temp file, keep the previous good copy as .bak, rename.
+    private fun writeMetaAtomic(dir: File, meta: JSONObject) {
+        runCatching {
+            val target = File(dir, "meta.json")
+            val tmp = File(dir, "meta.json.tmp")
+            tmp.writeText(meta.toString(), Charsets.UTF_8)
+            if (target.isFile) {
+                runCatching { target.copyTo(File(dir, "meta.json.bak"), overwrite = true) }
+            }
+            if (!tmp.renameTo(target)) {
+                target.writeText(meta.toString(), Charsets.UTF_8)
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun readMeta(dir: File): JSONObject? {
+        for (name in listOf("meta.json", "meta.json.bak")) {
+            val f = File(dir, name)
+            if (f.isFile) runCatching {
+                return JSONObject(f.readText(Charsets.UTF_8))
+            }
+        }
+        // Index lost but tiles remain: whole-Oman folder is
+        // recognisable by id alone; synthesise its index so the
+        // download is listed and resumed, never re-downloaded.
+        if (dir.name == WHOLE_OMAN_ID) {
+            val b = WHOLE_OMAN_BOUNDS
+            return JSONObject()
+                .put("name", WHOLE_OMAN_NAME)
+                .put("centerLat", (b[1] + b[3]) / 2.0)
+                .put("centerLon", (b[0] + b[2]) / 2.0)
+                .put("radiusKm", 450.0)
+                .put("minZoom", MIN_ZOOM).put("maxZoom", WHOLE_OMAN_MAX_ZOOM)
+                .put("tileCount", 0).put("bytes", 0)
+                .put("createdAt", dir.lastModified())
+                .put("complete", false)
+                .put("west", b[0]).put("south", b[1])
+                .put("east", b[2]).put("north", b[3])
+                .put("widthKm", 900.0).put("missingTiles", 0)
+                .put("planVersion", WHOLE_OMAN_PLAN_VERSION)
+                .put("placeName", WHOLE_OMAN_NAME).put("customName", "")
+                .put("attribution", ATTRIBUTION)
+        }
+        return null
+    }
+
     companion object {
         const val MIN_ZOOM = 10
         const val MAX_ZOOM = 18
@@ -494,10 +545,7 @@ internal class ClearAreaImageryManager(context: Context) {
             val planned = plannedTileCountBounds(
                 union[0], union[1], union[2], union[3]
             ).toLong()
-            val metaFile = File(keeperDir, "meta.json")
-            val meta = if (metaFile.isFile) {
-                JSONObject(metaFile.readText(Charsets.UTF_8))
-            } else JSONObject()
+            val meta = readMeta(keeperDir) ?: JSONObject()
             val centerLat = (union[1] + union[3]) / 2.0
             val widthKm = (union[2] - union[0]) * 111.32 *
                 cos(Math.toRadians(centerLat)).coerceAtLeast(0.2)
@@ -517,7 +565,7 @@ internal class ClearAreaImageryManager(context: Context) {
             if (meta.optString("placeName").isBlank()) {
                 meta.put("placeName", duplicate.placeName)
             }
-            metaFile.writeText(meta.toString(), Charsets.UTF_8)
+            writeMetaAtomic(keeperDir, meta)
             // Feathered trees were built for the old bounds; drop
             // them so they rebuild for the merged area. Original
             // tiles above are untouched.
@@ -535,7 +583,7 @@ internal class ClearAreaImageryManager(context: Context) {
             if (!base.isDirectory) continue
             base.listFiles().orEmpty().filter { it.isDirectory }.forEach { dir ->
                 runCatching {
-                    val meta = JSONObject(File(dir, "meta.json").readText(Charsets.UTF_8))
+                    val meta = readMeta(dir) ?: return@forEach
                     val west = meta.optDouble("west"); val south = meta.optDouble("south")
                     val east = meta.optDouble("east"); val north = meta.optDouble("north")
                     val planned = runCatching {
@@ -562,9 +610,29 @@ internal class ClearAreaImageryManager(context: Context) {
                         meta.optInt("planVersion", 0) ==
                         WHOLE_OMAN_PLAN_VERSION ||
                         isWholeOmanBounds(west, south, east, north)
-                    val metaTiles = meta.optLong("tileCount")
+                    var metaTiles = meta.optLong("tileCount")
+                    var metaBytes = meta.optLong("bytes")
+                    // Index lost/stale (tileCount or bytes zero)
+                    // but tiles on disk: recover the true count
+                    // once, off the main thread, and rewrite the
+                    // index so later opens stay indexed and fast.
+                    if (wholeOman && (metaTiles <= 0L || metaBytes <= 0L) &&
+                        Looper.myLooper() != Looper.getMainLooper() &&
+                        !downloadRunning
+                    ) {
+                        val (counted, countedBytes) = actualTiles(dir)
+                        if (counted > 0) {
+                            metaTiles = counted; metaBytes = countedBytes
+                            meta.put("tileCount", counted)
+                                .put("bytes", countedBytes)
+                                .put("complete", counted >= planned)
+                                .put("missingTiles",
+                                    (planned - counted).coerceAtLeast(0L))
+                            writeMetaAtomic(dir, meta)
+                        }
+                    }
                     val (actualCount, actualBytes) = if (wholeOman) {
-                        metaTiles to meta.optLong("bytes")
+                        metaTiles to metaBytes
                     } else actualTiles(dir)
                     val verifiedComplete = meta.optBoolean("complete") &&
                         actualCount > 0 && metaTiles > 0 && actualCount >= metaTiles
@@ -636,12 +704,10 @@ internal class ClearAreaImageryManager(context: Context) {
     private fun updateMetaName(id: String, key: String, value: String): Boolean {
         var updated = false
         for (dir in areaDirs(id)) {
-            val metaFile = File(dir, "meta.json")
-            if (!metaFile.isFile) continue
             runCatching {
-                val meta = JSONObject(metaFile.readText(Charsets.UTF_8))
+                val meta = readMeta(dir) ?: return@runCatching
                 meta.put(key, value.trim().take(80))
-                metaFile.writeText(meta.toString(), Charsets.UTF_8)
+                writeMetaAtomic(dir, meta)
                 updated = true
             }
         }
@@ -1374,7 +1440,7 @@ internal class ClearAreaImageryManager(context: Context) {
                     metaPlanVersion: Int = targetPlanVersion
                 ) {
                     runCatching {
-                        File(dir, "meta.json").writeText(
+                        writeMetaAtomic(dir,
                             JSONObject()
                                 .put("name", displayName
                                     ?: "منطقة واضحة • مربع ${widthKm.toInt()} كم")
@@ -1393,8 +1459,6 @@ internal class ClearAreaImageryManager(context: Context) {
                                 .put("placeName", areaPlaceName)
                                 .put("customName", areaCustomName)
                                 .put("attribution", ATTRIBUTION)
-                                .toString(),
-                            Charsets.UTF_8
                         )
                     }
                 }
