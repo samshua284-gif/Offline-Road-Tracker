@@ -1801,13 +1801,13 @@ private fun RoadTrackerApp(
     // Identity of the downloaded-area set: any download, upgrade
     // or delete changes it and rebuilds satellite/hybrid styles
     // with every area present.
-    val clearAreasSignature = clearAreas.filter { it.complete }
+    val clearAreasSignature = clearAreas.filter { it.tileCount > 0 }
         .joinToString(",") { it.id + "@" + it.tileCount + "@" + it.bytes }
     // Build true alpha-feathered boundary tiles for downloaded
     // areas in the background; when ready the style rebuilds and
     // the pale rectangle edge is gone at every zoom.
     LaunchedEffect(clearAreasSignature) {
-        val areas = clearAreas.filter { it.complete }
+        val areas = clearAreas.filter { it.tileCount > 0 }
         if (areas.isNotEmpty()) {
             clearAreaManager.ensureFeatheredAsync(areas) {
                 clearAreaStyleTick++

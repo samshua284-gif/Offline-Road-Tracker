@@ -108,9 +108,9 @@ internal class ClearAreaImageryManager(context: Context) {
         // bounds. Feather width: 25% of the band width, at least
         // 1 km, at most 5 km, so no edge can read as a rectangle
         // at any zoom while the centre keeps full clarity.
-        const val FEATHER_VERSION = 6
+        const val FEATHER_VERSION = 7
         fun featherKm(sideKm: Double): Double =
-            (sideKm * 0.25).coerceIn(1.0, 5.0)
+            (sideKm * 0.08).coerceIn(0.25, 1.5)
         private val feathering = mutableSetOf<String>()
         // One merge at a time: list() is polled from several places.
         private val mergeLock = Any()
@@ -548,8 +548,14 @@ internal class ClearAreaImageryManager(context: Context) {
     fun find(id: String?): ClearAreaInfo? =
         id?.let { wanted -> list().firstOrNull { it.id == wanted && it.complete } }
 
-    /** Every downloaded complete area: always drawn, never toggled. */
-    fun completeAreas(): List<ClearAreaInfo> = list().filter { it.complete }
+    /** Every area with real downloaded tiles: always drawn, never
+     * toggled. A partial area still replaces the base wherever its
+     * tiles landed; requiring perfect completion left downloaded
+     * tiles invisible and the old base unchanged (Hilal field
+     * screenshot 2027-01-01). */
+    fun completeAreas(): List<ClearAreaInfo> = list().filter {
+        it.tileCount > 0 && it.east > it.west && it.north > it.south
+    }
 
     private fun areaDirs(id: String): List<File> {
         if (!id.matches(Regex("[A-Za-z0-9._-]{1,80}"))) return emptyList()
@@ -658,7 +664,12 @@ internal class ClearAreaImageryManager(context: Context) {
         sharp: Boolean = false
     ): JSONObject {
         val dir = featherDir(area, bandZoom)
-        val b = bandBounds(area, bandZoom)
+        val rawBounds = bandBounds(area, bandZoom)
+        val tileDegrees = 360.0 / 2.0.pow(bandZoom)
+        val b = doubleArrayOf(
+            rawBounds[0] - tileDegrees, rawBounds[1] - tileDegrees,
+            rawBounds[2] + tileDegrees, rawBounds[3] + tileDegrees
+        )
         return JSONObject()
             .put("type", "raster")
             .put(
@@ -788,9 +799,8 @@ internal class ClearAreaImageryManager(context: Context) {
                 .put(JSONArray().put("linear"))
                 .put(JSONArray().put("zoom"))
                 .put(14.0).put(from).put(18.0).put(to)
-        val contrast: Any = taper(0.18, 0.02)
-        val saturation: Any =
-            taper(if (layerType == "hybrid") 0.18 else 0.22, if (layerType == "hybrid") 0.02 else 0.04)
+        val contrast: Any = 0.0
+val saturation: Any = 0.0
         return JSONObject()
             .put("id", id)
             .put("type", "raster")
@@ -830,7 +840,7 @@ internal class ClearAreaImageryManager(context: Context) {
      */
     fun ensureFeatheredAsync(areas: List<ClearAreaInfo>, onReady: () -> Unit) {
         val todo = areas.filter { area ->
-            area.complete && area.east > area.west && area.north > area.south &&
+            area.tileCount > 0 && area.east > area.west && area.north > area.south &&
                 !File(
                     area.storagePath.takeIf { it.isNotBlank() }
                         ?.let { File(it) } ?: File(root, area.id),
@@ -964,10 +974,11 @@ internal class ClearAreaImageryManager(context: Context) {
         // Measured on Hilal's 2026-12-31 deep-zoom screenshots:
         // cloud grey-white, blue/red about 0.93, chroma to 22
         // after display grading, so source thresholds widen.
-        return (darkest >= 95 && brightest - darkest <= 34 &&
-            b * 100 >= r * 88) ||
-            (darkest >= 150 && brightest - darkest <= 42 &&
-                b * 100 >= r * 84)
+        // Strict: pale desert rock/sand is bright and low-chroma
+        // too. The old wide test erased real downloaded ground,
+        // leaving unchanged base tiles inside the square.
+        return darkest >= 165 && brightest - darkest <= 24 &&
+            b * 100 >= r * 96
     }
 
     /**
@@ -993,8 +1004,8 @@ internal class ClearAreaImageryManager(context: Context) {
             val pixels = IntArray(small.width * small.height)
             small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
             if (pixels.isEmpty()) return false
-            val cloudy = pixels.count { isCloudPixel(it) || isShadowPixel(it) }
-            return cloudy * 500 >= pixels.size // at least 0.2%
+            val cloudy = pixels.count { isCloudPixel(it) }
+            return cloudy * 100 >= pixels.size // at least 1% real cloud
         } finally {
             small.recycle()
         }
@@ -1032,11 +1043,11 @@ internal class ClearAreaImageryManager(context: Context) {
         // Shadow whose cloud sits in the neighbouring tile:
         // a substantial dark low-chroma patch with no core in
         // this tile is masked so the clear base shows through.
-        val shadowOnly = !cloudCore.any { it } &&
-            pixels.count { isShadowPixel(it) } * 50 >= pixels.size
+        val substantialCloud = cloudCore.count { it } * 100 >= pixels.size
+        val shadowOnly = false
         val cloudRing = BooleanArray(w * h) { i ->
             (shadowOnly && isShadowPixel(pixels[i])) ||
-            nearCloud[i] && (isShadowPixel(pixels[i]) ||
+            substantialCloud && nearCloud[i] && (isShadowPixel(pixels[i]) ||
                 (minOf(Color.red(pixels[i]), Color.green(pixels[i]),
                     Color.blue(pixels[i])) >= 70 &&
                     maxOf(Color.red(pixels[i]), Color.green(pixels[i]),
@@ -1051,10 +1062,10 @@ internal class ClearAreaImageryManager(context: Context) {
                 val lon = tileWest + (col + 0.5) / w * (tileEast - tileWest)
                 val dLonKm = minOf(lon - b[0], b[2] - lon) * kmPerLon
                 val d = minOf(dLatKm, dLonKm)
-                val t = (d / featherKm).coerceIn(0.0, 1.0)
+                val t = ((d + featherKm) / (2.0 * featherKm)).coerceIn(0.0, 1.0)
                 var alpha = (t * t * (3 - 2 * t) * 255).toInt()
                 val i = row * w + col
-                if (cloudCore[i]) alpha = 0
+                if (substantialCloud && cloudCore[i]) alpha = 0
                 else if (cloudRing[i]) alpha = 0
                 pixels[i] = Color.argb(
                     alpha, Color.red(pixels[i]),
