@@ -21,7 +21,7 @@ internal data class InstalledOfflineMapPackage(
 
 // Bump when built-in label rules change, so a style saved by an
 // older app version (which may still draw قنات) is never restored.
-internal const val MAP_LABEL_RULES_VERSION = 221
+internal const val MAP_LABEL_RULES_VERSION = 222
 
 // Per-launch stamp for label resource URLs. Field report
 // 2026-12-31: labels draw on the first open after an update,
@@ -1336,26 +1336,34 @@ internal class OfflineMapPackageManager(context: Context) {
                                 // 1.141.0 after Hilal reported every
                                 // level blurrier; the proven grade is
                                 // restored exactly.
+                                // Field video 2027-01-01 measured the
+                                // base outside a clear area at median
+                                // RGB 204/162/116 against 130/119/82
+                                // inside it: pale yellow dust beside
+                                // natural dark detail, seam obvious.
+                                // Grade only the base to the clear
+                                // area (clear layers untouched):
+                                // stronger contrast, orange saturation
+                                // pulled back, highlights capped, in
+                                // satellite and hybrid alike at every
+                                // zoom, easing deep so overzoom stays
+                                // smooth. Terrain keeps its own grade.
                                 .put("raster-contrast", if (installed.layerType == "terrain") 0.0 else
                                     JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(0.18).put(18.0).put(0.02))
-                                .put("raster-saturation", when (installed.layerType) {
-                                    "terrain" -> 0.0
-                                    "hybrid" -> JSONArray().put("interpolate")
+                                        .put(14.0).put(0.38).put(18.0).put(0.22))
+                                .put("raster-saturation", if (installed.layerType == "terrain") 0.0 else
+                                    JSONArray().put("interpolate")
                                         .put(JSONArray().put("linear"))
                                         .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(0.18).put(18.0).put(0.02)
-                                    else -> JSONArray().put("interpolate")
-                                        .put(JSONArray().put("linear"))
-                                        .put(JSONArray().put("zoom"))
-                                        .put(14.0).put(0.22).put(18.0).put(0.04)
-                                })
+                                        .put(14.0).put(-0.28).put(18.0).put(-0.14))
                                 .put("raster-brightness-min", 0.0)
-                                .put("raster-brightness-max", when (installed.layerType) {
-                                    "terrain" -> 1.0; "hybrid" -> 1.0; else -> 1.0
-                                }))
+                                .put("raster-brightness-max", if (installed.layerType == "terrain") 1.0 else
+                                    JSONArray().put("interpolate")
+                                        .put(JSONArray().put("linear"))
+                                        .put(JSONArray().put("zoom"))
+                                        .put(14.0).put(0.76).put(18.0).put(0.82)))
                     )
                     "vector" -> {
                         val isWaterwayLayer = asset.getString("sourceLayer") == "waterways"
