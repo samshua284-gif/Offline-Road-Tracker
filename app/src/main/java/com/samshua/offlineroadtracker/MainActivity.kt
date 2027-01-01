@@ -1189,7 +1189,6 @@ private fun RoadTrackerApp(
     var clearAreaPendingDelete by remember { mutableStateOf<ClearAreaInfo?>(null) }
     var clearAreaPendingRename by remember { mutableStateOf<ClearAreaInfo?>(null) }
     var clearAreaRenameDraft by remember { mutableStateOf("") }
-    var wholeOmanConfirm by remember { mutableStateOf(false) }
     // Bumped when returning to a downloaded area so the map style
     // is rebuilt and reapplied even if the same area and layer were
     // already selected (field report: clarity vanished on return).
@@ -9684,95 +9683,6 @@ val installed = stream.use {
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                // Optional whole-Oman backup: square stays default,
-                // never forced (Hilal 2027-01-01).
-                run {
-                    val wholeArea = clearAreas.firstOrNull {
-                        clearAreaManager.isWholeOman(it)
-                    }
-                    val wholeTiles = clearAreaManager.plannedWholeOmanTileCount()
-                    val wholeEstimate = clearAreaManager.estimatedWholeOmanBytes()
-                    Card(
-                        modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                "عُمان كاملة واضحة (احتياط اختياري)",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                "صور واضحة حتى تكبير 15 لعُمان كاملة في القمر والهجين دون إنترنت. " +
-                                    "$wholeTiles بلاطة • حجم تقديري " +
-                                    String.format(
-                                        java.util.Locale.US, "%.1f–%.1f GB",
-                                        wholeEstimate.first / 1_000_000_000.0,
-                                        wholeEstimate.last / 1_000_000_000.0
-                                    ) +
-                                    " (تقدير فقط؛ الحجم الفعلي يُقاس أثناء التنزيل). " +
-                                    "المربع المحدد يبقى الأصل، وهذا لا يُنزَّل إلا بضغطك وتأكيدك.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            if (wholeArea?.complete == true) {
-                                Text(
-                                    "مكتملة دون إنترنت • ${wholeArea.tileCount} بلاطة • " +
-                                        "${wholeArea.bytes / (1024 * 1024)} MB",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            } else if (wholeArea != null && wholeArea.tileCount > 0) {
-                                Text(
-                                    "جزئية محفوظة • ${wholeArea.tileCount} من $wholeTiles بلاطة؛ الاستئناف للناقص فقط.",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            if (clearAreaRunning) {
-                                OutlinedButton(onClick = {
-                                    ClearAreaDownloadService.cancel(context)
-                                    clearAreaStatus = "جارٍ إلغاء التنزيل؛ الجزء المنزّل محفوظ للاستئناف"
-                                }) { Text("إلغاء التنزيل") }
-                            } else if (wholeArea?.complete == true) {
-                                // Downloaded: state shown above, no
-                                // download button again.
-                            } else if (!wholeOmanConfirm) {
-                                Button(onClick = { wholeOmanConfirm = true }) {
-                                    Text(
-                                        if (wholeArea != null && wholeArea.tileCount > 0)
-                                            "استئناف تنزيل عُمان كاملة"
-                                        else "تنزيل عُمان كاملة احتياطًا"
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    "تأكيد: التنزيل كبير جدًا وقد يستهلك مساحة ورصيدًا كبيرين. " +
-                                        "يمكن إلغاؤه في أي وقت ويُستأنف الناقص فقط.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = {
-                                        wholeOmanConfirm = false
-                                        clearAreaRunning = true
-                                        clearAreaProgress = 0f
-                                        clearAreaStatus =
-                                            "جارٍ تنزيل عُمان كاملة واضحة (احتياط)..."
-                                        val b = ClearAreaImageryManager.WHOLE_OMAN_BOUNDS
-                                        ClearAreaDownloadService.start(
-                                            context,
-                                            west = b[0], south = b[1],
-                                            east = b[2], north = b[3]
-                                        )
-                                    }) { Text("أؤكد تنزيل عُمان كاملة") }
-                                    OutlinedButton(onClick = {
-                                        wholeOmanConfirm = false
-                                    }) { Text("تراجع") }
-                                }
-                            }
-                        }
-                    }
-                }
                 clearAreas.forEach { area ->
                     Card(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -9786,10 +9696,7 @@ val installed = stream.use {
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                (if (clearAreaManager.isWholeOman(area))
-                                    "عُمان كاملة واضحة (احتياط) • "
-                                else "منطقة واضحة • مربع " +
-                                    "${(if (area.widthKm > 0) area.widthKm else area.radiusKm * 2).toInt()} كم • ") +
+                                "منطقة واضحة • " +
                                     if (area.complete)
                                         "مكتملة دون إنترنت • ${area.tileCount} بلاطة • " +
                                             "${area.bytes / (1024 * 1024)} MB • حتى تكبير ${area.maxZoom}"
@@ -9843,7 +9750,8 @@ val installed = stream.use {
                                         )
                                     }) { Text("توسيع الوضوح إلى 18", maxLines = 1, softWrap = false) }
                                 }
-                                if (area.complete) {
+                                if (area.complete &&
+                                    !clearAreaManager.isWholeOman(area)) {
                                     // Navigation only: the area already
                                     // works without enabling; the tick
                                     // rebuilds the style fresh so its
@@ -9889,6 +9797,7 @@ val installed = stream.use {
                                     }) { Text("عرض المنطقة", maxLines = 1, softWrap = false) }
                                 }
                                 if (!area.complete && !clearAreaRunning &&
+                                    !clearAreaManager.isWholeOman(area) &&
                                     area.east > area.west && area.north > area.south
                                 ) {
                                     TextButton(onClick = {
@@ -9903,10 +9812,12 @@ val installed = stream.use {
                                         )
                                     }) { Text("استئناف تنزيل الناقص", maxLines = 1, softWrap = false) }
                                 }
-                                TextButton(onClick = {
-                                    clearAreaRenameDraft = area.displayName
-                                    clearAreaPendingRename = area
-                                }) { Text("تسمية المنطقة", maxLines = 1, softWrap = false) }
+                                if (!clearAreaManager.isWholeOman(area)) {
+                                    TextButton(onClick = {
+                                        clearAreaRenameDraft = area.displayName
+                                        clearAreaPendingRename = area
+                                    }) { Text("تسمية المنطقة", maxLines = 1, softWrap = false) }
+                                }
                                 // No delete for the area downloading
                                 // right now: its folder is being written.
                                 // Other areas ask for confirmation first.
@@ -10238,7 +10149,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.225.0")
+                        Text("الإصدار 1.226.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

@@ -356,39 +356,6 @@ internal class ClearAreaImageryManager(context: Context) {
             isWholeOmanBounds(area.west, area.south, area.east, area.north)
 
     /** Every Oman bounding-box tile, MIN_ZOOM..15, no gradient. */
-    private fun planWholeOman(): List<Tile> {
-        val b = WHOLE_OMAN_BOUNDS
-        val tiles = ArrayList<Tile>(plannedWholeOmanTileCount())
-        for (zoom in MIN_ZOOM..WHOLE_OMAN_MAX_ZOOM) {
-            val x0 = tileX(b[0], zoom); val x1 = tileX(b[2], zoom)
-            val y0 = tileY(b[3], zoom); val y1 = tileY(b[1], zoom)
-            for (x in x0..x1) for (y in y0..y1) tiles.add(Tile(zoom, x, y))
-        }
-        return tiles
-    }
-
-    /** Labelled estimate only; real size measured in download. */
-    fun estimatedWholeOmanBytes(): LongRange {
-        val tiles = plannedWholeOmanTileCount().toLong()
-        return tiles * 8_000L..tiles * 20_000L
-    }
-
-    fun plannedWholeOmanTileCount(): Int {
-        val b = WHOLE_OMAN_BOUNDS
-        var total = 0
-        for (zoom in MIN_ZOOM..WHOLE_OMAN_MAX_ZOOM) {
-            total += (tileX(b[2], zoom) - tileX(b[0], zoom) + 1) *
-                (tileY(b[1], zoom) - tileY(b[3], zoom) + 1)
-        }
-        return total
-    }
-
-    /**
-     * Honest package-size estimate range in bytes, never a promise.
-     * Refined from this phone's completed clear areas when present;
-     * otherwise a rough measured tile-size range. The UI labels it an
-     * estimate and the real size is measured during download.
-     */
     fun estimatedPackageBytes(tileCount: Int): LongRange {
         if (tileCount <= 0) return 0L..0L
         val prior = list().filter { it.complete && it.tileCount > 0 && it.bytes > 0 }
@@ -591,7 +558,10 @@ internal class ClearAreaImageryManager(context: Context) {
                             WHOLE_OMAN_PLAN_VERSION ||
                             isWholeOmanBounds(west, south, east, north)
                         ) {
-                            plannedWholeOmanTileCount().toLong()
+                            // Legacy whole-Oman area: planned count
+                            // from its saved index only; option removed.
+                            meta.optLong("tileCount") +
+                                meta.optLong("missingTiles")
                         } else if (east > west && north > south) {
                             plannedTileCountBounds(west, south, east, north).toLong()
                         } else {
@@ -688,7 +658,11 @@ internal class ClearAreaImageryManager(context: Context) {
      * tiles invisible and the old base unchanged (Hilal field
      * screenshot 2027-01-01). */
     fun completeAreas(): List<ClearAreaInfo> = list().filter {
-        it.tileCount > 0 && it.east > it.west && it.north > it.south
+        // Legacy whole-Oman tiles are kept for user-confirmed
+        // deletion only; selection-square areas are the only
+        // clear imagery rendered (Hilal 2027-01-01).
+        !isWholeOman(it) && it.tileCount > 0 &&
+            it.east > it.west && it.north > it.south
     }
 
     private fun areaDirs(id: String): List<File> {
@@ -747,7 +721,6 @@ internal class ClearAreaImageryManager(context: Context) {
         val raw = if (area.east > area.west && area.north > area.south) {
             doubleArrayOf(area.west, area.south, area.east, area.north)
         } else bounds(area.centerLat, area.centerLon, area.radiusKm)
-        if (isWholeOman(area)) return raw
         val widthKm = if (area.widthKm > 0) area.widthKm else area.radiusKm * 2.0
         val fraction = if (widthKm > 0) {
             (deepWidthKm(widthKm, bandZoom) / widthKm).coerceIn(0.0, 1.0)
@@ -770,10 +743,6 @@ internal class ClearAreaImageryManager(context: Context) {
      * yet draws its originals until the background build lands.
      */
     private fun featherDir(area: ClearAreaInfo, bandZoom: Int): File {
-        if (isWholeOman(area)) {
-            return area.storagePath.takeIf { it.isNotBlank() }
-                ?.let { File(it) } ?: File(root, area.id)
-        }
         val areaDir = area.storagePath.takeIf { it.isNotBlank() }
             ?.let { File(it) } ?: File(root, area.id)
         val current = File(areaDir, "feathered-v$FEATHER_VERSION")
@@ -802,13 +771,8 @@ internal class ClearAreaImageryManager(context: Context) {
     ): JSONObject {
         val dir = featherDir(area, bandZoom)
         val rawBounds = bandBounds(area, bandZoom)
-        val wholeOman = isWholeOman(area)
         val tileDegrees = 360.0 / 2.0.pow(bandZoom)
-        // Whole-Oman tiles exist for the exact bounds at every
-        // zoom 10..15. Expanding bounds by a tile made MapLibre
-        // request undownloaded edge tiles and fall back to a
-        // blurry parent; exact bounds keep native requests only.
-        val b = if (wholeOman) rawBounds else doubleArrayOf(
+        val b = doubleArrayOf(
             rawBounds[0] - tileDegrees, rawBounds[1] - tileDegrees,
             rawBounds[2] + tileDegrees, rawBounds[3] + tileDegrees
         )
@@ -835,10 +799,7 @@ internal class ClearAreaImageryManager(context: Context) {
             // draws native tiles at every intermediate zoom
             // without seven sharp bands competing for cache.
             .put("tileSize", if (sharp || bandZoom >= area.maxZoom) 256 else 512)
-            // Whole-Oman band source declares only its native
-            // zoom, so MapLibre can never satisfy zoom 15 with
-            // an upscaled zoom-14 parent (Hilal: nothing clear).
-            .put("minzoom", if (wholeOman) bandZoom else area.minZoom)
+            .put("minzoom", area.minZoom)
             .put("maxzoom", bandZoom)
             .put("bounds", JSONArray(b.toList()))
             .put("attribution", ATTRIBUTION)
@@ -858,19 +819,7 @@ internal class ClearAreaImageryManager(context: Context) {
      */
     fun sourcesJson(area: ClearAreaInfo): JSONObject {
         val sources = JSONObject()
-        if (isWholeOman(area)) {
-            // Native sharp band per downloaded zoom. Windows in
-            // layersJson are disjoint, so only one band requests
-            // viewport tiles at a time: no stacked cache thrash,
-            // no ANR scan, and no parent-tile upscale blur.
-            for (band in MIN_ZOOM..WHOLE_OMAN_MAX_ZOOM) {
-                sources.put(
-                    featherSourceId(area.id, band),
-                    sourceJson(area, band, sharp = true)
-                )
-            }
-            return sources
-        }
+        if (isWholeOman(area)) return sources
         bandZooms(area).forEach { band ->
             sources.put(featherSourceId(area.id, band), sourceJson(area, band))
             if (band < area.maxZoom) {
@@ -897,25 +846,7 @@ internal class ClearAreaImageryManager(context: Context) {
 
     fun layersJson(layerType: String?, area: ClearAreaInfo): List<JSONObject> {
         val opacity = 1.0
-        if (isWholeOman(area)) {
-            // Exactly one native band per camera zoom: band b
-            // only in [b, b+1), deepest 15 onward. Full opacity,
-            // no 12.5 gate; labels are inserted above these.
-            return (MIN_ZOOM..WHOLE_OMAN_MAX_ZOOM).map { band ->
-                layerJson(
-                    opacity = opacity,
-                    layerType = layerType,
-                    id = featherLayerId(area.id, band),
-                    source = featherSourceId(area.id, band),
-                    bandZoom = band,
-                    minZoom = band.toDouble(),
-                    maxZoom = if (band < WHOLE_OMAN_MAX_ZOOM) {
-                        (band + 1).toDouble()
-                    } else 24.0,
-                    wholeOman = true
-                )
-            }
-        }
+        if (isWholeOman(area)) return emptyList()
         val light = bandZooms(area).map { band ->
             layerJson(
                 opacity = opacity,
@@ -964,7 +895,6 @@ internal class ClearAreaImageryManager(context: Context) {
         bandZoom: Int = MAX_ZOOM,
         minZoom: Double? = null,
         maxZoom: Double? = null,
-        wholeOman: Boolean = false
     ): JSONObject {
         // Colour graded to sit on the base imagery, not beside
         // it, with the proven pre-1.137.0 deep-zoom taper
@@ -1000,17 +930,12 @@ internal class ClearAreaImageryManager(context: Context) {
         // feather spans tens of pixels and deep detail is what
         // the download is for. No strip at any zoom, in
         // satellite and hybrid alike (same layersJson).
-        // Whole-Oman backup is the country imagery itself, not
-        // a rectangle over the base: draw it from its first
-        // downloaded zoom so satellite opens with imagery.
-        val effectiveOpacity: Any = if (wholeOman) opacity else
+        val effectiveOpacity: Any =
             JSONArray().put("interpolate")
                 .put(JSONArray().put("linear"))
                 .put(JSONArray().put("zoom"))
                 .put(12.5).put(0.0).put(14.0).put(opacity)
-        val gatedMinZoom = if (wholeOman) {
-            minZoom ?: MIN_ZOOM.toDouble()
-        } else maxOf(
+        val gatedMinZoom = maxOf(
             minZoom ?: (bandZoom - 1).toDouble(), 12.5
         )
         return JSONObject()
@@ -1320,12 +1245,18 @@ internal class ClearAreaImageryManager(context: Context) {
         onDone: (ClearAreaInfo) -> Unit,
         onError: (String) -> Unit
     ) {
+        // Whole-Oman clear download was removed by Hilal's order
+        // (2027-01-01); selection square is the only clear-area
+        // download. Existing legacy tiles are not deleted here.
+        if (isWholeOmanBounds(west, south, east, north)) {
+            onError("استخدم مربع التحديد لتنزيل منطقة واضحة")
+            return
+        }
         // Downloading the same/overlapping place again merges into
         // the existing area instead of splitting in two: the box
         // grows to the union and only missing tiles are fetched.
         var union = doubleArrayOf(west, south, east, north)
-        val wholeOman = isWholeOmanBounds(west, south, east, north)
-        if (!wholeOman) list().forEach { area ->
+        list().forEach { area ->
             if (isWholeOman(area)) return@forEach
             val existing = boundsOf(area)
             if (sameOrOverlapping(union, existing)) {
@@ -1338,17 +1269,9 @@ internal class ClearAreaImageryManager(context: Context) {
             cos(Math.toRadians(centerLat)).coerceAtLeast(0.2)
         downloadInternal(
             centerLat, centerLon, widthKm / 2.0,
-            if (wholeOman) planWholeOman()
-            else planBounds(union[0], union[1], union[2], union[3]),
+            planBounds(union[0], union[1], union[2], union[3]),
             union, widthKm,
-            onProgress, onDone, onError, cameraZoom,
-            targetMaxZoom = if (wholeOman) WHOLE_OMAN_MAX_ZOOM else MAX_ZOOM,
-            targetPlanVersion = if (wholeOman) {
-                WHOLE_OMAN_PLAN_VERSION
-            } else PLAN_VERSION,
-            displayName = if (wholeOman) WHOLE_OMAN_NAME else null,
-            tileCap = if (wholeOman) Int.MAX_VALUE else MAX_TILES,
-            fixedId = if (wholeOman) WHOLE_OMAN_ID else null
+            onProgress, onDone, onError, cameraZoom
         )
     }
 
