@@ -6793,11 +6793,27 @@ val installed = stream.use {
                             center.latitude, center.longitude, sideKm
                         )
                     } else null
-                    val plannedTiles = if (areaBounds != null) {
-                        clearAreaManager.plannedTileCountBounds(
-                            areaBounds[0], areaBounds[1], areaBounds[2], areaBounds[3]
+                    // Hilal 2027-01-01: map felt hung in selection.
+                    // Root: every camera tick rebuilt the full tile
+                    // plan (13k tiles) and rescanned clear areas on
+                    // disk for the estimate, on the main thread.
+                    // Debounce the plan: pan/zoom only redraws the
+                    // square; the count settles 300ms after moving.
+                    var plannedTiles by remember { mutableIntStateOf(0) }
+                    val planKey = if (areaBounds != null) {
+                        listOf(
+                            (areaBounds[0] * 100).toInt(), (areaBounds[1] * 100).toInt(),
+                            (areaBounds[2] * 100).toInt(), (areaBounds[3] * 100).toInt()
                         )
-                    } else 0
+                    } else null
+                    LaunchedEffect(planKey) {
+                        if (areaBounds != null) {
+                            kotlinx.coroutines.delay(300)
+                            plannedTiles = clearAreaManager.plannedTileCountBounds(
+                                areaBounds[0], areaBounds[1], areaBounds[2], areaBounds[3]
+                            )
+                        } else plannedTiles = 0
+                    }
                     val density = LocalDensity.current
                     // No map padding: it did not move the projected
                     // square above the panel on Hilal's phone. The
@@ -6995,8 +7011,9 @@ val installed = stream.use {
                         // menu and the folded bar (Hilal: the menu
                         // covers the map, so the folded bar must carry
                         // the box-size slider and download itself).
-                        val estimatedPackage = clearAreaManager
-                            .estimatedPackageBytes(plannedTiles)
+                        val estimatedPackage = remember(plannedTiles) {
+                            clearAreaManager.estimatedPackageBytes(plannedTiles)
+                        }
                         val estimatedLowMb =
                             estimatedPackage.first / (1024.0 * 1024.0)
                         val estimatedHighMb =
@@ -7007,6 +7024,9 @@ val installed = stream.use {
                                 clearAreaStatus =
                                     "منطقة كبيرة: $plannedTiles بلاطة. اضغط التأكيد للمتابعة."
                             } else if (areaBounds != null) {
+                                plannedTiles = clearAreaManager.plannedTileCountBounds(
+                                    areaBounds[0], areaBounds[1], areaBounds[2], areaBounds[3]
+                                )
                                 selectionConfirmLarge = false
                                 // Freeze camera and square exactly as
                                 // shown: pressing download must not
@@ -10126,7 +10146,7 @@ val installed = stream.use {
                         supportingContent = { Text("ملفات: ${pack.assetCount} • ${pack.attribution.joinToString("؛ ")}") }
                     )
                 }
-                        Text("الإصدار 1.219.0")
+                        Text("الإصدار 1.220.0")
                         Text("تُحفظ إعداداتك على هذا الجهاز.")
                     }
                 }

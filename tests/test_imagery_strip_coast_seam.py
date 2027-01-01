@@ -28,7 +28,7 @@ class T(unittest.TestCase):
     def test_both_layers_and_version(self):
         self.assertIn('layerType in setOf("satellite", "hybrid")',A)
         self.assertIn('MAP_LABEL_RULES_VERSION = 228',O)
-        self.assertIn('versionName = "1.219.0"',G)
-        self.assertIn('versionCode = 220',G)
-        self.assertIn('Text("الإصدار 1.219.0")',A)
+        self.assertIn('versionName = "1.220.0"',G)
+        self.assertIn('versionCode = 221',G)
+        self.assertIn('Text("الإصدار 1.220.0")',A)
 if __name__=='__main__': unittest.main()
