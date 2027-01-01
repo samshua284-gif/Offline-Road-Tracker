@@ -93,6 +93,17 @@ internal class ClearAreaImageryManager(context: Context) {
         const val PLAN_VERSION = 2
         const val MAX_TILES = 25_000
         const val MAX_SIDE_KM = 500.0
+        // Optional whole-Oman backup (Hilal 2027-01-01): square
+        // selection stays the default; this is never forced. Every
+        // tile of the Oman bounding box to zoom 15 (about 4 m),
+        // drawn in satellite and hybrid alike. Zoom 18 for the
+        // whole country would be tens of millions of tiles, so
+        // the honest backup depth is 15 and the UI says so.
+        const val WHOLE_OMAN_ID = "oman-whole-clear"
+        const val WHOLE_OMAN_PLAN_VERSION = 3
+        const val WHOLE_OMAN_MAX_ZOOM = 15
+        val WHOLE_OMAN_BOUNDS = doubleArrayOf(51.8, 16.6, 60.0, 26.5)
+        const val WHOLE_OMAN_NAME = "عُمان كاملة واضحة (احتياط)"
         const val ATTRIBUTION =
             "Esri, Maxar, Earthstar Geographics, and the GIS User Community"
         // True per-pixel alpha feather baked into boundary tiles,
@@ -204,6 +215,7 @@ internal class ClearAreaImageryManager(context: Context) {
 
     /** Complete older area whose wider/deeper plan is not downloaded yet. */
     fun needsClarityUpgrade(area: ClearAreaInfo): Boolean {
+        if (isWholeOman(area)) return false
         if (!area.complete || area.east <= area.west || area.north <= area.south) {
             return false
         }
@@ -279,6 +291,46 @@ internal class ClearAreaImageryManager(context: Context) {
 
     fun plannedTileCountBounds(west: Double, south: Double, east: Double, north: Double): Int =
         planBounds(west, south, east, north).size
+
+    fun isWholeOmanBounds(west: Double, south: Double, east: Double, north: Double): Boolean {
+        val b = WHOLE_OMAN_BOUNDS
+        return kotlin.math.abs(west - b[0]) < 0.001 &&
+            kotlin.math.abs(south - b[1]) < 0.001 &&
+            kotlin.math.abs(east - b[2]) < 0.001 &&
+            kotlin.math.abs(north - b[3]) < 0.001
+    }
+
+    fun isWholeOman(area: ClearAreaInfo): Boolean =
+        area.id == WHOLE_OMAN_ID || area.planVersion == WHOLE_OMAN_PLAN_VERSION ||
+            isWholeOmanBounds(area.west, area.south, area.east, area.north)
+
+    /** Every Oman bounding-box tile, MIN_ZOOM..15, no gradient. */
+    private fun planWholeOman(): List<Tile> {
+        val b = WHOLE_OMAN_BOUNDS
+        val tiles = ArrayList<Tile>(plannedWholeOmanTileCount())
+        for (zoom in MIN_ZOOM..WHOLE_OMAN_MAX_ZOOM) {
+            val x0 = tileX(b[0], zoom); val x1 = tileX(b[2], zoom)
+            val y0 = tileY(b[3], zoom); val y1 = tileY(b[1], zoom)
+            for (x in x0..x1) for (y in y0..y1) tiles.add(Tile(zoom, x, y))
+        }
+        return tiles
+    }
+
+    /** Labelled estimate only; real size measured in download. */
+    fun estimatedWholeOmanBytes(): LongRange {
+        val tiles = plannedWholeOmanTileCount().toLong()
+        return tiles * 8_000L..tiles * 20_000L
+    }
+
+    fun plannedWholeOmanTileCount(): Int {
+        val b = WHOLE_OMAN_BOUNDS
+        var total = 0
+        for (zoom in MIN_ZOOM..WHOLE_OMAN_MAX_ZOOM) {
+            total += (tileX(b[2], zoom) - tileX(b[0], zoom) + 1) *
+                (tileY(b[1], zoom) - tileY(b[3], zoom) + 1)
+        }
+        return total
+    }
 
     /**
      * Honest package-size estimate range in bytes, never a promise.
@@ -369,7 +421,8 @@ internal class ClearAreaImageryManager(context: Context) {
             while (j < remaining.size) {
                 val a = remaining[i]
                 val b = remaining[j]
-                val busy = (downloadRunning &&
+                val busy = isWholeOman(a) || isWholeOman(b) ||
+                    (downloadRunning &&
                     (a.id == downloadAreaId || b.id == downloadAreaId)) ||
                     a.id in feathering || b.id in feathering
                 if (busy || !sameOrOverlapping(boundsOf(a), boundsOf(b))) {
@@ -486,7 +539,12 @@ internal class ClearAreaImageryManager(context: Context) {
                     val west = meta.optDouble("west"); val south = meta.optDouble("south")
                     val east = meta.optDouble("east"); val north = meta.optDouble("north")
                     val planned = runCatching {
-                        if (east > west && north > south) {
+                        if (meta.optInt("planVersion", 0) ==
+                            WHOLE_OMAN_PLAN_VERSION ||
+                            isWholeOmanBounds(west, south, east, north)
+                        ) {
+                            plannedWholeOmanTileCount().toLong()
+                        } else if (east > west && north > south) {
                             plannedTileCountBounds(west, south, east, north).toLong()
                         } else {
                             plannedTileCount(
@@ -615,6 +673,7 @@ internal class ClearAreaImageryManager(context: Context) {
         val raw = if (area.east > area.west && area.north > area.south) {
             doubleArrayOf(area.west, area.south, area.east, area.north)
         } else bounds(area.centerLat, area.centerLon, area.radiusKm)
+        if (isWholeOman(area)) return raw
         val widthKm = if (area.widthKm > 0) area.widthKm else area.radiusKm * 2.0
         val fraction = if (widthKm > 0) {
             (deepWidthKm(widthKm, bandZoom) / widthKm).coerceIn(0.0, 1.0)
@@ -637,6 +696,10 @@ internal class ClearAreaImageryManager(context: Context) {
      * yet draws its originals until the background build lands.
      */
     private fun featherDir(area: ClearAreaInfo, bandZoom: Int): File {
+        if (isWholeOman(area)) {
+            return area.storagePath.takeIf { it.isNotBlank() }
+                ?.let { File(it) } ?: File(root, area.id)
+        }
         val areaDir = area.storagePath.takeIf { it.isNotBlank() }
             ?.let { File(it) } ?: File(root, area.id)
         val current = File(areaDir, "feathered-v$FEATHER_VERSION")
@@ -876,7 +939,7 @@ internal class ClearAreaImageryManager(context: Context) {
      */
     fun ensureFeatheredAsync(areas: List<ClearAreaInfo>, onReady: () -> Unit) {
         val todo = areas.filter { area ->
-            area.tileCount > 0 && area.east > area.west && area.north > area.south &&
+            !isWholeOman(area) && area.tileCount > 0 && area.east > area.west && area.north > area.south &&
                 !File(
                     area.storagePath.takeIf { it.isNotBlank() }
                         ?.let { File(it) } ?: File(root, area.id),
@@ -1140,7 +1203,9 @@ internal class ClearAreaImageryManager(context: Context) {
         // the existing area instead of splitting in two: the box
         // grows to the union and only missing tiles are fetched.
         var union = doubleArrayOf(west, south, east, north)
-        list().forEach { area ->
+        val wholeOman = isWholeOmanBounds(west, south, east, north)
+        if (!wholeOman) list().forEach { area ->
+            if (isWholeOman(area)) return@forEach
             val existing = boundsOf(area)
             if (sameOrOverlapping(union, existing)) {
                 union = unionBounds(union, existing)
@@ -1152,9 +1217,17 @@ internal class ClearAreaImageryManager(context: Context) {
             cos(Math.toRadians(centerLat)).coerceAtLeast(0.2)
         downloadInternal(
             centerLat, centerLon, widthKm / 2.0,
-            planBounds(union[0], union[1], union[2], union[3]),
+            if (wholeOman) planWholeOman()
+            else planBounds(union[0], union[1], union[2], union[3]),
             union, widthKm,
-            onProgress, onDone, onError, cameraZoom
+            onProgress, onDone, onError, cameraZoom,
+            targetMaxZoom = if (wholeOman) WHOLE_OMAN_MAX_ZOOM else MAX_ZOOM,
+            targetPlanVersion = if (wholeOman) {
+                WHOLE_OMAN_PLAN_VERSION
+            } else PLAN_VERSION,
+            displayName = if (wholeOman) WHOLE_OMAN_NAME else null,
+            tileCap = if (wholeOman) Int.MAX_VALUE else MAX_TILES,
+            fixedId = if (wholeOman) WHOLE_OMAN_ID else null
         )
     }
 
@@ -1179,7 +1252,12 @@ internal class ClearAreaImageryManager(context: Context) {
         onProgress: (doneTiles: Int, totalTiles: Int, doneBytes: Long, bytesPerSecond: Long) -> Unit,
         onDone: (ClearAreaInfo) -> Unit,
         onError: (String) -> Unit,
-        cameraZoom: Double? = null
+        cameraZoom: Double? = null,
+        targetMaxZoom: Int = MAX_ZOOM,
+        targetPlanVersion: Int = PLAN_VERSION,
+        displayName: String? = null,
+        tileCap: Int = MAX_TILES,
+        fixedId: String? = null
     ) {
         if (downloadRunning) {
             onError("تنزيل منطقة واضحة جارٍ بالفعل؛ انتظر اكتماله أو ألغه أولًا.")
@@ -1197,7 +1275,9 @@ internal class ClearAreaImageryManager(context: Context) {
         downloadNorth = areaBounds?.get(3)
         downloadSideKm = widthKm
         downloadZoom = cameraZoom
-        downloadStatus = "جارٍ تنزيل المربع المحدد: ${tiles.size} بلاطة..."
+        downloadStatus = if (displayName != null) {
+            "جارٍ تنزيل $displayName: ${tiles.size} بلاطة..."
+        } else "جارٍ تنزيل المربع المحدد: ${tiles.size} بلاطة..."
         // Resume a partial area with the same bounds instead of
         // restarting: tiles already on the phone are kept and only
         // the missing ones are fetched again. Determined before the
@@ -1209,17 +1289,23 @@ internal class ClearAreaImageryManager(context: Context) {
         // not) so a repeat download never creates a second entry;
         // its tiles stay and only the missing ones are fetched.
         val resumableArea = if (areaBounds == null) null else list()
-            .filter { sameOrOverlapping(boundsOf(it), areaBounds) }
+            .filter {
+                if (fixedId != null) it.id == fixedId ||
+                    it.planVersion == targetPlanVersion
+                else !isWholeOman(it) &&
+                    sameOrOverlapping(boundsOf(it), areaBounds)
+            }
             .maxWithOrNull(
                 compareBy<ClearAreaInfo> { it.complete }
                     .thenBy { it.tileCount }
             )
-        val downloadId = resumableArea?.id ?: "area-${System.currentTimeMillis()}"
+        val downloadId = resumableArea?.id ?: fixedId
+            ?: "area-${System.currentTimeMillis()}"
         downloadAreaId = downloadId
         Thread {
             runCatching {
-                require(tiles.size <= MAX_TILES) {
-                    "المنطقة كبيرة: ${tiles.size} بلاطة، والحد $MAX_TILES. اختر نصف قطر أصغر."
+                require(tiles.size <= tileCap) {
+                    "المنطقة كبيرة: ${tiles.size} بلاطة، والحد $tileCap. اختر نصف قطر أصغر."
                 }
                 val resumable = resumableArea
                 val createdAt = resumable?.createdAt
@@ -1233,7 +1319,7 @@ internal class ClearAreaImageryManager(context: Context) {
                 // the offline index; a user rename or an earlier
                 // default survives resume and clarity upgrade.
                 val areaPlaceName = resumable?.placeName?.takeIf { it.isNotBlank() }
-                    ?: runCatching {
+                    ?: displayName ?: runCatching {
                         OfflinePlaceSearchDatabase(appContext)
                             .nearestPlaceName(centerLat, centerLon)
                     }.getOrNull().orEmpty()
@@ -1246,13 +1332,14 @@ internal class ClearAreaImageryManager(context: Context) {
                 // stopped download vanished from settings entirely.
                 fun writeMeta(
                     doneTiles: Long, doneBytes: Long, isComplete: Boolean,
-                    missingCount: Long, metaMaxZoom: Int = MAX_ZOOM,
-                    metaPlanVersion: Int = PLAN_VERSION
+                    missingCount: Long, metaMaxZoom: Int = targetMaxZoom,
+                    metaPlanVersion: Int = targetPlanVersion
                 ) {
                     runCatching {
                         File(dir, "meta.json").writeText(
                             JSONObject()
-                                .put("name", "منطقة واضحة • مربع ${widthKm.toInt()} كم")
+                                .put("name", displayName
+                                    ?: "منطقة واضحة • مربع ${widthKm.toInt()} كم")
                                 .put("centerLat", centerLat).put("centerLon", centerLon)
                                 .put("radiusKm", radiusKm)
                                 .put("minZoom", MIN_ZOOM).put("maxZoom", metaMaxZoom)
@@ -1278,10 +1365,10 @@ internal class ClearAreaImageryManager(context: Context) {
                 // tiles land, so cancelling never loses the area.
                 val upgrading = resumable?.complete == true &&
                     needsClarityUpgrade(resumable)
-                val keptMaxZoom = if (upgrading) resumable.maxZoom else MAX_ZOOM
+                val keptMaxZoom = if (upgrading) resumable.maxZoom else targetMaxZoom
                 val keptPlanVersion = if (upgrading) {
                     resumable.planVersion
-                } else PLAN_VERSION
+                } else targetPlanVersion
                 writeMeta(
                     resumable?.tileCount ?: 0, resumable?.bytes ?: 0,
                     upgrading, 0, keptMaxZoom, keptPlanVersion
@@ -1289,8 +1376,8 @@ internal class ClearAreaImageryManager(context: Context) {
                 val bytes = AtomicLong(0)
                 val missing = AtomicInteger(0)
                 val settled = AtomicInteger(0)
-                tiles.mapTo(HashSet()) { File(dir, "${it.zoom}/${it.x}") }
-                    .forEach { it.mkdirs() }
+                tiles.mapTo(HashSet()) { it.zoom to it.x }
+                    .forEach { File(dir, "${it.first}/${it.second}").mkdirs() }
                 val startedAt = System.currentTimeMillis()
                 val lastProgressAt = AtomicLong(0)
                 val lastMetaAt = AtomicLong(0)
@@ -1358,7 +1445,10 @@ internal class ClearAreaImageryManager(context: Context) {
                     }
                     val failed = java.util.Collections.synchronizedList(mutableListOf<Tile>())
                     val pool = Executors.newFixedThreadPool(PARALLEL_TILES)
-                    val futures = pending.map { tile ->
+                    // Chunked: whole-Oman ~969k tiles; live
+                    // futures for all would exhaust memory.
+                    pending.chunked(4096).forEach { chunk ->
+                    val futures = chunk.map { tile ->
                         pool.submit {
                             if (cancelled) { failed.add(tile); return@submit }
                             // Shared 429/503 pause is waited out BEFORE
@@ -1401,6 +1491,7 @@ internal class ClearAreaImageryManager(context: Context) {
                         }
                     }
                     futures.forEach { it.get() }
+                    }
                     pool.shutdown()
                     pending = failed
                 }
@@ -1409,10 +1500,11 @@ internal class ClearAreaImageryManager(context: Context) {
                 val complete = failures.get() == 0 && !cancelled
                 val info = ClearAreaInfo(
                     id = id,
-                    name = "منطقة واضحة • مربع ${widthKm.toInt()} كم",
+                    name = displayName
+                        ?: "منطقة واضحة • مربع ${widthKm.toInt()} كم",
                     centerLat = centerLat, centerLon = centerLon,
                     radiusKm = radiusKm,
-                    minZoom = MIN_ZOOM, maxZoom = MAX_ZOOM,
+                    minZoom = MIN_ZOOM, maxZoom = targetMaxZoom,
                     tileCount = (tiles.size - missing.get() - failures.get()).toLong(),
                     bytes = bytes.get(),
                     createdAt = createdAt,
@@ -1421,14 +1513,14 @@ internal class ClearAreaImageryManager(context: Context) {
                     east = areaBounds?.get(2) ?: 0.0, north = areaBounds?.get(3) ?: 0.0,
                     widthKm = widthKm,
                     missingTiles = missing.get().toLong(),
-                    planVersion = PLAN_VERSION,
+                    planVersion = targetPlanVersion,
                     placeName = areaPlaceName,
                     customName = areaCustomName
                 )
                 writeMeta(
                     info.tileCount, info.bytes, complete || upgrading,
-                    info.missingTiles, if (complete) MAX_ZOOM else keptMaxZoom,
-                    if (complete) PLAN_VERSION else keptPlanVersion
+                    info.missingTiles, if (complete) targetMaxZoom else keptMaxZoom,
+                    if (complete) targetPlanVersion else keptPlanVersion
                 )
                 if (cancelled) {
                     throw IllegalStateException("أُلغي التنزيل؛ المنطقة الجزئية محفوظة، واضغط التنزيل من جديد لاستئناف الناقص فقط.")
