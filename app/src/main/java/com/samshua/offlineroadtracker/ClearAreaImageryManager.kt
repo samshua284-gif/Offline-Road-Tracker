@@ -108,7 +108,7 @@ internal class ClearAreaImageryManager(context: Context) {
         // bounds. Feather width: 25% of the band width, at least
         // 1 km, at most 5 km, so no edge can read as a rectangle
         // at any zoom while the centre keeps full clarity.
-        const val FEATHER_VERSION = 7
+        const val FEATHER_VERSION = 8
         fun featherKm(sideKm: Double): Double =
             (sideKm * 0.08).coerceIn(0.25, 1.5)
         private val feathering = mutableSetOf<String>()
@@ -992,8 +992,12 @@ internal class ClearAreaImageryManager(context: Context) {
         // Strict: pale desert rock/sand is bright and low-chroma
         // too. The old wide test erased real downloaded ground,
         // leaving unchanged base tiles inside the square.
-        return darkest >= 165 && brightest - darkest <= 24 &&
-            b * 100 >= r * 96
+        // Mountain limestone is bright grey too, but darker and
+        // warmer than cloud. Only near-white blue-leaning pixels
+        // are cloud; erasing pale rock left the blurry 10 m base
+        // showing through downloaded mountain tiles (Hilal).
+        return darkest >= 205 && brightest - darkest <= 16 &&
+            b >= r
     }
 
     /**
@@ -1020,7 +1024,7 @@ internal class ClearAreaImageryManager(context: Context) {
             small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
             if (pixels.isEmpty()) return false
             val cloudy = pixels.count { isCloudPixel(it) }
-            return cloudy * 100 >= pixels.size // at least 1% real cloud
+            return cloudy * 100 >= pixels.size * 5 // at least 5% real cloud
         } finally {
             small.recycle()
         }
@@ -1058,17 +1062,12 @@ internal class ClearAreaImageryManager(context: Context) {
         // Shadow whose cloud sits in the neighbouring tile:
         // a substantial dark low-chroma patch with no core in
         // this tile is masked so the clear base shows through.
-        val substantialCloud = cloudCore.count { it } * 100 >= pixels.size
-        val shadowOnly = false
+        val substantialCloud = cloudCore.count { it } * 100 >= pixels.size * 5
+        // Only the dark shadow beside real cloud is masked.
+        // Mid-bright neutral rock near a bright patch is real
+        // mountain ground and keeps its downloaded detail.
         val cloudRing = BooleanArray(w * h) { i ->
-            (shadowOnly && isShadowPixel(pixels[i])) ||
-            substantialCloud && nearCloud[i] && (isShadowPixel(pixels[i]) ||
-                (minOf(Color.red(pixels[i]), Color.green(pixels[i]),
-                    Color.blue(pixels[i])) >= 70 &&
-                    maxOf(Color.red(pixels[i]), Color.green(pixels[i]),
-                        Color.blue(pixels[i])) -
-                    minOf(Color.red(pixels[i]), Color.green(pixels[i]),
-                        Color.blue(pixels[i])) <= 40))
+            substantialCloud && nearCloud[i] && isShadowPixel(pixels[i])
         }
         for (row in 0 until h) {
             val lat = tileNorth - (row + 0.5) / h * (tileNorth - tileSouth)
