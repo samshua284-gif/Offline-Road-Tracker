@@ -13,5 +13,5 @@ class T(unittest.TestCase):
   self.assertNotIn('>= 70 &&',C)
  def test_existing_areas_remigrate_and_version(self):
   self.assertIn('FEATHER_VERSION = 8',C)
-  self.assertIn('versionName = "1.220.0"',G);self.assertIn('versionCode = 221',G)
+  self.assertIn('versionName = "1.221.0"',G);self.assertIn('versionCode = 222',G)
 if __name__=='__main__':unittest.main()

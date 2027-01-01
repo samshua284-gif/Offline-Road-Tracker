@@ -749,12 +749,17 @@ internal class ClearAreaImageryManager(context: Context) {
             )
         }
         // One sharp band at a time: band b drawn at tileSize
-        // 256 only while the camera zoom is in [b-1, b), where
-        // MapLibre requests its native zoom-b tiles. Windows
-        // never overlap, so a single sharp band competes for
-        // the tile cache; outside its bounds the light stack
-        // underneath keeps the wider gradient coverage. The
-        // deepest band is already the sharp 256 layer above.
+        // 256 only while the camera zoom is in [b, b+1), where
+        // MapLibre requests its native zoom-b tiles. The old
+        // [b-1, b) window was off by one whole level: at camera
+        // zoom 17 the sharp zoom-17 band had already vanished,
+        // leaving the 512 underlay requesting zoom-16 tiles and
+        // the downloaded square blurry at deep zoom (Hilal
+        // 2027-01-01). Windows never overlap, so a single sharp
+        // band competes for the tile cache; outside its bounds
+        // the light stack underneath keeps the wider gradient
+        // coverage, honestly less deep. The deepest band is
+        // already the sharp 256 layer above.
         val sharp = bandZooms(area).filter { it < area.maxZoom }.map { band ->
             layerJson(
                 opacity = opacity,
@@ -762,8 +767,8 @@ internal class ClearAreaImageryManager(context: Context) {
                 id = featherLayerId(area.id, band) + "-sharp",
                 source = featherSourceId(area.id, band) + "-sharp",
                 bandZoom = band,
-                minZoom = (band - 1).toDouble(),
-                maxZoom = band.toDouble()
+                minZoom = band.toDouble(),
+                maxZoom = (band + 1).toDouble()
             )
         }
         return light + sharp
