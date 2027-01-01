@@ -14,6 +14,6 @@ class T(unittest.TestCase):
   self.assertIn('} else if (wholeArea?.complete == true) {',A)
   self.assertIn('استئناف تنزيل عُمان كاملة',A)
  def test_version(self):
-  self.assertIn('versionName = "1.224.0"',G); self.assertIn('versionCode = 225',G)
-  self.assertIn('Text("الإصدار 1.224.0")',A)
+  self.assertIn('versionName = "1.225.0"',G); self.assertIn('versionCode = 226',G)
+  self.assertIn('Text("الإصدار 1.225.0")',A)
 if __name__=='__main__': unittest.main()

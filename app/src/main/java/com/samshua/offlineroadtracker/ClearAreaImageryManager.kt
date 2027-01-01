@@ -802,8 +802,13 @@ internal class ClearAreaImageryManager(context: Context) {
     ): JSONObject {
         val dir = featherDir(area, bandZoom)
         val rawBounds = bandBounds(area, bandZoom)
+        val wholeOman = isWholeOman(area)
         val tileDegrees = 360.0 / 2.0.pow(bandZoom)
-        val b = doubleArrayOf(
+        // Whole-Oman tiles exist for the exact bounds at every
+        // zoom 10..15. Expanding bounds by a tile made MapLibre
+        // request undownloaded edge tiles and fall back to a
+        // blurry parent; exact bounds keep native requests only.
+        val b = if (wholeOman) rawBounds else doubleArrayOf(
             rawBounds[0] - tileDegrees, rawBounds[1] - tileDegrees,
             rawBounds[2] + tileDegrees, rawBounds[3] + tileDegrees
         )
@@ -830,7 +835,10 @@ internal class ClearAreaImageryManager(context: Context) {
             // draws native tiles at every intermediate zoom
             // without seven sharp bands competing for cache.
             .put("tileSize", if (sharp || bandZoom >= area.maxZoom) 256 else 512)
-            .put("minzoom", area.minZoom)
+            // Whole-Oman band source declares only its native
+            // zoom, so MapLibre can never satisfy zoom 15 with
+            // an upscaled zoom-14 parent (Hilal: nothing clear).
+            .put("minzoom", if (wholeOman) bandZoom else area.minZoom)
             .put("maxzoom", bandZoom)
             .put("bounds", JSONArray(b.toList()))
             .put("attribution", ATTRIBUTION)
@@ -851,13 +859,16 @@ internal class ClearAreaImageryManager(context: Context) {
     fun sourcesJson(area: ClearAreaInfo): JSONObject {
         val sources = JSONObject()
         if (isWholeOman(area)) {
-            // One lazy indexed raster: MapLibre requests only
-            // viewport tiles. Seven stacked bands over ~968k
-            // files thrashed cache and satellite never opened.
-            sources.put(
-                featherSourceId(area.id, WHOLE_OMAN_MAX_ZOOM),
-                sourceJson(area, WHOLE_OMAN_MAX_ZOOM, sharp = true)
-            )
+            // Native sharp band per downloaded zoom. Windows in
+            // layersJson are disjoint, so only one band requests
+            // viewport tiles at a time: no stacked cache thrash,
+            // no ANR scan, and no parent-tile upscale blur.
+            for (band in MIN_ZOOM..WHOLE_OMAN_MAX_ZOOM) {
+                sources.put(
+                    featherSourceId(area.id, band),
+                    sourceJson(area, band, sharp = true)
+                )
+            }
             return sources
         }
         bandZooms(area).forEach { band ->
@@ -887,17 +898,23 @@ internal class ClearAreaImageryManager(context: Context) {
     fun layersJson(layerType: String?, area: ClearAreaInfo): List<JSONObject> {
         val opacity = 1.0
         if (isWholeOman(area)) {
-            return listOf(
+            // Exactly one native band per camera zoom: band b
+            // only in [b, b+1), deepest 15 onward. Full opacity,
+            // no 12.5 gate; labels are inserted above these.
+            return (MIN_ZOOM..WHOLE_OMAN_MAX_ZOOM).map { band ->
                 layerJson(
                     opacity = opacity,
                     layerType = layerType,
-                    id = featherLayerId(area.id, WHOLE_OMAN_MAX_ZOOM),
-                    source = featherSourceId(area.id, WHOLE_OMAN_MAX_ZOOM),
-                    bandZoom = WHOLE_OMAN_MAX_ZOOM,
-                    minZoom = MIN_ZOOM.toDouble(),
+                    id = featherLayerId(area.id, band),
+                    source = featherSourceId(area.id, band),
+                    bandZoom = band,
+                    minZoom = band.toDouble(),
+                    maxZoom = if (band < WHOLE_OMAN_MAX_ZOOM) {
+                        (band + 1).toDouble()
+                    } else 24.0,
                     wholeOman = true
                 )
-            )
+            }
         }
         val light = bandZooms(area).map { band ->
             layerJson(

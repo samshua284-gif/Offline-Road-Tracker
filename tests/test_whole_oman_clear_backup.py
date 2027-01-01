@@ -38,10 +38,10 @@ class T(unittest.TestCase):
         self.assertIn('pending.chunked(4096)', C)
 
     def test_version(self):
-        self.assertIn('MAP_LABEL_RULES_VERSION = 231', O)
-        self.assertIn('versionName = "1.224.0"', G)
-        self.assertIn('versionCode = 225', G)
-        self.assertIn('Text("الإصدار 1.224.0")', A)
+        self.assertIn('MAP_LABEL_RULES_VERSION = 232', O)
+        self.assertIn('versionName = "1.225.0"', G)
+        self.assertIn('versionCode = 226', G)
+        self.assertIn('Text("الإصدار 1.225.0")', A)
 
 if __name__ == '__main__':
     unittest.main()

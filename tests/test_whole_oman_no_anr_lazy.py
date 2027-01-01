@@ -8,11 +8,11 @@ class T(unittest.TestCase):
   self.assertIn('val (actualCount, actualBytes) = if (wholeOman)',C)
   self.assertIn('metaTiles to metaBytes',C)
  def test_single_lazy_layer(self):
-  self.assertIn('One lazy indexed raster',C)
+  self.assertIn('Native sharp band per downloaded zoom',C)
   self.assertIn('wholeOman = true',C)
   self.assertIn('val effectiveOpacity: Any = if (wholeOman) opacity',C)
  def test_version(self):
-  self.assertIn('MAP_LABEL_RULES_VERSION = 231',O)
-  self.assertIn('versionName = "1.224.0"',G); self.assertIn('versionCode = 225',G)
-  self.assertIn('Text("الإصدار 1.224.0")',A)
+  self.assertIn('MAP_LABEL_RULES_VERSION = 232',O)
+  self.assertIn('versionName = "1.225.0"',G); self.assertIn('versionCode = 226',G)
+  self.assertIn('Text("الإصدار 1.225.0")',A)
 if __name__=='__main__': unittest.main()

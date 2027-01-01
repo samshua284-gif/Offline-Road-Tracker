@@ -15,8 +15,8 @@ class T(unittest.TestCase):
  def test_deepest_band_and_gate_kept(self):
   self.assertIn('bandZooms(area).filter { it < area.maxZoom }',C)
   self.assertIn('.put(12.5).put(0.0).put(14.0).put(opacity)',C)
-  self.assertIn('MAP_LABEL_RULES_VERSION = 231',O)
+  self.assertIn('MAP_LABEL_RULES_VERSION = 232',O)
  def test_version(self):
-  self.assertIn('versionName = "1.223.0"',G);self.assertIn('versionCode = 224',G)
-  self.assertIn('Text("الإصدار 1.223.0")',A)
+  self.assertIn('versionName = "1.225.0"',G);self.assertIn('versionCode = 226',G)
+  self.assertIn('Text("الإصدار 1.225.0")',A)
 if __name__=='__main__':unittest.main()
